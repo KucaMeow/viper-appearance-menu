@@ -1,0 +1,11 @@
+Fields for the update
+
+Mod Name:         Appearance Menu
+Version:          1.1.0
+Description:      Change clothes, body, hair, tattoos and makeup on whoever you play, or become any person or animal. Wardrobe screen with camera, styles and presets. Nothing to scan. Press F8.
+Release DLL:      mods/viper_appearance_menu.dll
+Config UI HTML:   mods/viper_appearance_menu.ui.html
+Thumbnail Image:  thumbnail.png
+Source Repo URL:  a link to the "source" folder, if you put it online
+
+What is new: see CHANGES.txt

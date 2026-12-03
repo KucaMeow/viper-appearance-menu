@@ -1,0 +1,23 @@
+Appearance Menu
+
+Change how your character looks: clothes, accessories, body parts, or the whole character. Works on whoever you are playing right now: Jason, Lucia, or an NPC.
+
+FEATURES
+- Clothes: wear any piece the mod can list. About 6,000 named pieces, 2,300 ready-made outfits, and tens of thousands of extra pieces from NPCs, sorted into nested sections (for example: Jewelry > Piercings > Earlobes). Search by name or ID.
+- Body editor: swap, restyle or hide hair, face, skin, makeup, tattoos, skin details, body shape and more (for example: Tattoos > Arms > Lower > Left).
+- Become someone else: play as people and animals from a list or pick "Random", and cycle through their outfits.
+- Wardrobe screen: a list with a camera on the part you change, like the wardrobe in the game. Pick a piece, pick its style, turn your character, zoom in. Keep it or leave it. Undo puts your own look back.
+- Camera in the menu: your character stands still and faces you while the menu is open. Can be switched off.
+- Presets: save a look, with the NPC too if you like. Make and edit presets in the VIper launcher, and bind up to five to hotkeys.
+- Custom names: give any body part or unnamed group your own name.
+- No waiting: the NPC clothing list is built in, so there is nothing to scan first.
+
+KEYS
+F8 opens the menu. On the wardrobe screen: arrows choose, Enter keeps, Backspace leaves, Ins and Del turn the character, Home and End zoom.
+
+GOOD TO KNOW
+- Needs VIper and game build 1.0.2.1.
+- Some pieces don't fit every body, so trying one on may change nothing.
+- Naked body parts only work on grown-up characters.
+- The game doesn't store names for everything. Some groups and NPCs only have a number, like "Group 4" or "Man 012".
+- On-screen messages are off by default. Turn them on in the launcher.

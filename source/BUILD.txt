@@ -1,0 +1,9 @@
+1. Get the VIper source, version 0.2.7.
+2. From "changed framework files" copy ui.rs to crates/viper-rt/src, and the
+   other four files to crates/viper/src.
+   (The menu uses the size of the whole screen, a page can be drawn by the mod,
+   and a mod is told when its menu closes.)
+3. Copy "mod" to mods/appearance_menu.
+4. In mods/appearance_menu run: cargo build --release
+The wardrobe screen (src/screen.gfx) is already built. To build it again, use
+mod/screen/build.sh with Haxe 4 and Python 3.
