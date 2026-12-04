@@ -37,6 +37,14 @@ Your own 3D model with its own UV layout, worn on a character like any piece (an
 - A texture object has its link at `+0x50`; `link+0x18` is its view: a 32-byte record in the descriptor heap at `0x410000` (`vVIE` tag; the runner's format is documented in its source, `descriptor.rs`).
 - The row's original colour handle names the texture the piece is drawn with. Copying our picture's 32-byte view over that texture's view shows our picture. Pointing objects at our view instead breaks the slot list and crashes.
 
+
+## Newer findings (own model ids and the loading path)
+
+- **A piece can be worn under a model id the game never shipped.** Put the new id into the **model registry** (hash table at `*(RVA 0x9DC62C8)`: groups of 0x290 bytes, 16 control bytes then 16 slots of 0x28 bytes `{key, key, related model 1, related model 2, u32 0, u32 id}`, control = key & 0x7F, group = (low 32 bits >> 7) & (groups - 1)) and into the clothing store's key map (`DwdStore`, RVA 0xA92E700), and point the piece's style at it. Checked in game with a mask (its fur, a groom, was missing: grooms are found elsewhere).
+- **How it was found:** guard-page traps from inside the mod (`tools/research/mod_trace/trace.rs`), reading the addresses to watch from `trace.txt`; the trap logs the reading instruction, code addresses on the stack and the callee-saved registers.
+- **Loading path:** the style's model id is copied into a short-lived info entry (RVA 0x3E4AB30), looked up in the registry (RVA 0x2790680 -> 0x257FE90), and the streaming engine (RVA 0x258BE00) puts the loaded model into the store slot (RVA 0x1F6DD11). Request records live in 503 buckets of the engine object; each record holds the global index, the object's **file number** (a global numbering over the archives) and the module id.
+- **Open question:** where the game keeps "global index -> file number" for objects that are not requested yet. With it, a new slot could be registered so that the game loads a second, independent copy of a base model. The alternative is a "donor" model: point the new id at the slot of a rarely worn model of the same kind and change that one.
+
 ## Next steps that were planned
 
 - Own assets: the crux is registering new streamed resources (drawable, texture dictionary, wardrobe meta) whose bytes come from us. Clothing items live in streamed wardrobe meta resources, not in path-named files, and archives carry a signed table of contents. See the end of `research-notes.md`.

@@ -22,3 +22,15 @@ Python 3 scripts (Windows, `numpy`, `Pillow` for some) that were used to study t
 | `mkpieces.py` | Builds `tools/blender/pieces.json` from live memory and the exported index |
 
 Paths like `<SixNG folder>` and `<game folder>` stand for folders on your machine.
+
+## Later scripts (model registry and streaming)
+
+| Script | What it does |
+| --- | --- |
+| `modscan.py`, `stores.py`, `mods_list2.py` | Find the asset stores (modules) and their file extensions, type ids and index ranges |
+| `slot.py`, `keyin.py`, `whose.py`, `findobj.py` | Look up keys and slots in a store's key map, and which store holds a key |
+| `hashfit.py` | Fitted the hash of the Swiss-style tables (control = key & 0x7F, group from the low 32 bits) |
+| `alias3.py`, `alias4.py`, `alias5.py`, `piece_lib.py` | Alias tests: add a new model id to the tables and point a style at it, with save and restore (`alias5.py` is the one that worked: registry + store map + style) |
+| `mktrace.py`, `mktrace2.py` | Write `trace.txt` for the mod's guard-page trace |
+| `pollrec.py`, `engine*.py` | Find the streaming engine and catch request records while something loads |
+| `xref.py`, `leato.py`, `callers.py`, `callsafter.py`, `disx.py`, `basew.py`, `rangeref.py`, `u32find.py` | Static helpers on the executable (references, callers, disassembly) and memory searches |
