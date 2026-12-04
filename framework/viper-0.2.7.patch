@@ -1,0 +1,249 @@
+diff --git a/crates/viper/src/console.rs b/crates/viper/src/console.rs
+index eef2a31..107c61d 100644
+--- a/crates/viper/src/console.rs
++++ b/crates/viper/src/console.rs
+@@ -179,7 +179,7 @@ impl MenuHandler for Console {
+                     p.set_rows(rows);
+                 }
+             }
+-            Event::Toggled { .. } | Event::Closed => {}
++            Event::Toggled { .. } | Event::Moved { .. } | Event::Side { .. } | Event::Left { .. } | Event::Closed => {}
+         }
+         Ok(())
+     }
+diff --git a/crates/viper/src/game.rs b/crates/viper/src/game.rs
+index 5e24791..eded1c0 100644
+--- a/crates/viper/src/game.rs
++++ b/crates/viper/src/game.rs
+@@ -62,6 +62,8 @@ pub(crate) struct State {
+     pub(crate) prompt_request: Option<crate::prompt::Request>,
+     pub(crate) prompt_open: bool,
+     pub(crate) prompt_cancel: bool,
++    /// A mod asked for its menu to be opened ([`Game::open_menu`]).
++    pub(crate) menu_request: bool,
+ }
+ 
+ /// A point blip kept on an entity: moved to it on every hook call.
+diff --git a/crates/viper/src/menu.rs b/crates/viper/src/menu.rs
+index 1f0e48f..e62b871 100644
+--- a/crates/viper/src/menu.rs
++++ b/crates/viper/src/menu.rs
+@@ -21,6 +21,8 @@ pub trait MenuHandler {
+     /// Reacts to what the player chose: run something, [`Menu::push`] a page, update rows after a
+     /// search, or [`Menu::close`].
+     fn event(&mut self, g: &Game<'_>, menu: &mut Menu, event: Event) -> Result<()>;
++    /// The menu closed, however that happened (a text prompt taking its place included).
++    fn closed(&mut self, _: &Game<'_>) {}
+ }
+ 
+ /// What the player did in the menu.
+@@ -30,6 +32,9 @@ pub enum Input {
+     Down,
+     PageUp,
+     PageDown,
++    /// Left and right: for a page the mod draws itself ([`Page::drawn_by_mod`]).
++    Left,
++    Right,
+     Select,
+     /// Back one page (closes the menu on the first page).
+     Back,
+@@ -46,6 +51,8 @@ impl Input {
+         Some(match key {
+             Key::Up | Key::Numpad8 => Input::Up,
+             Key::Down | Key::Numpad2 => Input::Down,
++            Key::Left | Key::Numpad4 => Input::Left,
++            Key::Right | Key::Numpad6 => Input::Right,
+             Key::PageUp => Input::PageUp,
+             Key::PageDown => Input::PageDown,
+             Key::Enter | Key::Numpad5 => Input::Select,
+@@ -127,6 +134,8 @@ pub struct Page {
+     pub rows: Vec<Row>,
+     /// `Some` for a page with a search field (the text typed so far).
+     pub search: Option<String>,
++    /// The mod shows this page with a movie of its own: the menu isn't drawn, and reports moves.
++    own_screen: bool,
+     selected: usize,
+     top: usize,
+ }
+@@ -138,6 +147,7 @@ impl Page {
+             title: title.into(),
+             rows,
+             search: None,
++            own_screen: false,
+             selected: 0,
+             top: 0,
+         }
+@@ -169,6 +179,18 @@ impl Page {
+     pub fn selected(&self) -> usize {
+         self.selected
+     }
++
++    /// Highlights a row.
++    pub fn select(&mut self, row: usize) {
++        self.selected = row.min(self.rows.len().saturating_sub(1));
++        self.fit();
++    }
++
++    /// The mod shows this page itself: see [`Event::Moved`], [`Event::Side`] and [`Event::Left`].
++    pub fn drawn_by_mod(mut self) -> Self {
++        self.own_screen = true;
++        self
++    }
+ }
+ 
+ /// What the player chose.
+@@ -181,6 +203,12 @@ pub enum Event {
+     Toggled { page: u32, row: usize, on: bool },
+     /// The search text of a page changed; the owner updates its rows with [`Page::set_rows`].
+     Search { page: u32, text: String },
++    /// Another row is highlighted (only for a page the mod draws).
++    Moved { page: u32, row: usize },
++    /// Left or right (only for a page the mod draws).
++    Side { page: u32, right: bool },
++    /// Went back from a page the mod draws.
++    Left { page: u32 },
+     /// The menu was closed.
+     Closed,
+ }
+@@ -266,19 +294,26 @@ impl Menu {
+                 page.top = 0;
+                 return Some(Event::Search { page: page.id, text: search.clone() });
+             }
++            Input::Left | Input::Right if page.own_screen => {
++                return Some(Event::Side { page: page.id, right: input == Input::Right });
++            }
+             Input::Back | Input::Erase => {
++                let left = page.own_screen.then_some(page.id);
+                 self.pages.pop();
++                if let Some(page) = left.filter(|_| self.is_open()) {
++                    return Some(Event::Left { page });
++                }
+                 return (!self.is_open()).then_some(Event::Closed);
+             }
+             _ => return None,
+         }
+         page.fit();
+-        None
++        page.own_screen.then(|| Event::Moved { page: page.id, row: page.selected })
+     }
+ 
+     /// What to draw, or `None` while the menu is closed.
+     pub fn view(&self) -> Option<View> {
+-        let page = self.pages.last()?;
++        let page = self.pages.last().filter(|p| !p.own_screen)?;
+         let end = (page.top + VISIBLE_ROWS).min(page.rows.len());
+         let rows = page.rows[page.top..end].to_vec();
+         Some(View {
+diff --git a/crates/viper/src/prompt.rs b/crates/viper/src/prompt.rs
+index c297889..f406728 100644
+--- a/crates/viper/src/prompt.rs
++++ b/crates/viper/src/prompt.rs
+@@ -63,7 +63,7 @@ impl Prompt {
+                 Some((row == OK_ROW).then(|| self.text.clone()))
+             }
+             Event::Closed => Some(None),
+-            Event::Toggled { .. } => None,
++            Event::Toggled { .. } | Event::Moved { .. } | Event::Side { .. } | Event::Left { .. } => None,
+         }
+     }
+ 
+@@ -85,6 +85,11 @@ fn rows(text: &str) -> alloc::vec::Vec<Row> {
+ }
+ 
+ impl Game<'_> {
++    /// Opens the mod's menu, as its key does. Does nothing while it is open.
++    pub fn open_menu(&self) {
++        self.state.borrow_mut().menu_request = true;
++    }
++
+     /// Asks the player for a line of text (at most 40 characters), shown as a menu page titled
+     /// `title` with `initial` typed in. `done` gets the text (`None` if cancelled) on a later call.
+     /// Fails with [`Error::Busy`] while another prompt of this mod is waiting or open.
+diff --git a/crates/viper/src/runtime.rs b/crates/viper/src/runtime.rs
+index 8205e93..a861836 100644
+--- a/crates/viper/src/runtime.rs
++++ b/crates/viper/src/runtime.rs
+@@ -563,6 +563,9 @@ impl Runtime {
+                 self.run(i, now, now);
+             }
+         }
++        if core::mem::take(&mut self.state.borrow_mut().menu_request) && self.menu.as_ref().is_some_and(|mr| !mr.menu.is_open()) {
++            self.toggle_menu(now);
++        }
+         self.start_prompt(now);
+         self.drive_menu(now);
+         let spec = crate::textures::image_spec(&self.state.borrow());
+@@ -754,6 +757,10 @@ impl Runtime {
+                 p.finish(&game, answer.flatten());
+             }
+         }
++        let open = mr.menu.is_open() && mr.prompt.is_none();
++        if core::mem::replace(&mut mr.was_open, open) && !open {
++            mr.handler.closed(&Game::new(&self.state, now));
++        }
+         mr.render();
+     }
+ 
+@@ -852,6 +859,8 @@ struct MenuRuntime {
+     failed: bool,
+     /// What the movie shows now (`None`: hidden).
+     shown: Option<View>,
++    /// The mod's own menu was open after the last tick.
++    was_open: bool,
+ }
+ 
+ /// The menu of a mod that registered none, made when it first asks for text.
+@@ -878,6 +887,7 @@ impl MenuRuntime {
+             prompt: None,
+             failed: false,
+             shown: None,
++            was_open: false,
+         }
+     }
+ 
+diff --git a/crates/viper-rt/src/ui.rs b/crates/viper-rt/src/ui.rs
+index b198b27..af4052f 100644
+--- a/crates/viper-rt/src/ui.rs
++++ b/crates/viper-rt/src/ui.rs
+@@ -29,8 +29,20 @@ const SCENE_GENERATIONS: u32 = 64;
+ /// ([`movie_scene_id`]), so neither collides with a generation.
+ const SCENE_GENERATION_STRIDE: u32 = 0x1_0000;
+ 
+-/// The size the game's own movie views are asked for (its UI resolution): the first view with a
+-/// non-zero size among the manager's scenes.
++/// The size the game's own movie views are asked for (its UI resolution): the largest view
++/// among the manager's scenes (some of the game's movies are only as big as a part of the screen).
++///
++/// # Safety
++/// Call only on VIper's home thread inside the hook; `mgr` is the game's UI scene manager.
++pub unsafe fn ui_size() -> Option<(f32, f32)> {
++    let mgr = rd::<usize>(game_addr(g::UI_SCENE_MGR));
++    if mgr == 0 {
++        return None;
++    }
++    ui_extent(mgr)
++}
++
++/// See [`ui_size`].
+ ///
+ /// # Safety
+ /// Call only on VIper's home thread inside the hook; `mgr` is the game's UI scene manager.
+@@ -40,7 +52,7 @@ unsafe fn ui_extent(mgr: usize) -> Option<(f32, f32)> {
+     if array == 0 {
+         return None;
+     }
+-    (0..count).find_map(|i| {
++    let sizes = (0..count).filter_map(|i| {
+         let scene = rd::<usize>(array + i * 8);
+         let view = if scene == 0 { 0 } else { rd::<usize>(scene + ui_scene::VIEW) };
+         if view == 0 {
+@@ -50,7 +62,8 @@ unsafe fn ui_extent(mgr: usize) -> Option<(f32, f32)> {
+         // Finite and plausible, so a stray value can't make a huge or negative viewport.
+         let ok = |v: f32| v.is_finite() && (1.0..=16384.0).contains(&v);
+         (ok(w) && ok(h)).then_some((w, h))
+-    })
++    });
++    sizes.reduce(|a, b| if b.0 * b.1 > a.0 * a.1 { b } else { a })
+ }
+ 
+ /// The view request for movie `hash` at `width` x `height`, filled as the game fills its own.
