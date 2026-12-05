@@ -45,6 +45,15 @@ static WRITTEN: AtomicUsize = AtomicUsize::new(0);
 const ZERO: AtomicU64 = AtomicU64::new(0);
 static NOTES: [AtomicU64; RING] = [ZERO; RING];
 static PROTECT: AtomicUsize = AtomicUsize::new(0);
+/// Instructions (RVAs) whose accesses are not noted.
+static IGNORE: [AtomicUsize; 16] = [NONE; 16];
+
+/// Sets the instructions to leave out of the notes.
+pub fn ignore(rvas: &[usize]) {
+    for (i, slot) in IGNORE.iter().enumerate() {
+        slot.store(rvas.get(i).copied().unwrap_or(0), Relaxed);
+    }
+}
 
 type Protect = unsafe extern "system" fn(*mut c_void, usize, u32, *mut u32) -> i32;
 type AddHandler = unsafe extern "system" fn(u32, unsafe extern "system" fn(*mut [usize; 2]) -> i32) -> *mut c_void;
@@ -79,7 +88,8 @@ unsafe extern "system" fn handler(info: *mut [usize; 2]) -> i32 {
             let rip = *((context + RIP) as *const usize);
             for i in 0..MOST {
                 let (from, to) = (FROMS[i].load(Relaxed), TOS[i].load(Relaxed));
-                if (from..to).contains(&at) {
+                let rva = rip.wrapping_sub(hooks::game_base());
+                if (from..to).contains(&at) && !IGNORE.iter().any(|x| x.load(Relaxed) == rva) {
                     HITS.fetch_add(1, Relaxed);
                     let n = WRITTEN.fetch_add(1, Relaxed) % RING;
                     NOTES[n].store((rip.wrapping_sub(hooks::game_base()) as u64) << 16 | (i as u64) << 12 | (at - from) as u64, Relaxed);

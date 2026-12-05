@@ -31,6 +31,10 @@ Paths like `<SixNG folder>` and `<game folder>` stand for folders on your machin
 | `slot.py`, `keyin.py`, `whose.py`, `findobj.py` | Look up keys and slots in a store's key map, and which store holds a key |
 | `hashfit.py` | Fitted the hash of the Swiss-style tables (control = key & 0x7F, group from the low 32 bits) |
 | `alias3.py`, `alias4.py`, `alias5.py`, `piece_lib.py` | Alias tests: add a new model id to the tables and point a style at it, with save and restore (`alias5.py` is the one that worked: registry + store map + style) |
+| `alias6.py`, `alias7.py` | Copy tests: a new store slot for a new model id. `alias6.py` crashed (no file for the slot); `alias7.py` also fills the object -> file table and its bitmap, and the game loads an independent copy |
+| `filetab.py`, `filetab1.py`, `filetab16.py`, `hitab.py`, `lowfind.py` | Searches for a per-slot file table (none in plain form; the real one is a pointer at a fixed RVA, see the notes) |
+| `engfind.py`, `storehdr.py` | Find the streaming engine object; dump the clothing store header and the mask's slot |
+| `grepcode.py` | Linear disassembly of an RVA range with a regex filter |
 | `mktrace.py`, `mktrace2.py` | Write `trace.txt` for the mod's guard-page trace |
 | `pollrec.py`, `engine*.py` | Find the streaming engine and catch request records while something loads |
 | `xref.py`, `leato.py`, `callers.py`, `callsafter.py`, `disx.py`, `basew.py`, `rangeref.py`, `u32find.py` | Static helpers on the executable (references, callers, disassembly) and memory searches |

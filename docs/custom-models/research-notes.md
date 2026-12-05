@@ -119,3 +119,38 @@
 - Idea (not tried): "donor" models. Give the new model id the slot of a rarely worn model of the same kind (the alias test showed a new id can point at any slot), let the game stream that donor itself, and let the mod put the custom shape and picture on the donor instead of on the base the user chose. The custom piece then has its own model id and its own GPU data, and conflicts only with whoever wears the donor.
 - Correction of the correction: the second u32 of a request record is the object's file number after all. Caught by polling the buckets while mask 047 loaded: mask 047 (index 0xD86C) 0x4C604, its related models 0x4C5B0 and 0x4C60F, mask 027 0x4C494 (records with 0x0FFFFFFF are objects not read from an archive). In packs.rpf (SixNG toc) mask 047 is nested table 46, row 115, so the number is a global file numbering, not archive << 16 | row.
 - No flat or per-slot table from index or slot to this number exists (searched strides 4..64). A list {0x5004C60F, 0x5004C604, 0x5004C5B0} (the mask with its related models) was seen at 0x8189EC588 in that run. New records seem to be made in a pending list first (engine +0x16838 count, +0x16840 entries of 16 bytes; RVA 0x9DAFB0 works on them) and copied into the buckets by RVA 0x258B030.
+
+## Copy test (alias6) — crash, and what it shows (2026-12-04)
+
+- Setup: new DwdStore slot S = cap-1 (0xCDDB, global index 0x36E5+0xCDDB = 0x104C0) with its own pool entry key = original mask id (not chained), bitmap bit set, objs[S] = 0; alias K -> S; registry entry for K; mask style -> K.
+- Result: crash when dressing. RVA 0x2593927: `rcx = *(RVA 0x98D4B30)` (file device table), `edx = record+4` (file number), call 0x4EFC9F0 -> 0x4EFCA30.
+- 0x4EFCA30 decodes the file number: device = number >> 16 (>= 0x3E8 goes to a second list at +0x20, else list at +0x10), entry = low 16 bits; returns `list[device]`, then `->vtable+0x78` gives the archive entry. Mask 0x4C604 = device 4, entry 0xC604.
+- For S the record's file number was 0xFFFFFFFF (rdx), so the device lookup read garbage. So **the game does not take the file from the pool entry key**: the request record gets its file number from some table keyed by global index (or store slot), where an unused slot holds -1.
+- Next: find that table. Candidates: store extension at +0x70, or a u32 array where [0xD86C] (or [0xA187]) = 0x4C604 and [0x104C0] (or [0xCDDB]) = 0xFFFFFFFF. Writing the original file number into S's entry there should make the game load a second, independent copy.
+
+## Where a request's file number comes from (2026-12-05)
+
+- No table "slot -> file number" exists in plain form (searched u32/u16, strides 2..64, with the mask and two related models; none). No pointer to the per-file entry either.
+- Per-file array of archive 4: 32-byte entries, +0x10 = own number (0x4C604 at 0xD9C060); indexed by entry, not by slot.
+- Free store slots: objs[slot] is the free list (next free slot; 0xFFFFFFFE ends it). alias6 broke this list (objs[0xCDDA] still pointed at S).
+- Records are made by RVA 0x9DAFB0 (called from 0x5441DC0, per frame) from **request batches**: engine+0x16710 -> 8 batches of 0x2CA8 bytes {u32 cap, u32 count, ptr entries, ...}; entries 16 bytes {u32 global index (0xFFFFFFF = empty), u16 module, u16, u32 FILE NUMBER, u16 flags}. 0x9DB3E3: record+4 = entry+8. So the file number is supplied by whoever queues the request.
+- Engine object this run: 0xD016B0B00 (find with engfind.py: bucket lists at +b*0xA0+0x20/0x30, +0x14 selects).
+- Next: trap the batch arrays with the reader instructions (0x9DB00C, 0x9DB11B, 0x9DB0F6, 0x9DB128, 0x9DB0A3, 0x9DB0AD, 0x9DB0D5) ignored, to find the code that queues requests and where it takes the file number. trace.txt now takes lines "- rva" to ignore.
+
+### Correction: record+4 is the PARENT, not a file number
+
+- Batch writers (trap with readers ignored): 0x258C0CD..0x258C118 and 0x258C2F6..0x258C345 expand a record's dependencies: `module(rec+0x16)->vtable+0xA0(slot)` lists dependency indices, and each gets a batch entry {dep index, +4 u16 module of parent, **+8 = parent record's index**, +0xC refcount}. 0x258B4B1..0x258B4E1 adds entries with +8 = 0xFFFFFFF (no parent).
+- So record+4 = index of the object that asked for this one. Mask 0xD86C has parent 0x4C604; related models 0x4C5B0, 0x4C60F.
+- Module registry entries are {module, END index, id}: module i spans [end of i-1, end of i). 0x4C421..0x4D3C1 is **fwDummyStore** (cap 0xFA0): the parents are dummy slots 0x1E3 / 0x18F / 0x1EE. Most likely these stand for the nested archives that hold the files (to be confirmed).
+- The crash with the copy: S was requested with no parent (record+4 = 0xFFFFFFFF); code at 0x2593927 resolves the parent through *(RVA 0x98D4B30) (0x4EFCA30: list[index >> 16], vtable+0x78) and read garbage.
+- The u32 search for (0x1E3 << 16) at strides found only a dense sorted array (0xEF00931D4, copy at 0x6A33E31D4): likely a coincidence.
+- Next: find where a root request (dressing) gets its parent: make S a dependency of the same dummy parent, or request S with parent 0x4C604 (write the batch entry +8 ourselves).
+
+## SUCCESS: an independent copy of a model under a new id (2026-12-05, alias7.py)
+
+- Object -> file table: `*(RVA 0xABCC598)` = u32 per global index (file handle, e.g. mask 0x0F070093; -1 for unused), bitmap `*(RVA 0xABCC5B0)` (bit per global index, set = has a file). Read by RVA 0x4EFC970 / checked by 0x4EFC8E0. Handle: device = handle >> 16 (>= 0x3E8 uses the second list), entry = low 16 bits; device list `*(RVA 0x98D4B30)`.
+- Record+4 is NOT the file: it is the requester (varies per run, e.g. 0x4C4E5). Roots without a requester go through the bitmap check; with bit 0 they take the requester path and crash on -1 (the alias6 crash).
+- Recipe (DwdStore, slot S free, G = 0x36E5 + S): pool[S] = {original id, S, 0xFFFFFFFF} (unchained); bitmap bit S set; objs[S] = 0; cut S out of the free list (objs[S-1] pointed at S); alias entry {new id K, S} chained into bucket K % nb; registry entry for K (copy of the original's, keys = K); file table[G] = table[original G]; file bitmap bit G set; style -> K.
+- Result: the mask is worn, objs[S] got its own loaded object (0x65B08F000) while the original slot stayed unloaded. A separate copy, which can be changed without touching the original.
+- Undo order: style back first, re-dress, then the rest (alias7.py restore); or just close the game.
+- Still missing: the fur (groom) for the new id; textures come with the copy's own dependencies.
