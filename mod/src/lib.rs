@@ -8,6 +8,9 @@ extern crate alloc;
 mod about;
 mod camera;
 mod catalog;
+mod copy;
+mod guard;
+mod trace;
 mod custom;
 mod fast;
 mod geo;
@@ -36,6 +39,8 @@ use viper::{Error, Flow, Game, Key, Mod, Model, Result, ScriptHandle};
 viper::register!(register);
 
 fn register(m: &mut Mod) {
+    // Before any save is loaded: saves may name custom pieces.
+    guard::start();
     // Settings: mods/viper_appearance_menu.toml, [keys] and [mod] (see viper_appearance_menu.ui.html).
     NOTIFY.store(m.setting_bool("notifications").unwrap_or(false), Ordering::Relaxed);
     let presets = (1..=20)
@@ -454,6 +459,9 @@ struct Preset {
     npc: bool,
 }
 
+/// How long Test pieces waits for the copies of the models to load.
+const TEST_COPY_MS: u64 = 15_000;
+
 #[derive(Default)]
 struct Wardrobe {
     this: Weak<RefCell<Wardrobe>>,
@@ -551,6 +559,9 @@ struct Wardrobe {
     others: Vec<other::Dressed>,
     other_job: u64,
     other_watch: bool,
+    /// Copies of base models made for custom pieces, and the character Test pieces made.
+    copies: Vec<copy::Copy>,
+    test_clone: Option<ScriptHandle>,
     npc_set: usize,
     /// The kinds of parts the current body has, and whether it is a woman's (`None`: unknown).
     own: BTreeSet<u32>,
@@ -2397,6 +2408,7 @@ impl Wardrobe {
                     hide: &m.hide,
                     numbers: &m.numbers,
                     keep_maps: m.keep_maps,
+                    copy: None,
                 };
                 if let Err(e) = mesh::wear(g, &self.mesh, &model, hash, variant, who) {
                     let _ = g.notify(&mesh::why(&m.name, e));
@@ -2407,7 +2419,8 @@ impl Wardrobe {
         }
     }
 
-    /// Takes off all clothes and puts on the custom models marked for tests.
+    /// Takes off all clothes and puts on the custom models marked for tests, each on a copy of its
+    /// base's model; a new character next to the player wears the bases themselves.
     fn test_pieces(&mut self, g: &Game<'_>) -> Result<()> {
         let mut found = Vec::new();
         custom::tests(g, custom::ROOT, &mut found);
@@ -2416,11 +2429,14 @@ impl Wardrobe {
             return Ok(());
         }
         self.leave_previews(g);
+        self.test_trace(g);
         let (who, base) = self.current(g)?;
         // The body stays; pieces the lists don't know stay too.
         let mut items: Vec<Item> =
             base.iter().copied().filter(|it| self.by_hash.get(&it.hash).map_or(true, |&k| self.pieces[k].body)).collect();
         let mut wear = Vec::new();
+        // The player wears pieces of their own (copies of the bases' models); others the bases.
+        let mut others = items.clone();
         for m in found {
             let Some(&i) = self.by_hash.get(&m.base) else {
                 viper::log!("custom: {}: no piece {:08X}", m.name, m.base);
@@ -2430,13 +2446,38 @@ impl Wardrobe {
             let Some(&first) = p.variants.first() else { continue };
             let variant = m.style.filter(|s| p.variants.contains(s)).unwrap_or(first);
             items.retain(|it| it.hash != p.hash);
-            items.push(Item { hash: p.hash, variant });
-            wear.push((p.hash, variant, m));
+            others.retain(|it| it.hash != p.hash);
+            others.push(Item { hash: p.hash, variant });
+            let (mut hash, label) = (p.hash, p.label.clone());
+            let mut made = None;
+            if let Some(id) = catalog::model_of(hash, variant) {
+                let have = self.copies.iter().find(|c| c.original == id).copied();
+                match have.map_or_else(|| copy::make(id), Ok) {
+                    Ok(c) => {
+                        if have.is_none() {
+                            self.copies.push(c);
+                        }
+                        let own = copy::piece_hash(&m.name);
+                        match copy::add_piece(hash, variant, own, c.id) {
+                            Ok(()) => {
+                                guard::know(own, hash);
+                                guard::made(own);
+                                let _ = g.write_mod_file(guard::FILE, guard::text().as_bytes());
+                                hash = own;
+                                made = Some(c);
+                            }
+                            Err(e) => viper::log!("copy: {label}: {e}"),
+                        }
+                    }
+                    Err(e) => viper::log!("copy: {label}: {e}"),
+                }
+            }
+            items.push(Item { hash, variant });
+            wear.push((hash, variant, m, made));
         }
         let names: Vec<&str> = wear.iter().map(|w| w.2.name.as_str()).collect();
         let what = format!("Test pieces: {}", names.join(", "));
-        self.change(g, who, &base, items, what);
-        for (hash, variant, m) in &wear {
+        for (hash, variant, m, made) in &wear {
             let model = mesh::Model {
                 label: &m.name,
                 file: m.file.as_deref(),
@@ -2447,13 +2488,127 @@ impl Wardrobe {
                 hide: &m.hide,
                 numbers: &m.numbers,
                 keep_maps: m.keep_maps,
+                copy: *made,
             };
             if let Err(e) = mesh::wear(g, &self.mesh, &model, *hash, *variant, who) {
                 let _ = g.notify(&mesh::why(&m.name, e));
                 viper::log!("custom: {}: {e}", m.name);
             }
         }
+        // The copies are loaded first and changed before anyone wears them (the graphics card keeps
+        // what it saw first); then the player is dressed, and a new character in the bases stands
+        // next to them.
+        let copies: Vec<copy::Copy> = wear.iter().filter_map(|w| w.3).collect();
+        let pieces: Vec<u32> = wear.iter().filter(|w| w.3.is_some()).map(|w| w.0).collect();
+        let early = fast::prepare(g, &items).ok().map(|r| r.outfit);
+        let started = g.now_ms();
+        let this = self.this.clone();
+        let shapes = self.mesh.clone();
+        g.every(1, move |g| {
+            let ready = copies.iter().all(|c| c.object() != 0) && mesh::shaped(&shapes, &pieces);
+            if !ready && g.now_ms() < started + TEST_COPY_MS {
+                return Ok(Flow::Continue);
+            }
+            for c in &copies {
+                viper::log!("copy: {:016X} {}", c.id, if c.object() != 0 { "loaded" } else { "not loaded" });
+            }
+            if let Some(this) = this.upgrade() {
+                if let Ok(mut w) = this.try_borrow_mut() {
+                    w.change(g, who, &base, items.clone(), what.clone());
+                    w.test_twin(g, others.clone());
+                }
+            }
+            if let Some(o) = early {
+                g.after(TEST_COPY_MS, move |g| {
+                    o.release(g);
+                    Ok(())
+                });
+            }
+            Ok(Flow::Stop)
+        });
         Ok(())
+    }
+
+    /// Test: watch the ranges in trace.txt ("address length" in hex; "- rva" leaves an instruction
+    /// out) for 20 seconds and log who reads them.
+    fn test_trace(&self, g: &Game<'_>) {
+        let text = g.read_mod_text("trace.txt").unwrap_or_default();
+        let ranges: Vec<(usize, usize)> = text
+            .lines()
+            .filter_map(|l| {
+                let mut w = l.split_whitespace().map(|x| usize::from_str_radix(x.trim_start_matches("0x"), 16).ok());
+                Some((w.next()??, w.next()??))
+            })
+            .collect();
+        if ranges.is_empty() {
+            return;
+        }
+        let skip: Vec<usize> = text
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix('-').and_then(|x| usize::from_str_radix(x.trim().trim_start_matches("0x"), 16).ok()))
+            .collect();
+        trace::ignore(&skip);
+        viper::log!("trace: {}", trace::watch(&ranges));
+        let until = g.now_ms() + 20_000;
+        let mut from = trace::drain(usize::MAX).1;
+        let mut said = alloc::collections::BTreeSet::new();
+        g.every(1, move |g| {
+            let (seen, next, calls) = trace::drain(from);
+            from = next;
+            for (rip, offset) in seen {
+                if said.insert((rip, offset & 0xFFFF_FFFF)) {
+                    let st = trace::stack((offset >> 32) as usize);
+                    viper::log!("trace: range {} +{:X} at {rip:X} ({calls}) from {:X?}", (offset >> 12) & 0xF, offset & 0xFFF, st);
+                    viper::log!("trace:   rbx rsi rdi r12 r13 r14 r15 rcx {:X?}", trace::regs((offset >> 32) as usize));
+                }
+            }
+            if g.now_ms() > until {
+                trace::stop();
+                viper::log!("trace: stopped");
+                return Ok(Flow::Stop);
+            }
+            Ok(Flow::Continue)
+        });
+    }
+
+    /// A character of the player's model next to the player, in `items`.
+    fn test_twin(&mut self, g: &Game<'_>, items: Vec<Item>) {
+        if let Some(old) = self.test_clone.take().and_then(|h| g.ped_from_handle(h)) {
+            let _ = old.entity().delete();
+        }
+        let Ok(me) = g.player() else { return };
+        let (Ok(model), Ok(at), Ok(heading), Ok(basis)) = (me.model(), me.position(), me.heading(), me.basis()) else { return };
+        let twin = match g.spawn_ped(model, at + basis[0] * 1.2, heading) {
+            Ok(p) => p,
+            Err(e) => {
+                say(g, &format!("Can't make the second character: {e}"));
+                return;
+            }
+        };
+        let _ = twin.stand_still(None);
+        let Ok(who) = twin.entity().handle() else { return };
+        self.test_clone = Some(who);
+        let ready = match fast::prepare(g, &items) {
+            Ok(r) => r,
+            Err(e) => {
+                say(g, &format!("Can't dress the second character: {e}"));
+                return;
+            }
+        };
+        let o = ready.outfit;
+        g.when(TEST_COPY_MS, move |_| fast::is_loaded(o), move |g, loaded| {
+            if loaded && g.ped_from_handle(who).is_some() {
+                let ok = fast::apply(o, who);
+                viper::log!("copy: the second character wears the bases: {ok}");
+            } else {
+                say(g, "The second character's clothes didn't load in time");
+            }
+            g.after(3_000, move |g| {
+                o.release(g);
+                Ok(())
+            });
+            Ok(())
+        });
     }
 
     /// Makes the folders for custom models, with the sections of the lists.

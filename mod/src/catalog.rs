@@ -535,6 +535,31 @@ fn record(m: &mut Mem, hash: u32) -> Option<usize> {
     None
 }
 
+/// Test: where the style record that holds a piece's model id is (its own, or its parent's).
+pub fn style_record(hash: u32, variant: u32) -> Option<usize> {
+    let mut m = Mem::default();
+    if !SITES.iter().all(|(rva, want)| m.get::<[u8; 7]>(game_addr(*rva)) == Some(*want)) {
+        return None;
+    }
+    let mut at = hash;
+    for _ in 0..8 {
+        let rec = record(&mut m, at)?;
+        let n = m.get::<i32>(rec + VARIANT_COUNT)?.clamp(0, 256) as usize;
+        let list: usize = m.get(rec + VARIANTS)?;
+        for k in 0..n {
+            let v = list + k * VARIANT_SIZE;
+            if m.get::<u64>(v + VARIANT_MODEL)? != 0 && m.get::<u32>(v)? == variant {
+                return Some(v);
+            }
+        }
+        at = m.get::<u32>(rec + PARENT)?;
+        if at == 0 {
+            break;
+        }
+    }
+    None
+}
+
 /// The id of a piece's model in this style: its own, or the one it inherits.
 pub fn model_of(hash: u32, variant: u32) -> Option<u64> {
     let mut m = Mem::default();

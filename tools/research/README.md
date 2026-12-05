@@ -38,3 +38,6 @@ Paths like `<SixNG folder>` and `<game folder>` stand for folders on your machin
 | `mktrace.py`, `mktrace2.py` | Write `trace.txt` for the mod's guard-page trace |
 | `pollrec.py`, `engine*.py` | Find the streaming engine and catch request records while something loads |
 | `xref.py`, `leato.py`, `callers.py`, `callsafter.py`, `disx.py`, `basew.py`, `rangeref.py`, `u32find.py` | Static helpers on the executable (references, callers, disassembly) and memory searches |
+| `fitmask.py`, `glbinfo.py` | Fit a downloaded .glb (with its node transforms) onto a base model's bounds and write a custom model folder (model.glb, texture.png + palette.png) |
+| `q64find.py`, `q64find2.py`, `rref2.py`, `strfind.py`, `nametrap.py` | Memory searches: 64-bit values (also in regions over 1 GiB), pointers into a range, strings; trap targets for the texture name table |
+| `listtest.py` | Live test that wrote into the texture lists made at dressing (changed nothing) |

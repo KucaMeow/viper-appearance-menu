@@ -28,6 +28,8 @@ const MAPS: [u32; 3] = [COLOR, BUMPS, SHINE];
 /// Two more, to tell whose a row is.
 const DETAIL: u32 = 0x7C00_55B9;
 const SHINE_2: u32 = 0x739E_3D0D;
+/// The picture the palette index is read from (place 4 of the character's shader copies).
+const INDEX_PICTURE: u32 = 0xCDB6_A6B5;
 
 /// What a person wears, one row for each thing: from the entity to its drawable, and from there to
 /// the rows (the game keeps two lists).
@@ -52,6 +54,10 @@ const ENDING: &[u8] = b".#dr\0";
 const LOW: usize = 0x1_0000_0000;
 const HIGH: usize = 0x7_0000_0000;
 const TICK_MS: u64 = 30;
+/// How far into a loaded copy of a model its name is looked for.
+const COPY_LOOK: usize = 0x2000;
+/// Names found outside a model's copy, to say a few of them.
+static SKIPS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 /// Bytes looked at on one tick: at first, and later.
 const FAST: usize = 24 << 20;
 const SLOW: usize = 3 << 20;
@@ -152,6 +158,9 @@ struct Cell {
 }
 
 struct Active {
+    /// Only this copy of the model is changed.
+    copy: Option<crate::copy::Copy>,
+    copy_said: bool,
     /// The game's own textures of the model, to find its row by.
     marks: Vec<(u32, u64)>,
     cells: Vec<Cell>,
@@ -413,6 +422,7 @@ impl Active {
                     counts: (old, counts),
                 };
                 spot.put(true);
+                viper::log!("mesh:   vertices {:X} (record {:X}), triangles {:X}, at {name_at:X}", p.vertices.1, p.vertices.0, p.index.1);
                 self.spots.push(spot);
             }
             let room: usize = places.iter().map(Vec::len).sum();
@@ -442,8 +452,77 @@ impl Active {
         for (at, param) in textures(name_at, &MAPS) {
             let Some(image) = self.images.iter().find(|i| i.param == param) else { continue };
             found |= param == COLOR;
-            let new = (image.object as u64).to_le_bytes().to_vec();
+            // SAFETY: `textures` has just checked the place.
+            let old = unsafe { rd::<u64>(at) };
+            // A copy gets handles of its own, shaped as the game's.
+            let own = self.copy.and_then(|_| own_handle(old, image.object - LINK));
+            let new = own.unwrap_or(image.object as u64).to_le_bytes().to_vec();
             self.links.push(Link { name_at, at, old: bytes(at, 8).to_vec(), new });
+        }
+        // Test: what a copy's material holds in its picture places.
+        if self.copy.is_some() {
+            for (shader, param, word) in parameters(name_at) {
+                if word & 3 != 0 {
+                    continue;
+                }
+                // SAFETY: `parameters` has just checked the shader.
+                let table = unsafe { rd::<usize>(shader + 0x10) };
+                let at = table.wrapping_add(2 * word as usize);
+                if !readable(at, 8) {
+                    continue;
+                }
+                // SAFETY: checked right before.
+                let v = unsafe { rd::<u64>(at) };
+                let p = (v & !STREAMED) as usize;
+                let inside: Vec<u64> = if readable(p, 0x60) { (0..12).map(|k| unsafe { rd::<u64>(p + 8 * k) }).collect() } else { Vec::new() };
+                viper::log!("copy: material {param:08X} at {at:X} = {v:X}: {inside:X?}");
+            }
+        }
+        // Test: the copy names its bumps texture where it named its picture, to see whether the
+        // game finds textures by name when it dresses someone.
+        if let Some(c) = self.copy.filter(|_| NAME_SWAP_TEST) {
+            let name_of_texture = |param: u32| {
+                textures(name_at, &[param]).first().and_then(|&(at, _)| {
+                    // SAFETY: `textures` has just checked the place.
+                    let t = streamed_texture(unsafe { rd::<u64>(at) })?;
+                    let n = (readable(t + 0x30, 8)).then(|| unsafe { rd::<usize>(t + 0x30) })?;
+                    (readable(n + 8, 8)).then(|| unsafe { rd::<u64>(n + 8) })
+                })
+            };
+            if let (Some(from), Some(to)) = (name_of_texture(INDEX_PICTURE), name_of_texture(BUMPS)) {
+                let mut swapped = 0;
+                for object in c.objects() {
+                    let mut p = object;
+                    while p + 8 <= object + COPY_LOOK * 4 && readable(p, 8) {
+                        // SAFETY: checked right before.
+                        if unsafe { rd::<u64>(p) } == from {
+                            write(p, &to.to_le_bytes());
+                            swapped += 1;
+                        }
+                        p += 8;
+                    }
+                }
+                viper::log!("copy: texture name {from:016X} -> {to:016X} in {swapped} places");
+            }
+        }
+        // A copy's own material: the picture the palette index is read from is ours too.
+        if self.copy.is_some() {
+            if let Some(image) = self.images.iter().find(|i| i.param == COLOR) {
+                // Test: the bumps texture's handle (a real one of the game) in the picture's place.
+                let bumps = textures(name_at, &[BUMPS]).first().map(|&(at, _)| unsafe { rd::<u64>(at) });
+                for (at, _) in textures(name_at, &[INDEX_PICTURE]) {
+                    // SAFETY: `textures` has just checked the place.
+                    let old = unsafe { rd::<u64>(at) };
+                    let own = if HANDLE_SWAP_TEST { bumps } else { own_handle(old, image.object - LINK) };
+                    if HANDLE_SWAP_TEST {
+                        viper::log!("copy: test: picture handle {old:X} -> {:X?}", own);
+                    }
+                    let new = own.unwrap_or(image.object as u64).to_le_bytes().to_vec();
+                    if !self.links.iter().any(|l| l.at == at) {
+                        self.links.push(Link { name_at, at, old: bytes(at, 8).to_vec(), new });
+                    }
+                }
+            }
         }
         for (at, param, room) in numbers(name_at) {
             let Some((_, v)) = self.numbers.iter().find(|n| n.0 == param) else { continue };
@@ -648,6 +727,60 @@ fn streamed_texture(handle: u64) -> Option<usize> {
     (pointer(texture) && readable(texture, LINK + LINK_VIEW + 8)).then_some(texture)
 }
 
+const OWN_HANDLES_OFF: bool = true;
+/// Test (2026-12-06, changed nothing on screen): swap a copy's texture names after it loaded.
+const NAME_SWAP_TEST: bool = false;
+/// Test: a copy's picture place gets the game's own bumps handle, to see whether handles are read when someone is dressed.
+const HANDLE_SWAP_TEST: bool = false;
+
+/// Numbers of the streamed texture list taken for our pictures.
+static TAKEN: [core::sync::atomic::AtomicUsize; 32] = [const { core::sync::atomic::AtomicUsize::new(0) }; 32];
+
+/// A streamed handle of our own that names `texture`, shaped like `old` (a streamed handle of the
+/// game's): a free entry of the game's texture list points at our texture, and an 8-byte block
+/// like `old`'s names that entry.
+fn own_handle(old: u64, texture: usize) -> Option<u64> {
+    use core::sync::atomic::Ordering::Relaxed;
+    // Off: the game reads entries of this list through its own page tables, and an entry that
+    // points at our texture crashed it (2026-12-06).
+    if OWN_HANDLES_OFF {
+        return None;
+    }
+    if old & STREAMED == 0 {
+        return None;
+    }
+    let block = (old & !STREAMED) as usize;
+    let list_at = viper_rt::link::game_addr(STREAMED_LIST);
+    if !readable(block, 8) || !readable(list_at, 8) {
+        return None;
+    }
+    // SAFETY: checked right before.
+    let (mut b, list) = unsafe { (rd::<[u8; 8]>(block), rd::<usize>(list_at)) };
+    let number = u16::from_le_bytes([b[6], b[7]]) as usize;
+    if !pointer(list) || !readable(list, STREAMED_MOST * STREAMED_ENTRY) {
+        return None;
+    }
+    // SAFETY: the list was checked whole.
+    let entry = |n: usize| unsafe { rd::<[u64; 2]>(list + n * STREAMED_ENTRY) };
+    let theirs = entry(number);
+    // The same texture again: the number taken for it before.
+    let free = (1..STREAMED_MOST).rev().find(|&n| {
+        let e = entry(n);
+        e[0] == texture as u64 || (e == [0, 0] && !TAKEN.iter().any(|t| t.load(Relaxed) == n))
+    })?;
+    if entry(free)[0] != texture as u64 {
+        if let Some(t) = TAKEN.iter().find(|t| t.load(Relaxed) == 0) {
+            t.store(free, Relaxed);
+        }
+        write(list + free * STREAMED_ENTRY + 8, &theirs[1].to_le_bytes());
+        write(list + free * STREAMED_ENTRY, &(texture as u64).to_le_bytes());
+    }
+    b[6..8].copy_from_slice(&(free as u16).to_le_bytes());
+    let ours = alloc::boxed::Box::leak(alloc::boxed::Box::new(b)).as_ptr() as u64;
+    viper::log!("mesh: texture number {free:X} for {texture:X} (instead of {number:X})");
+    Some(STREAMED | ours)
+}
+
 /// The view a texture's link names, if it is one.
 fn view_of(texture: usize) -> Option<usize> {
     // SAFETY: the caller checked the texture; the link and view are checked here.
@@ -766,8 +899,40 @@ impl State {
     /// Makes the GPU read the custom picture where it reads the game's picture of the rows: the
     /// views of the game's textures that the rows had get a copy of the custom picture's view.
     /// The game writes a view again when more of its texture comes in, so this is kept up.
+    /// A copy of a model is changed in the frame it has loaded, before it is drawn: the graphics
+    /// card keeps what it saw first.
+    fn fresh_copies(&mut self) {
+        for a in self.active.iter_mut() {
+            let (Some(c), Some(name)) = (a.copy, a.name.clone()) else { continue };
+            // The pictures as soon as they are made, before anyone wears the copy.
+            for i in a.images.iter_mut().filter(|i| i.object == 0) {
+                i.object = object(i.id).unwrap_or(0);
+            }
+            for n in a.copies.clone() {
+                if !a.links.iter().any(|l| l.name_at == n) {
+                    a.pictures(n);
+                }
+            }
+            let objects: Vec<usize> = c.objects().collect();
+            for object in objects {
+                if name.is_empty() || !readable(object, COPY_LOOK) {
+                    continue;
+                }
+                let first = name.as_bytes()[0];
+                for at in object..object + COPY_LOOK - name.len() {
+                    // SAFETY: inside the range checked above.
+                    if unsafe { rd::<u8>(at) } == first && named(at, &name) && !a.copies.contains(&at) {
+                        viper::log!("mesh: {}: the copy is here at once ({at:X})", a.label);
+                        a.change(at);
+                    }
+                }
+            }
+        }
+    }
+
     fn keep_pictures(&mut self) {
-        for a in &mut self.active {
+        // A copy has its own material: the game's shared texture is left alone.
+        for a in self.active.iter_mut().filter(|a| a.copy.is_none()) {
             let Some(ours) = a.images.iter().find(|i| i.param == COLOR && i.object != 0).map(|i| i.object - LINK) else {
                 continue;
             };
@@ -775,6 +940,24 @@ impl State {
                 continue;
             };
             let new: [u8; VIEW] = bytes(our_view, VIEW).try_into().unwrap_or([0; VIEW]);
+            // Test: where the copy's texture handles live.
+            if let Some(c) = a.copy.filter(|_| !a.copy_said && !a.cells.is_empty()) {
+                a.copy_said = true;
+                viper::log!("copy: {}: copy at {:X}, original at {:X}", a.label, c.object(), c.original_object());
+                for cell in &a.cells {
+                    let block = (cell.old & !STREAMED) as usize;
+                    let number = if cell.old & STREAMED != 0 && readable(block, 8) {
+                        // SAFETY: checked right before.
+                        unsafe { rd::<u16>(block + 6) }
+                    } else {
+                        0
+                    };
+                    viper::log!(
+                        "copy:   cell {:X} old {:X} new {:X}: block in copy {}, number {number:X}, texture {:X?}",
+                        cell.at, cell.old, cell.new, c.holds(block), streamed_texture(cell.old)
+                    );
+                }
+            }
             // The game's pictures the rows had, and their views now.
             let mut want: Vec<(usize, usize)> = Vec::new();
             for c in &a.cells {
@@ -810,6 +993,12 @@ impl State {
     fn put_on_again(&mut self, g: &Game<'_>) {
         let now = g.now_ms();
         for a in &mut self.active {
+            // A copy is changed before it is worn: putting it on again only risks losing it.
+            if a.copy.is_some() {
+                a.fresh = false;
+                a.again = None;
+                continue;
+            }
             if core::mem::take(&mut a.fresh) {
                 // Wait for the other copies of the model.
                 a.again = Some(now + AGAIN_MS);
@@ -864,7 +1053,7 @@ impl State {
 
     fn find_names(&mut self) {
         for a in self.active.iter_mut().filter(|a| a.name.is_none()) {
-            let Some(id) = catalog::model_of(a.piece, a.variant) else { continue };
+            let Some(id) = a.copy.map(|c| c.original).or_else(|| catalog::model_of(a.piece, a.variant)) else { continue };
             match name_of(id) {
                 // Never models of children.
                 Some(n) if !n.contains("_mk") && !n.contains("_fk") => {
@@ -929,6 +1118,12 @@ impl State {
             for (p, k) in found {
                 let a = &mut self.active[k];
                 if a.name.as_deref().is_some_and(|n| named(p, n)) {
+                    if let Some(c) = a.copy.filter(|c| !c.holds(p)) {
+                        if SKIPS.fetch_add(1, core::sync::atomic::Ordering::Relaxed) < 40 {
+                            viper::log!("mesh: {} skips {p:X} (copy at {:X}, original at {:X})", a.label, c.object(), c.original_object());
+                        }
+                        continue;
+                    }
                     a.change(p);
                 }
             }
@@ -1045,6 +1240,17 @@ pub struct Model<'a> {
     pub numbers: &'a [(u32, Vec<f32>)],
     /// Keep the base's bumps and shine.
     pub keep_maps: bool,
+    /// A copy of the base's model that is changed instead of the base's own.
+    pub copy: Option<crate::copy::Copy>,
+}
+
+/// Whether the custom shapes and pictures of `pieces` have gone into their copies.
+pub fn shaped(state: &Shared, pieces: &[u32]) -> bool {
+    state.try_borrow().is_ok_and(|s| {
+        pieces.iter().all(|p| {
+            s.active.iter().any(|a| a.piece == *p && (a.mesh.is_none() || !a.spots.is_empty()) && (a.images.is_empty() || !a.links.is_empty()))
+        })
+    })
 }
 
 /// Puts `file`'s shape on a piece for as long as `who` wears it.
@@ -1066,7 +1272,7 @@ pub fn wear(g: &Game<'_>, state: &Shared, m: &Model<'_>, piece: u32, variant: u3
     let Ok(mut s) = state.try_borrow_mut() else { return Err("busy") };
     let own = |p: Option<&str>| p.and_then(|p| g.read_mod_file(p).ok());
     let (normal, shine, palette) = (own(m.normal), own(m.shine), own(m.palette));
-    let mut key = key_of(format!("{:?} {:?} {}", m.hide, m.numbers, m.keep_maps).as_bytes()) ^ whole;
+    let mut key = key_of(format!("{:?} {:?} {} {:?}", m.hide, m.numbers, m.keep_maps, m.copy.map(|c| c.id)).as_bytes()) ^ whole;
     for (k, f) in [&picture, &normal, &shine, &palette].into_iter().enumerate() {
         key = key.rotate_left(7) ^ f.as_ref().map_or(k as u64, |f| key_of(f));
     }
@@ -1093,7 +1299,7 @@ pub fn wear(g: &Game<'_>, state: &Shared, m: &Model<'_>, piece: u32, variant: u3
     add(SHINE, shine.or_else(|| flat.then(|| plain([0, 200, 255, 255]))));
     // One shape for a piece, and for a model.
     s.find_names();
-    let id = catalog::model_of(piece, variant);
+    let id = m.copy.map(|c| c.original).or_else(|| catalog::model_of(piece, variant));
     let name = id.and_then(name_of);
     s.active.retain_mut(|a| {
         let same = a.piece == piece || (name.is_some() && a.name.as_deref() == name);
@@ -1126,6 +1332,8 @@ pub fn wear(g: &Game<'_>, state: &Shared, m: &Model<'_>, piece: u32, variant: u3
         copies: Vec::new(),
         name: None,
         spots: Vec::new(),
+        copy: m.copy,
+        copy_said: false,
     });
     (s.at, s.first) = (LOW, true);
     if core::mem::replace(&mut s.running, true) {
@@ -1139,6 +1347,7 @@ pub fn wear(g: &Game<'_>, state: &Shared, m: &Model<'_>, piece: u32, variant: u3
         if s.active.is_empty() {
             return Ok(Flow::Stop);
         }
+        s.fresh_copies();
         s.keep_pictures();
         Ok(Flow::Continue)
     });
