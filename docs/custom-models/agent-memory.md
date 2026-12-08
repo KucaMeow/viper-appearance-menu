@@ -36,6 +36,13 @@ Keep model loading, skinning and picture code general, not tied to one base piec
 - **Never point game objects at our own GPU view** (freeing it corrupts the slot list and crashes); copy view contents instead.
 - **A trace that floods:** the guard-page trap keeps 256 notes; ignore instructions the game runs every frame.
 
+## State (2026-12-08)
+
+- Own texture pack mounts in game (texture-pack-notes PR): VIper `mount_texture_pack` / `mount_game_folder`, DataFile type 491, pack count went up and the key lookup found our pack. See research-notes.md.
+- **Own model archive, Phase 1 done (verified in game):** the mod loads our OWN unsigned .rpf by reading it into a buffer and opening `memory:$<addr>,<size>` (the "memory:" VFS device). The game reads a plain (unenciphered) table of contents and skips the signature on this path (archive devices carry flag +8 bit0 set), accepts our archive and registers it as a pack device. No signature break, no code patch. Research code is in the working tree (research modules), not the shipped mod source.
+- **Phase 2 (stream a model from it): one step left.** Repointing a copy's object->file handle to our archive makes the model loader go there, but it needs the device's **packfile** object (device+0x58, vtable 0x62FD480) which the bare memory: open does not build. The game builds it via the device vtable's +0x08 method (RVA 0xFC2490: builds+fills the packfile from the TOC, sets +0x58); the normal mount calls `[device+8](device, &out, 0, 0, ...)`. Next: run that for our archive so the game builds the packfile, then repoint and stream. Alternative to try: `mount_game_folder("vam:/", <mod folder>)` + the game's normal pack mount (which builds the packfile).
+- Reminder: the packfile is a run-time object, not stored in the .rpf; our archive file already has all it needs (TOC + data).
+
 ## State (2026-12-05)
 
 - Works in game: copies of a model (with its related, closer models) under new ids, own catalogue pieces that name them, shapes put in before the copy is drawn, a save guard for custom pieces. Not yet: own textures on copies (own streamed handles built, untested), the fit of downloaded models, a crash after minutes in the mask, random GPU hangs while loading.
