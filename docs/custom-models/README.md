@@ -28,6 +28,7 @@ Your own 3D model with its own UV layout, worn on a character like any piece (an
 
 0. [architecture.md](architecture.md): the platform plan these findings add up to — the four milestones, the three standalone components (mod / Blender add-on / packaging utility), how content gets into the game via VIper's API (textures done, geometry pending), and the sharing/standalone path.
 1. [research-notes.md](research-notes.md): every finding, with memory layouts, addresses (RVAs of the supported executable) and dead ends. Newest sections are at the end.
+1a. [research/standalone-model-loading.md](research/standalone-model-loading.md): the forming-and-loading chain — archive layout (done), device mount, the model store, and the two routes to load our own geometry. Updated each research cycle.
 2. [guide-ru.md](guide-ru.md): the user guide (Russian): getting a base piece out, editing in Blender, files a custom model needs.
 3. [future.md](future.md): the wanted features and what stands in their way.
 4. `tools/blender/appearance_menu_tools.py`: the Blender add-on (search a base, fit a model, hide body parts, export to the mod). `pieces.json` is its table of bases.

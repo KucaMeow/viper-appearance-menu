@@ -60,10 +60,14 @@ our bytes. (Route map and the crash analysis are in the local research log.)
 
 - **Pictures/textures:** solved upstream. Our own texture becomes a `.ttpf` texture pack mounted with
   `mount_texture_pack` — no change needed beyond using VIper 0.2.26+.
-- **Geometry/drawables:** not yet a public load kind. We need the data-file **type id for a drawable
-  dictionary** (and optionally a single drawable). Once known, the change upstream is small: add the
-  type constant + a `DataFileKind` variant + a mount helper, the same shape as the texture-pack support.
-  Proposed as a small **upstream PR to VIper**, not a fork.
+- **Geometry/drawables:** *not* a data-file type. Later analysis showed the drawable dictionary is not
+  loaded through `load_data_file`; it is streamed through the model store (`0xA92E700`) — the same store
+  the mod already drives for its copy-under-new-id. Loading our own geometry therefore means registering
+  our resource with that store/streamer, not adding a `DataFileKind`. The current approach is to register
+  our mounted resource as a streamable file so the game's own streamer loads it (Route B), or to build a
+  drawable dictionary from the resource (Route A). See
+  [research/standalone-model-loading.md](research/standalone-model-loading.md). A small upstream helper in
+  VIper may still expose the mount/registration, but there is no drawable data-file type to add.
 
 ## Standalone and sharing (milestones 3–4)
 
