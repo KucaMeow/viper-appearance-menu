@@ -12,7 +12,7 @@ our geometry. Companion to [research-notes.md](../research-notes.md) and
 | Forming a `.rpf` archive | **Research complete** — layout fully specified; a packaging utility can build it. |
 | Mounting the archive | Structurally mapped; the clean call is runtime-only (reuses in-process globals). |
 | Loading geometry into the model store | Structurally mapped; the mod already drives the store at runtime. |
-| Registering our resource as streamable (Route B) | Current RE focus. |
+| Registering our resource as streamable (Route B) | Inferred viable; mount+register is one act (archive ctor). |
 | Final confirmation | Needs a runtime pass (several linkages live in runtime-initialized memory). |
 
 ## 1. Forming the archive — specified
@@ -70,18 +70,34 @@ and lets the game streamer fill the slot when the new id is worn.
   `entry+0x30`. No such constructor exists in the mod or the launcher today; the RE target is the engine
   function that builds a dictionary from a streaming object (near the bind-lod-drawables writer `0x469440`
   and the render-data builder `0x27BB3B0`).
-- **Route B — streamable-file registration (current focus).** Register our mounted resource as a *new*
+- **Route B — streamable-file registration (inferred viable).** Register our mounted resource as a *new*
   streamable file (its own id in table `0xABCC598`, resolving to our device entry), then clone a slot
-  pointing at that id — and the game's own streamer loads our geometry. This reuses the mod's proven
-  file-table writes and the mount work above. Open RE: the file-id ↔ device/entry mapping and the
-  registrar that assigns a new file id.
+  pointing at that id — and the game's own streamer loads our geometry. The streamer (`0x4EFC970`) was
+  confirmed: it reads `FILES[index]` to get a 32-bit file id, resolves it via the device table
+  (`0x98D4B30`) — file id = `(device_index << 16) | low16`, list A for device `0..0x3E7`, list B above —
+  and streams the resolved entry. Setting `FILES[G]` to our id + the bit is exactly the write the mod
+  already does for its clone.
+
+  **Unification with the mount work:** the archive-open ctor (`0xFC2240`) both opens the `.rpf` *and*
+  registers it in the device table (it calls the device registrar `0x55B2550` and stores the returned
+  device index in the new object's `+0x0C` word). So mounting our `.rpf` through that ctor is the same act
+  as registering it as a streamable device — and its entries become addressable by file id. The ctor needs
+  the in-process context global, so this is a runtime operation. A plain folder mount does **not** register
+  a device, so it alone yields no file id.
+
+  End-to-end (inferred viable): at runtime, open+register our `.rpf` via the archive ctor → its entries get
+  file ids → clone a model-store slot pointing `FILES[G]` at our id → the game streams our geometry when
+  the new id is worn. Remaining unknown (mostly runtime): the exact archive-entry object layout the ctor
+  fills, and which file id a given entry gets.
 
 ## 5. What is left
 
-- One or two more RE passes to nail Route B's registrar (or, failing that, Route A's dictionary builder).
-- Then a **runtime pass**: several linkages (the mount context globals, the slot's backing field) live in
-  runtime-initialized memory and can only be confirmed with the game running. A runtime checklist exists:
-  dump a live slot's `entry+0x30`; read/write-probe `0xABCC598`/`0xABCC5B0`; the model registry; compare
-  the direct-table read against `0x3B530`.
+- One last offline pass: trace the archive-open ctor's entry-object layout and how an entry in our archive
+  maps to a file id, to pin the exact runtime call sequence (open+register → file id → clone slot).
+- Then a **runtime pass**: several linkages (the mount context globals, the archive-entry layout, the
+  slot's backing field) live in runtime-initialized memory and can only be confirmed with the game running.
+  A runtime checklist exists: dump a live slot's `entry+0x30`; read/write-probe `0xABCC598`/`0xABCC5B0`;
+  the model registry; compare the direct-table read against `0x3B530`; open+register a test archive and
+  read back its device index and an entry's file id.
 - Item *registration as a first-class wardrobe entry* is a later (sharing) concern and is handled by the
   mod's own catalog/registry path, not required for preview loading.
