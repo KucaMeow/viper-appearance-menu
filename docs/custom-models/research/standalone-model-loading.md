@@ -12,8 +12,11 @@ our geometry. Companion to [research-notes.md](../research-notes.md) and
 | Forming a `.rpf` archive | **Research complete** — layout fully specified; a packaging utility can build it. |
 | Mounting the archive | Structurally mapped; the clean call is runtime-only (reuses in-process globals). |
 | Loading geometry into the model store | Structurally mapped; the mod already drives the store at runtime. |
-| Registering our resource as streamable (Route B) | Inferred viable; mount+register is one act (archive ctor). |
+| Registering our resource as streamable (Route B) | Inferred viable; mount+register is one act (archive ctor). Full runtime sequence in §6. |
 | Final confirmation | Needs a runtime pass (several linkages live in runtime-initialized memory). |
+
+Offline reverse-engineering of the loading path is **complete**; the decisive next step is a runtime test
+of the §6 sequence.
 
 ## 1. Forming the archive — specified
 
@@ -101,3 +104,29 @@ and lets the game streamer fill the slot when the new id is worn.
   read back its device index and an entry's file id.
 - Item *registration as a first-class wardrobe entry* is a later (sharing) concern and is handled by the
   mod's own catalog/registry path, not required for preview loading.
+
+## 6. Route B — the runtime sequence (for the runtime pass)
+
+The offline reverse-engineering is complete; the sequence below is what to run with the game up.
+
+1. **Open + register our archive.** Call the archive-open helper (`0xFC21C0`): it allocates the device
+   object, then directly calls the ctor (`0xFC2240`), which opens the archive (magic `0x52504639`) and
+   registers it in the device table (`0x98D4B30`), storing the device index in the object's `+0x0C`.
+   The ctor needs the content context pointer (an in-process global) and our archive header.
+2. **Read back the ids** (success only): device index at `+0x0C`; the streamable **file id** at `+0x28`,
+   which the ctor forms as `(device << 16) | low16`; the dictionary pointer at `+0x30`. Bail if `+0x18`
+   is still the `-1` sentinel or `+0x10` is null.
+3. **Clone a model-store slot** (the mod's existing alias recipe) but set its file-table entry
+   (`0xABCC598`) to **our** file id (and the bit in `0xABCC5B0`) — the one change versus the stock clone,
+   which shares the original's file id. Point the style at the new id.
+4. **Wear → stream.** The streamer (`0x4EFC970`) resolves our file id through the device table to our
+   entry and streams our geometry into the slot.
+
+**Runtime checks:** context global valid; open succeeds (`+0x18 != -1`); device index at `+0x0C`; file id
+at `+0x28` with high-16 == device index; dict at `+0x30` non-null; the new id wears without a crash
+(autosave off).
+
+**Main risk:** step 1 reuses the content pipeline's context for a standalone archive; whether that behaves
+correctly (vs a registered content pack) is the first thing the runtime pass must confirm. If it does not,
+the fallback is to build the drawable dictionary from our resource directly (near the bind-lod-drawables
+writer `0x469440` / the render-data builder `0x27BB3B0`) — not yet fully traced.
