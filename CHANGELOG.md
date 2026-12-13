@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.1.19
+
+- **Fixed periodic 5-second hitching/freezing with lower-body detail toggles enabled (`v0.1.18` regression)**:
+  - Replaced uncached per-piece `VirtualQuery` calls and unconditional `models.bin` linear scans with a multi-entry sorted OS `RegionCache` and lazy `KIND_PANTS`-only leggings lookup (reducing `VirtualQuery` syscalls from tens of thousands down to ~10–40 per initial sweep).
+  - Eliminated periodic full-catalog rescans when NPC clothing sets stream in/out of the world: once the initial/toggle sweep finishes (time-sliced with a 4 ms per-frame budget), background ticks do zero work and zero syscalls.
+  - Added fast O(1) Swiss-table on-demand patching (`patch_items`) right before equipping or previewing items so newly streamed NPC tights/stockings/socks are patched instantaneously without freezing the game thread.
+
 ## v0.1.18
 
 - **Keep lower-body details under tights, stockings, underwear, and bottoms** (`Settings > Keep lower-body details under clothes`, persisted in `mods/viper_appearance_menu/body_details.txt` and launcher UI):

@@ -147,7 +147,9 @@ fn register(m: &mut Mod) {
         let w = w_pin.clone();
         g.every(1500, move |g| {
             if let Ok(mut w) = w.try_borrow_mut() {
-                w.details.sync();
+                if w.details.needs_sweep() {
+                    w.step_details_sweep(g, &[]);
+                }
                 w.persist_tick(g);
             }
             Ok(Flow::Continue)
@@ -725,6 +727,7 @@ struct Wardrobe {
     fav_watching: bool,
     /// Reversible lower-body detail preservation & tights/socks body-cull override state.
     details: details::State,
+    details_sweeping: bool,
 }
 
 /// A section of the lists that is open in the menu.
@@ -2412,7 +2415,7 @@ impl Wardrobe {
             return Err(Error::EntityGone);
         }
         if self.details.any_active() {
-            self.details.sync();
+            self.details.patch_items(&job.items);
         }
         let asked = g.now_ms();
         let ready = match self.prepared.iter().position(|r| r.want == job.items) {
@@ -2573,6 +2576,9 @@ impl Wardrobe {
                 let Ok(mut w) = this.try_borrow_mut() else { return Ok(()) };
                 let wanted = w.preview.as_ref().is_some_and(|p| p.id == id);
                 if loaded && wanted && !w.prepared.iter().any(|r| r.want == want) {
+                    if w.details.any_active() {
+                        w.details.patch_items(&want);
+                    }
                     match fast::prepare(g, &want) {
                         Ok(r) => w.prepared.push(r),
                         Err(e) => viper::log!("appearance: not prepared: {e}"),
@@ -3465,9 +3471,32 @@ impl Wardrobe {
         if rewrite {
             self.write_body_details(g);
         }
-        if self.details.any_active() {
-            self.details.sync();
+        if self.details.needs_sweep() {
+            self.step_details_sweep(g, &[]);
         }
+    }
+
+    fn step_details_sweep(&mut self, g: &Game<'_>, priority_items: &[Item]) {
+        let stats = self.details.step_sweep(|| g.now_ms(), priority_items);
+        if stats.completed || self.details_sweeping {
+            return;
+        }
+        self.details_sweeping = true;
+        let this = self.this.clone();
+        g.every(16, move |g| {
+            let Some(this) = this.upgrade() else { return Ok(Flow::Stop) };
+            let Ok(mut w) = this.try_borrow_mut() else { return Ok(Flow::Continue) };
+            if !w.details.needs_sweep() {
+                w.details_sweeping = false;
+                return Ok(Flow::Stop);
+            }
+            let st = w.details.step_sweep(|| g.now_ms(), &[]);
+            if st.completed {
+                w.details_sweeping = false;
+                return Ok(Flow::Stop);
+            }
+            Ok(Flow::Continue)
+        });
     }
 
     fn write_body_details(&self, g: &Game<'_>) {
@@ -3496,7 +3525,8 @@ impl Wardrobe {
         }
         self.details.keep_lower_details = on;
         self.write_body_details(g);
-        self.details.sync();
+        let current_items = self.current(g).map(|(_, items)| items).unwrap_or_default();
+        self.step_details_sweep(g, &current_items);
         let (styles, masks) = self.details.active_patch_counts();
         let msg = if on {
             format!("Keep lower-body details: On ({styles} style, {masks} mask)")
@@ -3513,7 +3543,8 @@ impl Wardrobe {
         }
         self.details.no_tights_cull = on;
         self.write_body_details(g);
-        self.details.sync();
+        let current_items = self.current(g).map(|(_, items)| items).unwrap_or_default();
+        self.step_details_sweep(g, &current_items);
         let (styles, masks) = self.details.active_patch_counts();
         let msg = if on {
             format!("No body culling under tights & socks: On ({styles} style, {masks} mask)")

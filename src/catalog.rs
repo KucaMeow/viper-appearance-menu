@@ -31,18 +31,18 @@ const SITES: [(u32, [u8; 7]); 5] = [
 const KINDS: u32 = 0x0AB5_67F8;
 const KIND_SIZE: usize = 40;
 const KIND_KEPT: usize = 0x20;
-const PIECE_KIND: usize = 0x18;
+pub(crate) const PIECE_KIND: usize = 0x18;
 
-const PIECE_SIZE: usize = 0x58;
+pub(crate) const PIECE_SIZE: usize = 0x58;
 const OUTFIT_SIZE: usize = 0x50;
-const PARENT: usize = 0x04;
-const VARIANT_COUNT: usize = 0x0C;
-const VARIANTS: usize = 0x10;
-const VARIANT_SIZE: usize = 0xB8;
-const VARIANT_MODEL: usize = 8;
-const HIDES: usize = 0x60;
-const HIDE_COUNT: usize = 0x68;
-const HIDE_SIZE: usize = 36;
+pub(crate) const PARENT: usize = 0x04;
+pub(crate) const VARIANT_COUNT: usize = 0x0C;
+pub(crate) const VARIANTS: usize = 0x10;
+pub(crate) const VARIANT_SIZE: usize = 0xB8;
+pub(crate) const VARIANT_MODEL: usize = 8;
+pub(crate) const HIDES: usize = 0x60;
+pub(crate) const HIDE_COUNT: usize = 0x68;
+pub(crate) const HIDE_SIZE: usize = 36;
 const PROPS: usize = 0x30;
 const PROP_COUNT: usize = 0x38;
 /// The property that names a piece's default variant, and the game's usual variant.
@@ -649,44 +649,29 @@ pub fn hides(hash: u32, variant: u32) -> Vec<(u32, usize)> {
     out
 }
 
-/// One loaded variant record exposed to [`scan_variants`].
-pub struct VariantScan {
-    pub kind_hash: u32,
-    pub variant_addr: usize,
-    pub variant_hash: u32,
-    pub model_id: u64,
-    /// `(layer_hash, mask_32b_addr)` entries owned directly by this variant record.
-    pub hides: Vec<(u32, usize)>,
+/// Verified header of the game's `PIECES` Swiss hash table (`0x0AB5_66C0`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PiecesTable {
+    pub records: usize,
+    pub groups: usize,
+    pub group_count: usize,
 }
 
-/// Scans every loaded piece's own variant records in `PIECES`, after verifying [`SITES`].
-pub fn scan_variants(mut f: impl FnMut(&VariantScan)) {
+/// Verifies [`SITES`] and returns the live `PIECES` table pointers, or `None` if not loaded yet.
+pub fn pieces_table() -> Option<PiecesTable> {
     let mut m = Mem::default();
     if !SITES.iter().all(|(rva, want)| m.get::<[u8; 7]>(game_addr(*rva)) == Some(*want)) {
-        return;
+        return None;
     }
-    let Some(pieces) = table(&mut m, PIECES, PIECE_SIZE) else { return };
-    for (&_hash, &rec) in &pieces {
-        let kind_hash = kind_of(&mut m, &pieces, rec);
-        let n = m.get::<i32>(rec + VARIANT_COUNT).unwrap_or(0).clamp(0, 256) as usize;
-        let list: usize = m.get(rec + VARIANTS).unwrap_or(0);
-        if n == 0 || list == 0 {
-            continue;
-        }
-        for k in 0..n {
-            let v = list + k * VARIANT_SIZE;
-            let Some(variant_hash) = m.get::<u32>(v) else { break };
-            let model_id = m.get::<u64>(v + VARIANT_MODEL).unwrap_or(0);
-            let mut hides = Vec::new();
-            if let (Some(masks), Some(count)) = (m.get::<usize>(v + HIDES), m.get::<u16>(v + HIDE_COUNT)) {
-                for i in 0..usize::from(count.min(64)) {
-                    let one = masks + i * HIDE_SIZE;
-                    if let Some(layer) = m.get::<u32>(one).filter(|_| m.ok(one, HIDE_SIZE)) {
-                        hides.push((layer, one + 4));
-                    }
-                }
-            }
-            f(&VariantScan { kind_hash, variant_addr: v, variant_hash, model_id, hides });
-        }
+    let t: usize = m.get(game_addr(PIECES))?;
+    if m.get::<u8>(t + 0x28)? != 1 {
+        return None;
     }
+    let records: usize = m.get(t + 0x10)?;
+    let group_count = (m.get::<u32>(t + 0x18)? & 0x0FFF_FFFF) as usize;
+    let groups: usize = m.get(t + 0x20)?;
+    if !group_count.is_power_of_two() || group_count > 0x1_0000 || records == 0 || groups == 0 {
+        return None;
+    }
+    Some(PiecesTable { records, groups, group_count })
 }
