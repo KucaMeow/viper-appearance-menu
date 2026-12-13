@@ -134,3 +134,9 @@ See [docs/BUILD.md](docs/BUILD.md).
 ## License
 
 [GPL-3.0-or-later](LICENSE), like VIper itself. The DejaVu fonts have [their own license](licenses/DejaVu-LICENSE).
+
+## Credits
+
+- **KucaMeow** (`@kucameow`, [Discord](https://discord.com/users/353551976073789441), [GitHub](https://github.com/KucaMeow)) — maintainer, custom-models research & upstream repo
+- **bobinson** (`@sirbobinson`, [Discord](https://discord.com/users/733819417489702973)) — preset persistence feedback & testing
+- **Prince Sora** (`@princesora`, [Discord](https://discord.com/users/160186639761539072)) — body-shape slider feedback
