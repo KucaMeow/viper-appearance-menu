@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.1.16
+
+- **Xbox & DualSense controller camera controls (Body editor & Wardrobe screen)**:
+  - Reads controller axes directly from XInput, GameInput, and the game's own pad devices (`PAD_DEVICES`), so both Xbox and native DualSense controllers work seamlessly while the menu is open (even while game controls are suppressed).
+  - **Right Stick (Left / Right)**: smooth 360° camera orbit around your character (replaces choppy 45° ped turn steps).
+  - **Right Stick (Up / Down)**: smooth vertical camera height panning from feet to head, with distance-scaled speed for precise framing while zoomed in.
+  - **LT / RT (L2 / R2)**: smooth analog zoom out / zoom in.
+- **Keyboard vertical camera panning**: added <kbd>Numpad 9</kbd> / <kbd>Numpad 3</kbd> (or <kbd>Shift</kbd> + <kbd>Home</kbd> / <kbd>End</kbd>) to pan camera height up/down alongside <kbd>Ins</kbd>/<kbd>Del</kbd> (orbit) and <kbd>Home</kbd>/<kbd>End</kbd> (zoom).
+
 ## v0.1.15
 
 - **Protect built-in Body shape categories from legacy `custom_names.txt` overrides**: any stale `<hash>||clothes` or custom-name entries in `mods/viper_appearance_menu/custom_names.txt` for the 40 built-in `bodyshape*` kinds are now ignored, so all 13 regions, 40 categories, and 539 presets always appear in `Body editor > Body shape` even on existing installs that previously clicked "This is clothes" on body morphs.

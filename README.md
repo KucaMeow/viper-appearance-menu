@@ -7,7 +7,7 @@
 **Change how your character looks, or become someone else.**<br>
 A mod for the [VIper](https://viper-mods.com/) launcher.
 
-[![Version](https://img.shields.io/badge/version-0.1.14-1b4f8a)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.1.16-1b4f8a)](CHANGELOG.md)
 [![VIper](https://img.shields.io/badge/VIper-0.2.20-1b4f8a)](https://viper-mods.com/)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-1b4f8a)](LICENSE)
 
@@ -78,12 +78,13 @@ Delete these from the `mods` folder:
 | <kbd>Enter</kbd> | Keep it |
 | <kbd>Backspace</kbd> | Leave. What you didn't keep goes away |
 
-**Camera**, on both
+**Camera**, on both (Xbox, DualSense & Keyboard)
 
-| Key | What it does |
+| Input | What it does |
 | --- | --- |
-| <kbd>Ins</kbd> <kbd>Del</kbd> or right stick | Turn the character |
-| <kbd>Home</kbd> <kbd>End</kbd> or right stick | Zoom |
+| Right stick (left / right) or <kbd>Ins</kbd> <kbd>Del</kbd> | Orbit smoothly around the character |
+| Right stick (up / down) or <kbd>Num9</kbd> <kbd>Num3</kbd> (<kbd>Shift</kbd> + <kbd>Home</kbd>/<kbd>End</kbd>) | Move camera up / down (feet to head) |
+| <kbd>LT</kbd> / <kbd>RT</kbd> (<kbd>L2</kbd> / <kbd>R2</kbd>) or <kbd>Home</kbd> <kbd>End</kbd> | Zoom out / in |
 
 Keys and options can be changed on the mod's page in the launcher.
 

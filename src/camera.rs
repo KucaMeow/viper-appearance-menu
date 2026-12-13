@@ -1,18 +1,18 @@
-//! The camera of the menu and the wardrobe screen: it stands in front of the character, looks at the part being
-//! changed. The character is held still, and turns with the game's own turning animation.
+//! The camera of the menu and the wardrobe screen: it frames the character on the part being
+//! changed while holding the character still.
 //!
-//! Insert and Delete (or the right stick) turn the character, Home and End (or the right stick) move
-//! the camera closer and farther.
+//! Controller (Xbox & DualSense): Right Stick orbits around the character (left/right) and moves
+//! the camera up/down; LT/RT (L2/R2) zooms out/in.
+//! Keyboard: Insert/Delete orbit, Home/End zoom in/out, Numpad 9/3 (or Shift + Home/End) move up/down.
 
 use alloc::rc::Rc;
 use alloc::vec::Vec;
 use core::cell::RefCell;
-use core::f32::consts::{FRAC_PI_4, PI};
+use core::f32::consts::PI;
 
-use viper::controls;
 use viper::{Camera, Error, Flow, Game, Key, Ped, Result, ScriptHandle, Vec3};
 use viper_rt::command::{self as raw, Args};
-use viper_rt::keys::{self, KeyState};
+use viper_rt::keys::{self, KeyState, KeyTable};
 use viper_rt::layout::{Command, Site};
 
 use crate::catalog;
@@ -27,24 +27,35 @@ const FREEZE: Command = Command {
 const FREEZE_CODE: [u8; 16] =
     [0x56, 0x57, 0x48, 0x83, 0xec, 0x38, 0x83, 0x79, 0x10, 0x00, 0x48, 0x89, 0xce, 0x78, 0x39, 0x48];
 
+/// `f32 x2` analog triggers (`left_trigger`, `right_trigger` in `0.0..=1.0`) on each game pad
+/// device (`PAD_DEVICES`, written by `0x0439_EEF0`: `vmovss [rdi + idx*4 + 0x48], xmm0`).
+#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+const PAD_DEVICE_TRIGGERS: usize = 0x48;
+
 const TICK_MS: u64 = 33;
 const FOV: f32 = 45.0;
-/// One press turns this far; held, again after each [`TURN_AGAIN_MS`].
-const TURN_STEP: f32 = FRAC_PI_4;
-const TURN_AGAIN_MS: u64 = 450;
-/// The turning animation gets this long; what is left is turned without it.
-const TURN_MS: u64 = 1_800;
-const CLOSE: f32 = 0.08;
-/// Parts of the distance per second.
-const ZOOM: f32 = 1.2;
+/// Radians per second at full Right Stick X / Ins-Del deflection (~138 deg/s).
+const ORBIT_SPEED: f32 = 2.4;
+/// Fractional distance change per second at full trigger / Home-End deflection.
+const ZOOM_SPEED: f32 = 1.2;
+/// Base vertical camera speed (meters per second at ~1.5 m distance).
+const HEIGHT_SPEED: f32 = 1.0;
+const MIN_ZOOM: f32 = 0.35;
+const MAX_ZOOM: f32 = 2.5;
+const MIN_DISTANCE: f32 = 0.45;
+const MAX_DISTANCE: f32 = 6.5;
+/// Target height bounds relative to the ped's center (roughly feet to top of head).
+const MIN_HEIGHT: f32 = -0.95;
+const MAX_HEIGHT: f32 = 0.85;
 /// How long the camera gets to come on before it is asked for again.
 const SHOWN_MS: u64 = 700;
-const DEAD_ZONE: f32 = 0.2;
+const STICK_DEAD_ZONE: f32 = 0.20;
+const TRIGGER_DEAD_ZONE: f32 = 0.08;
 /// How fast the camera goes to a new place: the part of the way each tick.
 const FOLLOW: f32 = 0.25;
 
 /// What the camera looks at: height over the middle of the body, distance, and whether from behind.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Focus(pub f32, pub f32, pub bool);
 
 pub const WHOLE: Focus = Focus(0.0, 2.9, false);
@@ -111,21 +122,105 @@ pub fn focus(place: &str) -> Focus {
     FOCUS.iter().find(|f| place == f.0 || place.strip_prefix(f.0).is_some_and(|r| r.starts_with(" / "))).map_or(WHOLE, |f| f.1)
 }
 
+/// Raw controller analog axes used to control the camera (works for both Xbox & DualSense).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct PadAxes {
+    /// Right stick X (`-1.0` left .. `+1.0` right).
+    rx: f32,
+    /// Right stick Y (`-1.0` down .. `+1.0` up).
+    ry: f32,
+    /// Left trigger (`LT` / `L2`, `0.0..=1.0`): zoom out.
+    lt: f32,
+    /// Right trigger (`RT` / `R2`, `0.0..=1.0`): zoom in.
+    rt: f32,
+}
+
+/// Combined camera control input for one tick (after deadzones & clamping to `[-1, 1]`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct CameraInput {
+    /// Horizontal orbit around the character (`-1.0..=1.0`).
+    orbit: f32,
+    /// Vertical height pan (`-1.0` down .. `+1.0` up).
+    height: f32,
+    /// Distance change (`-1.0` zoom in / closer .. `+1.0` zoom out / farther).
+    zoom: f32,
+}
+
+/// Pure camera rig state (orbit angle, vertical height offset, zoom multiplier, smoothed pose).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Rig {
+    /// Target orbit yaw around the character relative to `front` (`0` = front, `PI` = behind).
+    orbit: f32,
+    /// User vertical height offset added to `focus.0`.
+    height_offset: f32,
+    /// Distance multiplier applied to `focus.1`.
+    zoom: f32,
+    /// Smoothed `[height, distance, orbit]`.
+    at: Option<[f32; 3]>,
+}
+
+impl Rig {
+    fn reset_for(&mut self, focus: Focus) {
+        self.zoom = 1.0;
+        self.height_offset = 0.0;
+        self.orbit = if focus.2 { PI } else { 0.0 };
+    }
+
+    /// Advances orbit, vertical height offset, and zoom by `dt` seconds and returns smoothed
+    /// `[height, distance, orbit]`.
+    fn step(&mut self, focus: Focus, input: CameraInput, dt: f32) -> [f32; 3] {
+        let dt = dt.clamp(0.0, 0.2);
+        let zoom_base = if self.zoom <= 0.0 { 1.0 } else { self.zoom };
+        self.zoom = (zoom_base * (1.0 + input.zoom.clamp(-1.0, 1.0) * ZOOM_SPEED * dt)).clamp(MIN_ZOOM, MAX_ZOOM);
+
+        let goal_distance = (focus.1 * self.zoom).clamp(MIN_DISTANCE, MAX_DISTANCE);
+        // Keep `zoom` consistent with the distance clamp so reversing zoom has no dead zone.
+        if focus.1 > 0.0 {
+            self.zoom = (goal_distance / focus.1).clamp(MIN_ZOOM, MAX_ZOOM);
+        }
+
+        // Scale vertical pan speed smoothly with distance so close-up framing is precise.
+        let height_speed = HEIGHT_SPEED * (goal_distance / 1.5).clamp(0.45, 1.35);
+        let min_off = MIN_HEIGHT - focus.0;
+        let max_off = MAX_HEIGHT - focus.0;
+        self.height_offset = (self.height_offset + input.height.clamp(-1.0, 1.0) * height_speed * dt).clamp(min_off, max_off);
+        let goal_height = (focus.0 + self.height_offset).clamp(MIN_HEIGHT, MAX_HEIGHT);
+
+        self.orbit = wrap(self.orbit + input.orbit.clamp(-1.0, 1.0) * ORBIT_SPEED * dt);
+
+        let goal = [goal_height, goal_distance, self.orbit];
+        let at = match self.at {
+            None => goal,
+            Some(a) => [
+                a[0] + (goal[0] - a[0]) * FOLLOW,
+                a[1] + (goal[1] - a[1]) * FOLLOW,
+                wrap(a[2] + wrap(goal[2] - a[2]) * FOLLOW),
+            ],
+        };
+        self.at = Some(at);
+        at
+    }
+}
+
+/// Computes `(camera_pos, target_pos)` for a ped at `pos` facing `front` with smoothed `[height, distance, orbit]`.
+fn camera_pose(pos: Vec3, front: f32, at: [f32; 3]) -> (Vec3, Vec3) {
+    let angle = wrap(front + at[2]);
+    let ahead = viper_rt::math::forward(angle);
+    // Keep the character right of center so the menu/wardrobe list sits cleanly on the left.
+    let aside = Vec3::new(ahead.y, -ahead.x, 0.0) * (at[1] * 0.16);
+    let target = Vec3::new(pos.x, pos.y, pos.z + at[0]) + aside;
+    let from = target + ahead * at[1] + Vec3::new(0.0, 0.0, at[1] * 0.05);
+    (from, target)
+}
+
 #[derive(Default)]
 struct State {
     on: bool,
     cam: Option<Camera>,
     focus: Option<Focus>,
-    /// Where the camera is now: height, distance.
-    at: Option<[f32; 2]>,
-    /// The direction from the character to the camera; stays while the character turns.
+    rig: Rig,
+    /// The character's base facing direction captured when the camera starts.
     front: Option<f32>,
-    /// How far the character is turned away from the camera.
-    turn: f32,
-    /// Until when a turn may take, and when the next one may start.
-    turning: Option<u64>,
-    next_turn: u64,
-    zoom: f32,
     /// Whom the camera is for, if it isn't the player.
     target: Option<ScriptHandle>,
     held: Vec<ScriptHandle>,
@@ -151,12 +246,8 @@ impl Shared {
     pub fn look(&self, g: &Game<'_>, focus: Focus) {
         let Ok(mut s) = self.0.try_borrow_mut() else { return };
         if s.focus != Some(focus) {
-            s.zoom = 1.0;
-            s.turn = if focus.2 { PI } else { 0.0 };
+            s.rig.reset_for(focus);
             s.focus = Some(focus);
-            // Faces the camera, or shows its back.
-            s.turning = None;
-            s.next_turn = 0;
         }
         s.on = true;
         if s.running {
@@ -183,7 +274,8 @@ impl Shared {
         let Ok(mut s) = self.0.try_borrow_mut() else { return };
         if s.target != target {
             s.target = target;
-            (s.at, s.turning) = (None, None);
+            s.rig.at = None;
+            s.front = None;
         }
     }
 
@@ -191,7 +283,8 @@ impl Shared {
         let Ok(mut s) = self.0.try_borrow_mut() else { return };
         s.on = false;
         s.focus = None;
-        (s.at, s.front, s.turning) = (None, None, None);
+        s.rig.at = None;
+        s.front = None;
         s.let_go(g);
         let Some(old) = s.cam.take() else { return };
         if let Err(e) = g.stop_rendering_cameras(250) {
@@ -210,9 +303,148 @@ fn wrap(a: f32) -> f32 {
     viper_rt::math::wrap_angle(a)
 }
 
-fn stick(g: &Game<'_>, c: controls::Control) -> f32 {
-    let v = controls::value(g, c);
-    if v.abs() < DEAD_ZONE { 0.0 } else { v }
+#[inline]
+fn stronger_f32(a: f32, b: f32) -> f32 {
+    if b.abs() > a.abs() { b } else { a }
+}
+
+#[inline]
+fn finite_unit(v: f32) -> f32 {
+    if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 }
+}
+
+#[inline]
+fn finite_trigger(v: f32) -> f32 {
+    if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 }
+}
+
+/// Applies a per-axis stick deadzone and smoothly rescales the active range to `0.0..=1.0`.
+fn apply_deadzone(v: f32, deadzone: f32) -> f32 {
+    let v = finite_unit(v);
+    let a = v.abs();
+    if a <= deadzone {
+        0.0
+    } else {
+        ((a - deadzone) / (1.0 - deadzone)).copysign(v)
+    }
+}
+
+/// Applies a trigger deadzone and smoothly rescales the active range to `0.0..=1.0`.
+fn apply_trigger_deadzone(v: f32, deadzone: f32) -> f32 {
+    let v = finite_trigger(v);
+    if v <= deadzone {
+        0.0
+    } else {
+        (v - deadzone) / (1.0 - deadzone)
+    }
+}
+
+fn combine_pad_axes(a: PadAxes, b: PadAxes) -> PadAxes {
+    PadAxes {
+        rx: stronger_f32(a.rx, b.rx),
+        ry: stronger_f32(a.ry, b.ry),
+        lt: a.lt.max(b.lt),
+        rt: a.rt.max(b.rt),
+    }
+}
+
+/// Combines keyboard keys and raw controller axes into camera movement input.
+fn combine_input(table: &KeyTable, pad: PadAxes) -> CameraInput {
+    let key = |a: Key, b: Key| f32::from(u8::from(table.is_down(b))) - f32::from(u8::from(table.is_down(a)));
+    let shift = table.is_down(Key::Shift);
+    let kb_orbit = key(Key::Insert, Key::Delete);
+    let kb_zoom = if shift { 0.0 } else { key(Key::Home, Key::End) };
+    let kb_height = (key(Key::Numpad3, Key::Numpad9) + if shift { key(Key::End, Key::Home) } else { 0.0 }).clamp(-1.0, 1.0);
+
+    let pad_orbit = apply_deadzone(pad.rx, STICK_DEAD_ZONE);
+    let pad_height = apply_deadzone(pad.ry, STICK_DEAD_ZONE);
+    let pad_lt = apply_trigger_deadzone(pad.lt, TRIGGER_DEAD_ZONE);
+    let pad_rt = apply_trigger_deadzone(pad.rt, TRIGGER_DEAD_ZONE);
+    // LT/L2 zooms out (+), RT/R2 zooms in (-).
+    let pad_zoom = pad_lt - pad_rt;
+
+    CameraInput {
+        orbit: (kb_orbit + pad_orbit).clamp(-1.0, 1.0),
+        height: (kb_height + pad_height).clamp(-1.0, 1.0),
+        zoom: (kb_zoom + pad_zoom).clamp(-1.0, 1.0),
+    }
+}
+
+/// Whether any keyboard key is physically held down (used to ignore LARP's keyboard stand-in pad).
+fn keyboard_busy(table: &KeyTable) -> bool {
+    (0x08u8..=0xFE).any(|vk| table.vk_down(vk))
+}
+
+/// Reads Right Stick and LT/RT from the game's own pad devices (`PAD_DEVICES`), which carry
+/// whatever controller the runtime feeds the game — including native DualSense and Xbox pads —
+/// even while an open mod menu disables game control actions.
+#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+fn read_game_device_axes() -> PadAxes {
+    use viper_rt::layout::game as g;
+    if !viper_rt::link::is_linked() {
+        return PadAxes::default();
+    }
+    let vtable = viper_rt::link::game_addr(g::PAD_DEVICE_VTABLE);
+    let mut out = PadAxes::default();
+    for i in 0..g::PAD_DEVICE_COUNT {
+        let dev = viper_rt::link::game_addr(g::PAD_DEVICES) + i * g::PAD_DEVICE_STRIDE;
+        // SAFETY: static pad-device array of the linked game image; verified by vtable match.
+        unsafe {
+            use core::ptr::read_volatile as rd;
+            if rd(dev as *const usize) != vtable {
+                continue;
+            }
+            if rd((dev + g::PAD_DEVICE_CONNECTED) as *const u8) != 1 {
+                continue;
+            }
+            let lt = finite_trigger(rd((dev + PAD_DEVICE_TRIGGERS) as *const f32));
+            let rt = finite_trigger(rd((dev + PAD_DEVICE_TRIGGERS + 4) as *const f32));
+            let rx = finite_unit(rd((dev + g::PAD_DEVICE_STICKS + 8) as *const f32));
+            // The game negates stick Y when writing PAD_DEVICE_STICKS (`0x007A_44EB..0x007A_450A`).
+            let ry = finite_unit(-rd((dev + g::PAD_DEVICE_STICKS + 12) as *const f32));
+            out = combine_pad_axes(out, PadAxes { rx, ry, lt, rt });
+        }
+    }
+    out
+}
+
+#[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
+fn read_game_device_axes() -> PadAxes {
+    PadAxes::default()
+}
+
+/// Reads Right Stick and LT/RT from every available controller source:
+/// XInput (Xbox pads), GameInput (Xbox / DualSense / scripted pads), and the game's own
+/// `PAD_DEVICES` (works under LARP/Vodka/Darner even when XInput & GameInputCreate are absent).
+fn read_pad_axes(keyboard_busy: bool) -> PadAxes {
+    let mut out = PadAxes::default();
+    if viper_rt::win32::focused_window().is_some() {
+        for user_index in 0..4u32 {
+            if let Some(st) = viper_rt::win32::xinput_get_state(user_index) {
+                let gp = st.gamepad;
+                let axes = PadAxes {
+                    rx: finite_unit(f32::from(gp.thumb_rx) / 32767.0),
+                    ry: finite_unit(f32::from(gp.thumb_ry) / 32767.0),
+                    lt: finite_trigger(f32::from(gp.left_trigger) / 255.0),
+                    rt: finite_trigger(f32::from(gp.right_trigger) / 255.0),
+                };
+                out = combine_pad_axes(out, axes);
+            }
+        }
+    }
+    if !keyboard_busy {
+        if let Some(gi) = viper_rt::pad::read_gameinput() {
+            let axes = PadAxes {
+                rx: finite_unit(gi.right_x),
+                ry: finite_unit(gi.right_y),
+                lt: finite_trigger(gi.left_trigger),
+                rt: finite_trigger(gi.right_trigger),
+            };
+            out = combine_pad_axes(out, axes);
+        }
+        out = combine_pad_axes(out, read_game_device_axes());
+    }
+    out
 }
 
 impl State {
@@ -256,65 +488,17 @@ impl State {
         let now = g.now_ms();
         let dt = (now.saturating_sub(self.last) as f32 / 1000.0).min(0.2);
         self.last = now;
-        let Some(Focus(height, distance, _)) = self.focus else { return Ok(()) };
+        let Some(focus) = self.focus else { return Ok(()) };
         let me = self.subject(g)?;
         let (pos, heading) = (me.position()?, me.heading()?);
         let front = *self.front.get_or_insert(heading);
+        self.hold(g);
 
         let table = keys::read_game_keyboard();
-        let key = |a: Key, b: Key| f32::from(u8::from(table.is_down(b))) - f32::from(u8::from(table.is_down(a)));
-        let around = (key(Key::Insert, Key::Delete) + stick(g, controls::LOOK_LR)).clamp(-1.0, 1.0);
-        let nearer = (key(Key::Home, Key::End) + stick(g, controls::LOOK_UD)).clamp(-1.0, 1.0);
-        self.zoom = (self.zoom * (1.0 + nearer * ZOOM * dt)).clamp(0.45, 2.5);
-        if around.abs() > 0.5 && now >= self.next_turn {
-            self.turn = wrap(self.turn + TURN_STEP * around.signum());
-            self.next_turn = now + TURN_AGAIN_MS;
-            self.turning = None;
-        }
-        let want = wrap(front + self.turn);
-        let off = wrap(want - heading).abs();
-        match self.turning {
-            None if off > CLOSE && me.vehicle().is_ok_and(|v| v.is_none()) => {
-                // A held character doesn't turn.
-                self.let_go(g);
-                let started = me.turn_to(want, Some(TURN_MS as u32));
-                if let Err(e) = started {
-                    viper::log!("camera: can't turn: {e}");
-                    me.set_heading(want)?;
-                }
-                self.turning = Some(now + TURN_MS);
-            }
-            None => self.hold(g),
-            Some(until) if off <= CLOSE || now >= until => {
-                if off > CLOSE {
-                    me.set_heading(want)?;
-                }
-                self.turning = None;
-                if self.target.is_some() {
-                    // The turn took the place of waiting.
-                    let _ = me.stand_still(None);
-                }
-                self.hold(g);
-            }
-            Some(_) => {
-                // Walking would end the turn.
-                for c in [controls::MOVE_LR, controls::MOVE_UD] {
-                    controls::disable(g, c);
-                }
-            }
-        }
-
-        let goal = [height, distance * self.zoom];
-        let at = match self.at {
-            None => goal,
-            Some(a) => core::array::from_fn(|i| a[i] + (goal[i] - a[i]) * FOLLOW),
-        };
-        self.at = Some(at);
-        let ahead = viper_rt::math::forward(front);
-        // The character stands right of the middle: the list is on the left.
-        let aside = Vec3::new(ahead.y, -ahead.x, 0.0) * (at[1] * 0.16);
-        let target = Vec3::new(pos.x, pos.y, pos.z + at[0]) + aside;
-        let from = target + ahead * at[1] + Vec3::new(0.0, 0.0, at[1] * 0.05);
+        let pad = read_pad_axes(keyboard_busy(&table));
+        let input = combine_input(&table, pad);
+        let at = self.rig.step(focus, input, dt);
+        let (from, target) = camera_pose(pos, front, at);
 
         let cam = match self.cam {
             Some(c) => c,
@@ -347,5 +531,151 @@ impl State {
             g.render_cameras(&cam, 0)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn empty_keys() -> KeyTable {
+        KeyTable([0; 256])
+    }
+
+    fn keys_with(keys: &[Key]) -> KeyTable {
+        let mut buf = [0u8; 256];
+        for &k in keys {
+            buf[k.vk() as usize] = 0x80;
+        }
+        KeyTable(buf)
+    }
+
+    #[test]
+    fn deadzone_filters_drift_and_rescales_smoothly() {
+        assert_eq!(apply_deadzone(0.0, STICK_DEAD_ZONE), 0.0);
+        assert_eq!(apply_deadzone(0.19, STICK_DEAD_ZONE), 0.0);
+        assert_eq!(apply_deadzone(-0.20, STICK_DEAD_ZONE), 0.0);
+        assert_eq!(apply_deadzone(f32::NAN, STICK_DEAD_ZONE), 0.0);
+        assert_eq!(apply_deadzone(f32::INFINITY, STICK_DEAD_ZONE), 0.0);
+        assert!((apply_deadzone(1.0, STICK_DEAD_ZONE) - 1.0).abs() < 1e-6);
+        assert!((apply_deadzone(-1.0, STICK_DEAD_ZONE) + 1.0).abs() < 1e-6);
+        let mid = apply_deadzone(0.60, STICK_DEAD_ZONE);
+        assert!((mid - 0.5).abs() < 1e-5, "expected 0.5, got {mid}");
+
+        assert_eq!(apply_trigger_deadzone(0.05, TRIGGER_DEAD_ZONE), 0.0);
+        assert_eq!(apply_trigger_deadzone(f32::NAN, TRIGGER_DEAD_ZONE), 0.0);
+        assert!((apply_trigger_deadzone(1.0, TRIGGER_DEAD_ZONE) - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn combine_pad_axes_picks_strongest_source_across_xbox_and_dualsense() {
+        let xinput = PadAxes { rx: 0.0, ry: 0.0, lt: 0.0, rt: 0.0 };
+        let dualsense = PadAxes { rx: -0.75, ry: 0.6, lt: 0.0, rt: 0.9 };
+        let merged = combine_pad_axes(xinput, dualsense);
+        assert_eq!(merged, dualsense);
+
+        let stronger_x = PadAxes { rx: 0.85, ry: -0.2, lt: 0.5, rt: 0.1 };
+        let merged2 = combine_pad_axes(dualsense, stronger_x);
+        assert!((merged2.rx - 0.85).abs() < 1e-6);
+        assert!((merged2.ry - 0.6).abs() < 1e-6);
+        assert!((merged2.lt - 0.5).abs() < 1e-6);
+        assert!((merged2.rt - 0.9).abs() < 1e-6);
+    }
+
+    #[test]
+    fn controller_and_keyboard_inputs_map_orbit_height_and_zoom() {
+        // Right stick right/up + RT (zoom in)
+        let pad = PadAxes { rx: 1.0, ry: 1.0, lt: 0.0, rt: 1.0 };
+        let inp = combine_input(&empty_keys(), pad);
+        assert!((inp.orbit - 1.0).abs() < 1e-6);
+        assert!((inp.height - 1.0).abs() < 1e-6);
+        assert!((inp.zoom + 1.0).abs() < 1e-6); // RT zooms in (negative distance delta)
+
+        // LT zooms out (positive distance delta)
+        let inp_lt = combine_input(&empty_keys(), PadAxes { lt: 1.0, ..PadAxes::default() });
+        assert!((inp_lt.zoom - 1.0).abs() < 1e-6);
+
+        // Keyboard Home zooms in, End zooms out
+        let kb_in = combine_input(&keys_with(&[Key::Home]), PadAxes::default());
+        assert!((kb_in.zoom + 1.0).abs() < 1e-6);
+        assert_eq!(kb_in.height, 0.0);
+
+        // Shift + Home / End and Num9 / Num3 move height up / down without zooming
+        let kb_shift_up = combine_input(&keys_with(&[Key::Shift, Key::Home]), PadAxes::default());
+        assert!((kb_shift_up.height - 1.0).abs() < 1e-6);
+        assert_eq!(kb_shift_up.zoom, 0.0);
+
+        let kb_num_down = combine_input(&keys_with(&[Key::Numpad3]), PadAxes::default());
+        assert!((kb_num_down.height + 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn rig_orbits_smoothly_and_wraps_shortest_arc_across_pi() {
+        let mut rig = Rig::default();
+        let butt = focus("Body shape / Butt");
+        assert!(butt.2, "Butt focus should start from behind");
+        rig.reset_for(butt);
+        assert!((rig.orbit - PI).abs() < 1e-6);
+
+        // First tick initializes at PI
+        let at0 = rig.step(butt, CameraInput::default(), 0.033);
+        assert!((at0[2] - PI).abs() < 1e-6);
+
+        // Orbit right across +PI -> -PI boundary; shortest-arc smoothing must stay near +/-PI
+        let at1 = rig.step(butt, CameraInput { orbit: 1.0, ..CameraInput::default() }, 0.1);
+        assert!(at1[2].abs() > 2.5, "orbit wrapped wrong way: {}", at1[2]);
+    }
+
+    #[test]
+    fn rig_clamps_zoom_and_height_without_dead_lag() {
+        let mut rig = Rig::default();
+        let breast = focus("Body shape / Breast & chest");
+        rig.reset_for(breast);
+
+        // Zoom in heavily with RT -> clamped at MIN_DISTANCE / MIN_ZOOM
+        for _ in 0..80 {
+            rig.step(breast, CameraInput { zoom: -1.0, ..CameraInput::default() }, 0.05);
+        }
+        let zoomed_in = rig.step(breast, CameraInput::default(), 0.05);
+        assert!(zoomed_in[1] >= MIN_DISTANCE - 1e-4);
+        assert!(zoomed_in[1] < breast.1 * 0.6);
+
+        // Immediately zooming out with LT must move distance up on the very first step
+        let before_zoom = rig.zoom;
+        rig.step(breast, CameraInput { zoom: 1.0, ..CameraInput::default() }, 0.05);
+        assert!(rig.zoom > before_zoom);
+
+        // Pan up heavily -> clamped at MAX_HEIGHT
+        for _ in 0..80 {
+            rig.step(breast, CameraInput { height: 1.0, ..CameraInput::default() }, 0.05);
+        }
+        assert!((breast.0 + rig.height_offset - MAX_HEIGHT).abs() < 1e-4);
+
+        // Immediately panning down must reduce height_offset right away (no accumulated overshoot)
+        let before_h = rig.height_offset;
+        rig.step(breast, CameraInput { height: -1.0, ..CameraInput::default() }, 0.05);
+        assert!(rig.height_offset < before_h);
+
+        // Pan down heavily -> clamped at MIN_HEIGHT
+        for _ in 0..120 {
+            rig.step(breast, CameraInput { height: -1.0, ..CameraInput::default() }, 0.05);
+        }
+        assert!((breast.0 + rig.height_offset - MIN_HEIGHT).abs() < 1e-4);
+    }
+
+    #[test]
+    fn camera_pose_orbits_and_raises_target_z() {
+        let pos = Vec3::new(10.0, 20.0, 5.0);
+        let (from_front, target_front) = camera_pose(pos, 0.0, [0.2, 1.5, 0.0]);
+        let (from_back, target_back) = camera_pose(pos, 0.0, [0.2, 1.5, PI]);
+        // At heading 0, forward is +Y; front camera sits at +Y, back camera sits at -Y
+        assert!(from_front.y > pos.y + 1.0);
+        assert!(from_back.y < pos.y - 1.0);
+        assert!((target_front.z - (pos.z + 0.2)).abs() < 1e-5);
+        assert!((target_back.z - (pos.z + 0.2)).abs() < 1e-5);
+
+        let (from_high, target_high) = camera_pose(pos, 0.0, [0.7, 1.5, 0.0]);
+        assert!(target_high.z > target_front.z + 0.49);
+        assert!(from_high.z > from_front.z + 0.49);
     }
 }

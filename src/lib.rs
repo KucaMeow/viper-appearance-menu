@@ -806,7 +806,7 @@ const CLOTHES_ROWS: Branch = &[
 ];
 const BODY_ROWS: Branch = &[
     (Go::BodyWorn, "On this body now", "Every part this body is made of. Choose one to swap, restyle, hide or name it."),
-    (Go::BodyShape, "Body shape", "All 13 body regions (breast & chest, butt, hips, belly, obliques, back, shoulders, neck, arms, thighs, calves, overall) with every category and all 539 game morph presets."),
+    (Go::BodyShape, "Body shape", "All 13 body regions and 539 game morph presets. Camera: Right Stick turns & moves up/down, LT/RT (L2/R2) zooms (KB: Ins/Del, Home/End, Num9/Num3)."),
     (Go::OwnBody, "Parts that fit", "Only the kinds of body parts this body has now, and only those made for a man or a woman, whichever you are."),
     (Go::BodyAll, "All body parts", "Every body part in the game (head, hair, skin, makeup, tattoos, marks). Parts made for another body may look wrong or not show."),
 ];
@@ -821,7 +821,7 @@ const NPC_ROWS: Branch = &[
 const SETTINGS_ROWS: Branch = &[
     (Go::TogglePreview, "Preview before wearing", "On: you try things on first, and they go away unless you keep them. Off: a choice is worn at once."),
     (Go::ToggleShop, "Wardrobe screen", "On: pieces are chosen on a screen like the game's wardrobe, with a camera. Off: in plain lists."),
-    (Go::ToggleCamera, "Camera in the menu", "On: while the menu is open, the camera stands in front of the character, who waits. Ins / Del turn, Home / End zoom."),
+    (Go::ToggleCamera, "Camera in the menu", "On: while the menu is open, the camera frames the character. Controller: Right Stick turns & moves up/down, LT/RT (L2/R2) zooms. KB: Ins/Del turn, Home/End zoom, Num9/Num3 or Shift+Home/End up/down."),
     (Go::ToggleMine, "Only this character's clothes", "On: the lists leave out clothes made for the other main character. Off: they show both."),
     (Go::ToggleReplace, "Replace the same place", "On: a new hat takes the old hat off. Off: pieces are worn on top of each other and may overlap."),
     (Go::TogglePresetClothingOnly, "Presets: Clothing Only (Keep Hair/Skin/Tattoos)", "On: applying or auto-restoring a preset on the same character changes only clothes/accessories and keeps your current hair, skin, face, body, and tattoos. Off: loads the full preset."),
@@ -3102,7 +3102,7 @@ impl Wardrobe {
             highlighted: if n == 0 { -1 } else { (at - top) as i32 },
             style,
             about,
-            hints: "Enter  wear    Backspace  back    Ins / Del  turn    Home / End  zoom".into(),
+            hints: "Enter/A wear  B back  RS/Ins-Del turn+height  LT-RT/Home-End zoom".into(),
         };
         self.screen.show(g, view);
         self.camera.look(g, camera::focus(&place));
