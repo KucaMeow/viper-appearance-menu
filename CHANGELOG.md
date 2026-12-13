@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.1.14
+
+- **Complete Body shape menu (all 539 game morph presets across 13 regions and 40 categories)**:
+  - Named all 5 previously unnamed `bodyshape*` kinds and grouped them cleanly by **Body Region > Category > Presets**, removing the generic `Other / Group 1–4` and mislabeled `Butt / Shape 2` entries:
+    - **Breast & chest** (112 presets, renamed from Chest): Cosmetic volume (11, `bodyshapebreastcosmeticvolume`), Volume (21), Weight (21), Lift (21), Spacing (21), Height (11), Muscle (6).
+    - **Butt** (39 presets): Additive volume (11, `bodyshapebuttadditivevolume`), Weight (21), Muscle (6), Volume (1).
+    - **Obliques** (27 presets, new region): Weight (21, `bodyshapeweightobliques`), Muscle (6, `bodyshapemuscleobliques`).
+    - **Thighs** (38 presets): Weight (21), Upper width (11, `bodyshapeupperthighwidth`, previously mislabeled under Butt), Muscle (6).
+    - Plus **Back** (27), **Belly** (33), **Calves** (27), **Forearms** (27), **Hips** (38), **Neck** (27), **Overall** (78), **Shoulders** (27), and **Upper arms** (39).
+- **Single Body shape entry point**: removed the duplicate `Body shape` subtree from `Parts that fit` and `All body parts` — `Body editor > Body shape` is now the one place for all body morphs. Currently worn morphs still appear in `On this body now` so you can see, swap, or hide them.
+- **Camera & descriptions**: added wardrobe camera focus for `Breast & chest` and `Obliques`, and replaced the misleading "taking it off removes part of the character" warning on body shape presets with each preset's piece ID.
+
 ## v0.1.13
 
 - **Body shape**: a new row in the Body editor opens the game's own body proportions directly. Every region (hips, chest, belly, butt, back, shoulders, neck, upper arms, forearms, thighs, calves, the whole body) has its settings, each with all the game's presets for it: for example Hips has Weight width (21), Muscle width (6) and Height (11); Chest has Weight, Volume, Spacing and Lift (21 each), Muscle (6) and Height (11).

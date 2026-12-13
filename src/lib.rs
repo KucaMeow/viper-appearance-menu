@@ -705,8 +705,10 @@ enum Group {
     All,
     Components,
     Props,
-    /// Hair, skin and body parts.
+    /// Hair, skin and body parts (excluding body shape morphs, which have their own menu).
     Body,
+    /// Body shape morph presets (13 regions, 40 categories, 539 presets).
+    BodyShape,
     /// What the sets of the current body have.
     OwnClothes,
     OwnBody,
@@ -804,9 +806,9 @@ const CLOTHES_ROWS: Branch = &[
 ];
 const BODY_ROWS: Branch = &[
     (Go::BodyWorn, "On this body now", "Every part this body is made of. Choose one to swap, restyle, hide or name it."),
-    (Go::BodyShape, "Body shape", "Every region (hips, chest, belly, butt, arms, legs, neck...) with each of its settings (weight, width, muscle, volume, spacing, lift, height) and all the game's presets for it."),
-    (Go::OwnBody, "Parts that fit", "Only the kinds of parts this body has now, and only those made for a man or a woman, whichever you are."),
-    (Go::BodyAll, "All body parts", "Every body part in the game. Parts made for another body may look wrong or not show."),
+    (Go::BodyShape, "Body shape", "All 13 body regions (breast & chest, butt, hips, belly, obliques, back, shoulders, neck, arms, thighs, calves, overall) with every category and all 539 game morph presets."),
+    (Go::OwnBody, "Parts that fit", "Only the kinds of body parts this body has now, and only those made for a man or a woman, whichever you are."),
+    (Go::BodyAll, "All body parts", "Every body part in the game (head, hair, skin, makeup, tattoos, marks). Parts made for another body may look wrong or not show."),
 ];
 const NPC_ROWS: Branch = &[
     (Go::Random, "Random", "Become anyone: a random person, animal or other model."),
@@ -1359,12 +1361,10 @@ impl Wardrobe {
         let accessory = p.kind.split(SEP).next().is_some_and(|t| ACCESSORIES.contains(&t));
         let group = match self.group {
             Group::Ids => return true,
-            Group::Body => {
-                return p.body;
-            }
+            Group::Body => return p.body && !under(p.kind, BODY_SHAPE),
+            Group::BodyShape => return p.body && under(p.kind, BODY_SHAPE),
             Group::OwnClothes => return !p.body && self.same_sex(p),
-            // Body shape presets fit every body: they are listed even when the body wears none yet.
-            Group::OwnBody => return p.body && (self.own.contains(&p.kind_hash) || under(p.kind, BODY_SHAPE)) && self.same_sex(p),
+            Group::OwnBody => return p.body && !under(p.kind, BODY_SHAPE) && self.own.contains(&p.kind_hash) && self.same_sex(p),
             Group::All => !p.body,
             Group::Components => !p.body && !accessory,
             Group::Props => !p.body && accessory,
@@ -1475,7 +1475,7 @@ impl Wardrobe {
                 menu.push(page(IDS, "By ID", rows));
             }
             Go::BodyAll => menu.push(self.tree_page(g, Group::Body, "", 0, "Body parts")),
-            Go::BodyShape => menu.push(self.tree_page(g, Group::Body, BODY_SHAPE, 0, BODY_SHAPE)),
+            Go::BodyShape => menu.push(self.tree_page(g, Group::BodyShape, BODY_SHAPE, 0, BODY_SHAPE)),
             Go::Random => {
                 self.list_npcs(g);
                 let all = (0..self.npcs.len()).collect();
@@ -1853,7 +1853,11 @@ impl Wardrobe {
                 let n = p.variants.len();
                 let label = if self.group == Group::Ids { format!("{:08X}  {}", p.hash, p.label) } else { p.label.clone() };
                 let row = if n > 1 { Row::submenu(label) } else { Row::action(label) };
-                let row = if p.body { row.description("Part of the body: taking it off removes part of the character.") } else { row };
+                let row = if p.body && !under(p.kind, BODY_SHAPE) {
+                    row.description("Part of the body: taking it off removes part of the character.")
+                } else {
+                    row
+                };
                 let detail = if n > 1 { format!("{} {n} styles", p.who.text()) } else { p.who.text().to_string() };
                 let detail = if on.contains(&p.hash) { format!("on now {detail}") } else { detail };
                 let code = self.code(p.hash, &p.raw);
@@ -3674,5 +3678,53 @@ mod tests {
         // User toggles ON in-game while TOML stays false -> in-game choice persists.
         let saved_after = presets::format_preset_options(true, Some(false));
         assert_eq!(presets::resolve_preset_clothing_only(Some(false), Some(&saved_after)), (true, false));
+    }
+
+    #[test]
+    fn body_shape_kinds_are_all_named_hashed_and_grouped() {
+        let mut regions: BTreeSet<&str> = BTreeSet::new();
+        let mut count = 0usize;
+        for &(hash, game, place) in kinds::KINDS {
+            if !under(place, BODY_SHAPE) {
+                continue;
+            }
+            count += 1;
+            assert!(!game.is_empty() && game != "unnamed", "body shape kind {hash:08X} missing game name: {place}");
+            assert_eq!(catalog::name_hash(game), hash, "hash mismatch for {game} ({place})");
+            let steps: Vec<&str> = place.split(SEP).collect();
+            assert_eq!(steps.len(), 3, "expected 3 levels (Body shape / Region / Category): {place}");
+            assert_ne!(steps[1], "Other", "no Body shape / Other allowed: {place}");
+            regions.insert(steps[1]);
+            assert!(is_identity_section(place), "body shape kind must be identity section: {place}");
+        }
+        assert_eq!(count, 40, "expected all 40 bodyshape* kinds");
+        assert_eq!(regions.len(), 13, "expected 13 body shape regions");
+        assert!(regions.contains("Breast & chest"));
+        assert!(regions.contains("Butt"));
+        assert!(regions.contains("Obliques"));
+        assert!(regions.contains("Thighs"));
+    }
+
+    #[test]
+    fn body_shape_has_single_entry_point_without_duplication() {
+        let mut w = Wardrobe::default();
+        let mut shape = piece(1, 0x1F4B_44FB, true, Slot::Body);
+        shape.kind = "Body shape / Breast & chest / Cosmetic volume";
+        let mut head = piece(2, 0x378A_D10C, true, Slot::Body);
+        head.kind = "Body parts / Head";
+        w.own.insert(shape.kind_hash);
+        w.own.insert(head.kind_hash);
+
+        w.group = Group::BodyShape;
+        assert!(w.fits(&shape, Who::Anyone));
+        assert!(!w.fits(&head, Who::Anyone));
+
+        w.group = Group::Body;
+        assert!(!w.fits(&shape, Who::Anyone));
+        assert!(w.fits(&head, Who::Anyone));
+
+        w.group = Group::OwnBody;
+        assert!(!w.fits(&shape, Who::Anyone));
+        assert!(w.fits(&head, Who::Anyone));
     }
 }
