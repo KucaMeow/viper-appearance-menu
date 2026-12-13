@@ -1,0 +1,618 @@
+//! Per-character persistence and preset serialization for body hair and genital hair.
+//!
+//! GTA VI reverts customized or removed body/genital hair on startup, save load, and character
+//! switches. This module tracks all 10 body & genital hair MetaPed kinds (style + color) per
+//! character model in `body_hair.txt`, serializes them explicitly into Appearance Menu presets
+//! (backward-compatible with older preset files and the launcher UI), and re-applies only the
+//! customized body/genital hair slots without touching clothing or fighting `Outfit Tools`.
+
+use alloc::collections::BTreeMap;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use viper::appearance::Item;
+
+/// Persisted per-character body & genital hair file in `mods/viper_appearance_menu/`.
+pub const FILE: &str = "body_hair.txt";
+
+/// Bounds against malformed/corrupted files on disk.
+const MAX_MODELS: usize = 64;
+const MAX_ITEMS_PER_KIND: usize = 8;
+
+/// All 10 MetaPed kinds representing body hair and genital hair (style + color).
+/// Matches `src/kinds.rs` and `Outfit Tools` (`outfit-lock`) 1-to-1.
+pub const BODY_HAIR_KINDS: [u32; 10] = [
+    0x8C8F_5410, // genitalhair       ("Body parts / Genitals / Hair")
+    0xCEAA_17C8, // genitalhaircolor  ("Body parts / Genitals / Hair color")
+    0xA228_CC57, // bodyhair          ("Hair / Body hair / Style")
+    0x1A6F_9D53, // bodyhaircolor     ("Hair / Body hair / Color")
+    0x7751_84B7, // chesthair         ("Hair / Chest hair / Style")
+    0xC551_E613, // chesthaircolor    ("Hair / Chest hair / Color")
+    0x13CF_4B00, // armpithair        ("Hair / Armpit hair / Style")
+    0x6F31_50CE, // armpithaircolor   ("Hair / Armpit hair / Color")
+    0x904B_B7CE, // leghair           ("Hair / Leg hair / Style")
+    0x926F_8865, // leghaircolor      ("Hair / Leg hair / Color")
+];
+
+/// Returns `true` if `kind_hash` is one of the 10 body/genital hair MetaPed kinds.
+pub fn is_body_hair_kind(kind_hash: u32) -> bool {
+    BODY_HAIR_KINDS.contains(&kind_hash)
+}
+
+/// Persisted user preference for a single body/genital hair kind.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HairSlot {
+    /// Player explicitly hid/removed all pieces of this kind (e.g. shaved / bare).
+    Removed,
+    /// Player chose exact piece(s) and style/variant(s) for this kind.
+    Items(Vec<Item>),
+}
+
+/// Sparse map from body/genital hair `kind_hash` -> saved [`HairSlot`].
+/// Kinds absent from the map are left at whatever the ped currently wears.
+pub type BodyHairMap = BTreeMap<u32, HairSlot>;
+
+/// Normalizes an item slice into sorted, deduplicated non-zero items.
+fn normalize_items(items: &[Item]) -> Vec<Item> {
+    let mut out: Vec<Item> = items.iter().copied().filter(|i| i.hash != 0).collect();
+    out.sort_unstable_by_key(|i| (i.hash, i.variant));
+    out.dedup();
+    out.truncate(MAX_ITEMS_PER_KIND);
+    out
+}
+
+fn parse_u32_hex(s: &str) -> Option<u32> {
+    let s = s.trim();
+    let s = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")).unwrap_or(s);
+    if s.is_empty() || s.len() > 8 {
+        return None;
+    }
+    u32::from_str_radix(s, 16).ok()
+}
+
+fn parse_u64_hex(s: &str) -> Option<u64> {
+    let s = s.trim();
+    let s = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")).unwrap_or(s);
+    if s.is_empty() || s.len() > 16 {
+        return None;
+    }
+    u64::from_str_radix(s, 16).ok()
+}
+
+/// Groups all body/genital hair items present in `items` by their `kind_hash`.
+pub fn extract_from_items<F: Fn(u32) -> Option<u32>>(items: &[Item], kind_of: F) -> BTreeMap<u32, Vec<Item>> {
+    let mut grouped: BTreeMap<u32, Vec<Item>> = BTreeMap::new();
+    for &item in items {
+        if item.hash == 0 {
+            continue;
+        }
+        if let Some(kind) = kind_of(item.hash).filter(|&k| is_body_hair_kind(k)) {
+            grouped.entry(kind).or_default().push(item);
+        }
+    }
+    for v in grouped.values_mut() {
+        *v = normalize_items(v);
+    }
+    grouped
+}
+
+/// Builds the explicit [`BodyHairMap`] to serialize into a preset (and any saved body/genital hair
+/// items to include in `preset.items` if the game temporarily stripped them before saving).
+pub fn snapshot_for_preset<F: Fn(u32) -> Option<u32>>(
+    items: &[Item],
+    saved: Option<&BodyHairMap>,
+    kind_of: F,
+) -> (BodyHairMap, Vec<Item>) {
+    let live = extract_from_items(items, kind_of);
+    let mut map = BodyHairMap::new();
+    let mut extra = Vec::new();
+    for &kind in &BODY_HAIR_KINDS {
+        if let Some(live_items) = live.get(&kind).filter(|v| !v.is_empty()) {
+            map.insert(kind, HairSlot::Items(live_items.clone()));
+        } else if let Some(slot) = saved.and_then(|s| s.get(&kind)) {
+            match slot {
+                HairSlot::Removed => {
+                    map.insert(kind, HairSlot::Removed);
+                }
+                HairSlot::Items(saved_items) if !saved_items.is_empty() => {
+                    let norm = normalize_items(saved_items);
+                    if !norm.is_empty() {
+                        for &it in &norm {
+                            if !items.iter().any(|existing| existing.hash == it.hash) {
+                                extra.push(it);
+                            }
+                        }
+                        map.insert(kind, HairSlot::Items(norm));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    (map, extra)
+}
+
+/// Applies `hair` onto `base`, modifying ONLY the customized body/genital hair kinds in `hair` and
+/// leaving every other clothing, body, face, head-hair, tattoo, morph, and untouched hair slot
+/// completely intact.
+///
+/// Returns `Some(updated)` only when the resulting item set actually differs from `base` (order-
+/// independent), or `None` when `base` already matches `hair` (preventing redundant outfit applies).
+pub fn apply_to_items<F: Fn(u32) -> Option<u32>>(
+    base: &[Item],
+    hair: &BodyHairMap,
+    kind_of: F,
+    refused: &[Item],
+) -> Option<Vec<Item>> {
+    if hair.is_empty() {
+        return None;
+    }
+
+    // Build effective per-kind actions, skipping Items slots whose pieces were all refused.
+    let mut active: BTreeMap<u32, HairSlot> = BTreeMap::new();
+    for (&kind, slot) in hair {
+        if !is_body_hair_kind(kind) {
+            continue;
+        }
+        match slot {
+            HairSlot::Removed => {
+                active.insert(kind, HairSlot::Removed);
+            }
+            HairSlot::Items(wanted) => {
+                let allowed: Vec<Item> = normalize_items(wanted)
+                    .into_iter()
+                    .filter(|i| !refused.contains(i))
+                    .collect();
+                if !allowed.is_empty() {
+                    active.insert(kind, HairSlot::Items(allowed));
+                }
+            }
+        }
+    }
+    if active.is_empty() {
+        return None;
+    }
+
+    // Also build a direct hash -> kind fallback from `active` in case a piece isn't in `by_hash`.
+    let mut known_hashes: BTreeMap<u32, u32> = BTreeMap::new();
+    for (&kind, slot) in &active {
+        if let HairSlot::Items(v) = slot {
+            for i in v {
+                known_hashes.insert(i.hash, kind);
+            }
+        }
+    }
+    let resolve_kind = |hash: u32| kind_of(hash).or_else(|| known_hashes.get(&hash).copied());
+
+    let mut out: Vec<Item> = base
+        .iter()
+        .copied()
+        .filter(|i| resolve_kind(i.hash).is_none_or(|k| !active.contains_key(&k)))
+        .collect();
+
+    for slot in active.values() {
+        if let HairSlot::Items(wanted) = slot {
+            for &it in wanted {
+                if !out.iter().any(|e| e.hash == it.hash && e.variant == it.variant) {
+                    out.push(it);
+                }
+            }
+        }
+    }
+
+    let mut a: Vec<(u32, u32)> = base.iter().map(|i| (i.hash, i.variant)).collect();
+    let mut b: Vec<(u32, u32)> = out.iter().map(|i| (i.hash, i.variant)).collect();
+    a.sort_unstable();
+    b.sort_unstable();
+    (a != b).then_some(out)
+}
+
+/// Encodes `hair` into preset field-3 tokens (`BH=<KIND>=<HASH>=<VARIANT>` and `BH-<KIND>`).
+/// Uses `=` / `-` (no `:`) so older Appearance Menu builds and `viper_appearance_menu.ui.html`
+/// safely ignore them while newer builds preserve exact body/genital hair pieces and removals.
+pub fn format_preset_tokens(hair: &BodyHairMap) -> Vec<String> {
+    let mut out = Vec::new();
+    for (&kind, slot) in hair {
+        if !is_body_hair_kind(kind) {
+            continue;
+        }
+        match slot {
+            HairSlot::Removed => out.push(format!("BH-{kind:08X}")),
+            HairSlot::Items(items) => {
+                for it in normalize_items(items) {
+                    out.push(format!("BH={kind:08X}={:08X}={:08X}", it.hash, it.variant));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Parses one preset body/genital hair token (`BH=<KIND>=<HASH>=<VARIANT>` or `BH-<KIND>`).
+pub fn parse_preset_token(token: &str) -> Option<(u32, Option<Item>)> {
+    let t = token.trim();
+    if let Some(rest) = t.strip_prefix("BH-") {
+        let kind = parse_u32_hex(rest)?;
+        return is_body_hair_kind(kind).then_some((kind, None));
+    }
+    if let Some(rest) = t.strip_prefix("BH=") {
+        let mut parts = rest.split('=');
+        let kind = parse_u32_hex(parts.next()?)?;
+        let hash = parse_u32_hex(parts.next()?)?;
+        let variant = parse_u32_hex(parts.next()?)?;
+        if parts.next().is_some() || !is_body_hair_kind(kind) || hash == 0 {
+            return None;
+        }
+        return Some((kind, Some(Item { hash, variant })));
+    }
+    None
+}
+
+/// Per-character persisted body & genital hair store (`body_hair.txt`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Store {
+    by_model: BTreeMap<u64, BodyHairMap>,
+}
+
+impl Store {
+    pub fn is_empty(&self) -> bool {
+        self.by_model.values().all(|m| m.is_empty())
+    }
+
+    pub fn get(&self, model: u64) -> Option<&BodyHairMap> {
+        self.by_model.get(&model).filter(|m| !m.is_empty())
+    }
+
+    pub fn count(&self, model: u64) -> usize {
+        self.by_model.get(&model).map_or(0, |m| m.len())
+    }
+
+    pub fn clear_model(&mut self, model: u64) -> bool {
+        self.by_model.remove(&model).is_some_and(|m| !m.is_empty())
+    }
+
+    /// Compares `old` and `new` outfits for `model` and persists any body/genital hair kind that
+    /// changed (new piece/variant chosen, or kind explicitly removed/hidden).
+    /// Returns `true` if persisted state changed.
+    pub fn record_diff<F: Fn(u32) -> Option<u32>>(
+        &mut self,
+        model: u64,
+        old: &[Item],
+        new: &[Item],
+        kind_of: F,
+    ) -> bool {
+        if model == 0 {
+            return false;
+        }
+        let old_map = extract_from_items(old, &kind_of);
+        let new_map = extract_from_items(new, &kind_of);
+        let mut changed = false;
+        for &kind in &BODY_HAIR_KINDS {
+            let prev = old_map.get(&kind).map(Vec::as_slice).unwrap_or(&[]);
+            let next = new_map.get(&kind).map(Vec::as_slice).unwrap_or(&[]);
+            if prev == next {
+                continue;
+            }
+            if !self.by_model.contains_key(&model) && self.by_model.len() >= MAX_MODELS {
+                break;
+            }
+            let slot = if next.is_empty() {
+                HairSlot::Removed
+            } else {
+                HairSlot::Items(next.to_vec())
+            };
+            let entry = self.by_model.entry(model).or_default();
+            if entry.get(&kind) != Some(&slot) {
+                entry.insert(kind, slot);
+                changed = true;
+            }
+        }
+        if let Some(m) = self.by_model.get(&model) {
+            if m.is_empty() {
+                self.by_model.remove(&model);
+            }
+        }
+        changed
+    }
+
+    /// Syncs `model`'s persisted body/genital hair state after wearing a full (non-clothing-only)
+    /// preset, so subsequent startup / save load / character switches preserve the preset's look
+    /// rather than reverting to an older override.
+    /// Returns `true` if persisted state changed.
+    pub fn sync_from_full_preset<F: Fn(u32) -> Option<u32>>(
+        &mut self,
+        model: u64,
+        preset_items: &[Item],
+        preset_body_hair: &BodyHairMap,
+        kind_of: F,
+    ) -> bool {
+        if model == 0 {
+            return false;
+        }
+        let from_items = extract_from_items(preset_items, kind_of);
+        let mut next = BodyHairMap::new();
+        for &kind in &BODY_HAIR_KINDS {
+            if let Some(slot) = preset_body_hair.get(&kind) {
+                match slot {
+                    HairSlot::Removed => {
+                        next.insert(kind, HairSlot::Removed);
+                    }
+                    HairSlot::Items(v) => {
+                        let norm = normalize_items(v);
+                        if !norm.is_empty() {
+                            next.insert(kind, HairSlot::Items(norm));
+                        }
+                    }
+                }
+            } else if let Some(v) = from_items.get(&kind).filter(|v| !v.is_empty()) {
+                next.insert(kind, HairSlot::Items(v.clone()));
+            }
+        }
+        let changed = if next.is_empty() {
+            self.by_model.remove(&model).is_some()
+        } else {
+            if !self.by_model.contains_key(&model) && self.by_model.len() >= MAX_MODELS {
+                return false;
+            }
+            let prev = self.by_model.insert(model, next.clone());
+            prev.as_ref() != Some(&next)
+        };
+        changed
+    }
+
+    /// Parses `body_hair.txt` (`<MODEL_16HEX>\t<KIND>=<HASH>:<VARIANT>[,...];<KIND>=NONE`).
+    pub fn parse(text: &str) -> Self {
+        let mut store = Self::default();
+        for raw in text.trim_start_matches('\u{FEFF}').lines() {
+            let line = raw.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let Some((model_s, entries_s)) = line.split_once('\t') else { continue };
+            let Some(model) = parse_u64_hex(model_s).filter(|&m| m != 0) else { continue };
+            if !store.by_model.contains_key(&model) && store.by_model.len() >= MAX_MODELS {
+                continue;
+            }
+            let mut map = BodyHairMap::new();
+            for entry in entries_s.split(';') {
+                let entry = entry.trim();
+                if entry.is_empty() {
+                    continue;
+                }
+                let Some((kind_s, val_s)) = entry.split_once('=') else { continue };
+                let Some(kind) = parse_u32_hex(kind_s).filter(|&k| is_body_hair_kind(k)) else { continue };
+                let val = val_s.trim();
+                if val.eq_ignore_ascii_case("NONE") {
+                    map.insert(kind, HairSlot::Removed);
+                    continue;
+                }
+                let items: Vec<Item> = val
+                    .split(',')
+                    .filter_map(|pair| {
+                        let (h, v) = pair.trim().split_once(':')?;
+                        let hash = parse_u32_hex(h).filter(|&x| x != 0)?;
+                        let variant = parse_u32_hex(v)?;
+                        Some(Item { hash, variant })
+                    })
+                    .collect();
+                let norm = normalize_items(&items);
+                if !norm.is_empty() {
+                    map.insert(kind, HairSlot::Items(norm));
+                }
+            }
+            if !map.is_empty() {
+                store.by_model.entry(model).or_default().extend(map);
+            }
+        }
+        store
+    }
+
+    /// Formats `body_hair.txt` deterministically.
+    pub fn format(&self) -> String {
+        let mut out = String::from("# Appearance Menu body & genital hair (per character)\n");
+        for (&model, map) in &self.by_model {
+            if model == 0 || map.is_empty() {
+                continue;
+            }
+            let mut parts: Vec<String> = Vec::new();
+            for (&kind, slot) in map {
+                if !is_body_hair_kind(kind) {
+                    continue;
+                }
+                match slot {
+                    HairSlot::Removed => parts.push(format!("{kind:08X}=NONE")),
+                    HairSlot::Items(items) => {
+                        let norm = normalize_items(items);
+                        if !norm.is_empty() {
+                            let pairs: Vec<String> =
+                                norm.iter().map(|i| format!("{:08X}:{:08X}", i.hash, i.variant)).collect();
+                            parts.push(format!("{kind:08X}={}", pairs.join(",")));
+                        }
+                    }
+                }
+            }
+            if !parts.is_empty() {
+                out.push_str(&format!("{model:016X}\t{}\n", parts.join(";")));
+            }
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec;
+
+    const JASON: u64 = 0x1111_2222_3333_4444;
+    const LUCIA: u64 = 0x5555_6666_7777_8888;
+    const KIND_GENITAL_HAIR: u32 = 0x8C8F_5410;
+    const KIND_GENITAL_COLOR: u32 = 0xCEAA_17C8;
+    const KIND_BODY_HAIR: u32 = 0xA228_CC57;
+    const KIND_BODY_COLOR: u32 = 0x1A6F_9D53;
+    const KIND_CHEST_HAIR: u32 = 0x7751_84B7;
+    const KIND_PANTS: u32 = 0x1D4C_528A;
+
+    fn it(hash: u32, variant: u32) -> Item {
+        Item { hash, variant }
+    }
+
+    fn test_kind(hash: u32) -> Option<u32> {
+        match hash {
+            0x04B7_A85F | 0x0C3E_F4A5 => Some(KIND_GENITAL_HAIR),
+            0x1111_0001 => Some(KIND_GENITAL_COLOR),
+            0x99FF_E38D | 0xFB4E_B459 => Some(KIND_BODY_HAIR),
+            0x2222_0002 => Some(KIND_BODY_COLOR),
+            0x3333_0003 => Some(KIND_CHEST_HAIR),
+            0xAAAA_0001 | 0xAAAA_0002 => Some(KIND_PANTS),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn all_ten_body_and_genital_hair_kinds_recognized() {
+        for &k in &BODY_HAIR_KINDS {
+            assert!(is_body_hair_kind(k));
+        }
+        assert!(!is_body_hair_kind(KIND_PANTS));
+        assert!(!is_body_hair_kind(0x864B_03AE)); // head hair is NOT body/genital hair
+    }
+
+    #[test]
+    fn store_round_trip_per_character_isolation_and_corrupt_tolerance() {
+        let mut s = Store::default();
+        // Jason equips body hair + chest hair; removes genital hair.
+        assert!(s.record_diff(
+            JASON,
+            &[it(0xAAAA_0001, 0), it(0x04B7_A85F, 1)],
+            &[it(0xAAAA_0001, 0), it(0x99FF_E38D, 2), it(0x3333_0003, 5)],
+            test_kind,
+        ));
+        // Lucia equips genital hair + color; leaves body hair untouched.
+        assert!(s.record_diff(
+            LUCIA,
+            &[it(0xAAAA_0002, 0)],
+            &[it(0xAAAA_0002, 0), it(0x0C3E_F4A5, 3), it(0x1111_0001, 7)],
+            test_kind,
+        ));
+
+        let serialized = s.format();
+        let with_noise = format!(
+            "\u{FEFF}# leading comment\n\n{serialized}BAD_LINE\n0\t8C8F5410=NONE\nDEADBEEF\tFFFFFFFF=1:2;8C8F5410=0:0\n"
+        );
+        let parsed = Store::parse(&with_noise);
+        assert_eq!(parsed, s);
+        assert_eq!(parsed.count(JASON), 3);
+        assert_eq!(parsed.count(LUCIA), 2);
+        assert_eq!(
+            parsed.get(JASON).unwrap().get(&KIND_GENITAL_HAIR),
+            Some(&HairSlot::Removed)
+        );
+        assert_eq!(
+            parsed.get(LUCIA).unwrap().get(&KIND_GENITAL_HAIR),
+            Some(&HairSlot::Items(vec![it(0x0C3E_F4A5, 3)]))
+        );
+        assert!(parsed.get(LUCIA).unwrap().get(&KIND_CHEST_HAIR).is_none());
+    }
+
+    #[test]
+    fn apply_to_items_restores_body_and_genital_hair_without_touching_clothing() {
+        let mut s = Store::default();
+        // Player chose genital hair 0x0C3E_F4A5:3 + color 0x1111_0001:7 and hid body hair.
+        s.record_diff(
+            LUCIA,
+            &[it(0x99FF_E38D, 0), it(0x04B7_A85F, 0)],
+            &[it(0x0C3E_F4A5, 3), it(0x1111_0001, 7)],
+            test_kind,
+        );
+        let saved = s.get(LUCIA).unwrap();
+
+        // After save load / character switch: game reverted hair and player wears Outfit Tools pants.
+        let reverted_ped = vec![
+            it(0xAAAA_0002, 9), // clothing from Outfit Tools
+            it(0x99FF_E38D, 0), // reverted default body hair (should be stripped)
+            it(0x04B7_A85F, 0), // reverted default genital hair (should be replaced)
+        ];
+        let restored = apply_to_items(&reverted_ped, saved, test_kind, &[]).expect("should restore");
+        assert!(restored.contains(&it(0xAAAA_0002, 9)), "clothing must stay untouched");
+        assert!(restored.contains(&it(0x0C3E_F4A5, 3)), "genital hair restored");
+        assert!(restored.contains(&it(0x1111_0001, 7)), "genital hair color restored");
+        assert!(!restored.iter().any(|i| i.hash == 0x99FF_E38D), "hidden body hair stripped");
+        assert!(!restored.iter().any(|i| i.hash == 0x04B7_A85F), "old default genital hair replaced");
+
+        // Second check on already-restored ped is a no-op (prevents loops / fighting Outfit Tools).
+        assert_eq!(apply_to_items(&restored, saved, test_kind, &[]), None);
+    }
+
+    #[test]
+    fn apply_to_items_respects_refused_items_without_stripping_or_looping() {
+        let mut map = BodyHairMap::new();
+        map.insert(KIND_GENITAL_HAIR, HairSlot::Items(vec![it(0x0C3E_F4A5, 3)]));
+        let ped = vec![it(0xAAAA_0001, 0), it(0x04B7_A85F, 0)];
+        // If 0x0C3E_F4A5:3 was refused by the game, do not strip existing hair or retry forever.
+        assert_eq!(apply_to_items(&ped, &map, test_kind, &[it(0x0C3E_F4A5, 3)]), None);
+    }
+
+    #[test]
+    fn preset_tokens_round_trip_and_snapshot_captures_removed_and_present() {
+        let mut s = Store::default();
+        s.record_diff(
+            JASON,
+            &[it(0x04B7_A85F, 0)],
+            &[it(0x99FF_E38D, 4), it(0x2222_0002, 8)],
+            test_kind,
+        );
+        let live_items = vec![it(0xAAAA_0001, 1), it(0x99FF_E38D, 4), it(0x2222_0002, 8)];
+        let (snap, extra) = snapshot_for_preset(&live_items, s.get(JASON), test_kind);
+        assert!(extra.is_empty());
+        assert_eq!(snap.get(&KIND_GENITAL_HAIR), Some(&HairSlot::Removed));
+        assert_eq!(snap.get(&KIND_BODY_HAIR), Some(&HairSlot::Items(vec![it(0x99FF_E38D, 4)])));
+        assert_eq!(snap.get(&KIND_BODY_COLOR), Some(&HairSlot::Items(vec![it(0x2222_0002, 8)])));
+
+        let tokens = format_preset_tokens(&snap);
+        // Every token has NO ':' so older parsers & launcher UI safely ignore them.
+        assert!(tokens.iter().all(|t| !t.contains(':')));
+
+        let mut rebuilt = BodyHairMap::new();
+        for tok in &tokens {
+            let (kind, item) = parse_preset_token(tok).expect("valid token");
+            match item {
+                None => {
+                    rebuilt.entry(kind).or_insert(HairSlot::Removed);
+                }
+                Some(it) => match rebuilt.entry(kind) {
+                    alloc::collections::btree_map::Entry::Vacant(e) => {
+                        e.insert(HairSlot::Items(vec![it]));
+                    }
+                    alloc::collections::btree_map::Entry::Occupied(mut e) => match e.get_mut() {
+                        HairSlot::Items(v) => v.push(it),
+                        slot => *slot = HairSlot::Items(vec![it]),
+                    },
+                },
+            }
+        }
+        assert_eq!(rebuilt, snap);
+    }
+
+    #[test]
+    fn sync_from_full_preset_clears_stale_overrides_absent_from_preset() {
+        let mut s = Store::default();
+        s.record_diff(JASON, &[], &[it(0x99FF_E38D, 4)], test_kind);
+        assert_eq!(s.count(JASON), 1);
+
+        // Wearing an older full preset with genital hair only replaces stale body hair override.
+        assert!(s.sync_from_full_preset(
+            JASON,
+            &[it(0xAAAA_0001, 0), it(0x0C3E_F4A5, 2)],
+            &BodyHairMap::new(),
+            test_kind,
+        ));
+        assert_eq!(s.count(JASON), 1);
+        assert_eq!(
+            s.get(JASON).unwrap().get(&KIND_GENITAL_HAIR),
+            Some(&HairSlot::Items(vec![it(0x0C3E_F4A5, 2)]))
+        );
+        assert!(s.get(JASON).unwrap().get(&KIND_BODY_HAIR).is_none());
+    }
+}

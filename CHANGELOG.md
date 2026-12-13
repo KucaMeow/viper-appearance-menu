@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.1.20
+
+- **Body & genital hair persistence across startup, save loads, and character switches**:
+  - Automatically saves per-character choices for all 10 body & genital hair kinds (genital hair & color, body hair & color, chest hair & color, armpit hair & color, leg hair & color — including explicit piece+style selections and hidden/shaved removals) to `mods/viper_appearance_menu/body_hair.txt` independently for Jason, Lucia, and custom models.
+  - Automatically re-applies each character's saved body/genital hair after game startup, save loads, and character switches (and for the nearby non-played partner protagonist), modifying only customized body/genital hair slots so clothing and `Outfit Tools` locks stay untouched.
+  - Added **Body editor > Reset saved body & genital hair** so you can inspect how many body/genital hair slots are persisted for the current character or clear them back to game defaults.
+- **Body & genital hair saved & restored in Presets**:
+  - Saving a preset now explicitly serializes all active body/genital hair pieces, styles/colors, and explicitly hidden/shaved removals (`BH=<KIND>=<HASH>=<VARIANT>` / `BH-<KIND>`) in a backward-compatible format that older presets and the launcher UI read cleanly.
+  - Loading a full preset restores its saved body/genital hair (including removals) and syncs per-character persistence; loading a Clothing-Only or launcher preset keeps your saved body/genital hair intact.
+
 ## v0.1.19
 
 - **Fixed periodic 5-second hitching/freezing with lower-body detail toggles enabled (`v0.1.18` regression)**:

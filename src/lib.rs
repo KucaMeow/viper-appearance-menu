@@ -8,6 +8,7 @@ extern crate alloc;
 
 mod about;
 mod animal;
+mod body_hair;
 mod camera;
 mod catalog;
 mod copy;
@@ -142,6 +143,7 @@ fn register(m: &mut Mod) {
             w.read_presets(g);
             w.read_favorites(g);
             w.read_body_details(g);
+            w.read_body_hair(g);
             w.sync_pin_redirects(g);
         }
         let w = w_pin.clone();
@@ -553,6 +555,8 @@ struct Preset {
     /// The model it was saved on (0: any; only clothes are changed).
     model: u64,
     items: Vec<Item>,
+    /// Explicit body & genital hair state (chosen pieces/styles and removed/shaved kinds).
+    body_hair: body_hair::BodyHairMap,
     /// Made in the launcher: read-only in the game.
     launcher: bool,
     /// Also the NPC: wearing it turns the player into that model.
@@ -728,6 +732,9 @@ struct Wardrobe {
     /// Reversible lower-body detail preservation & tights/socks body-cull override state.
     details: details::State,
     details_sweeping: bool,
+    /// Per-character persisted body & genital hair choices (`mods/viper_appearance_menu/body_hair.txt`).
+    body_hair: body_hair::Store,
+    body_hair_read: bool,
 }
 
 /// A section of the lists that is open in the menu.
@@ -816,6 +823,7 @@ enum Go {
     OwnBody,
     BodyAll,
     BodyShape,
+    ClearBodyHair,
     Random,
     People,
     Animals,
@@ -862,6 +870,7 @@ const BODY_ROWS: Branch = &[
     (Go::BodyShape, "Body shape", "All 13 body regions and 539 game morph presets. Camera: Right Stick turns & moves up/down, LT/RT (L2/R2) zooms (KB: Ins/Del, Home/End, Num9/Num3)."),
     (Go::OwnBody, "Parts that fit", "Only the kinds of body parts this body has now, and only those made for a man or a woman, whichever you are."),
     (Go::BodyAll, "All body parts", "Every body part in the game (head, hair, skin, makeup, tattoos, marks). Parts made for another body may look wrong or not show."),
+    (Go::ClearBodyHair, "Reset saved body & genital hair", "Clears this character's auto-persisted body/genital hair overrides (re-applied across startup, save loads, and character switches) so game defaults take over again."),
 ];
 const NPC_ROWS: Branch = &[
     (Go::Random, "Random", "Become anyone: a random person, animal or other model."),
@@ -1121,20 +1130,64 @@ fn hex(s: &str) -> Option<u32> {
     u32::from_str_radix(s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")).unwrap_or(s), 16).ok()
 }
 
-/// `name|model|HASH:STYLE,HASH:STYLE`.
+/// `name|model|HASH:STYLE,HASH:STYLE[,NPC][,BH=KIND=HASH=VARIANT][,BH-KIND]`.
 fn parse_preset(line: &str, launcher: bool) -> Option<Preset> {
     let mut p = line.trim().splitn(3, '|');
     let (name, model, list) = (clean_name(p.next()?), p.next()?, p.next()?);
     let model = u64::from_str_radix(model.trim(), 16).ok()?;
-    let items: Vec<Item> = list
-        .split(',')
-        .filter_map(|i| {
-            let (h, v) = i.split_once(':')?;
-            Some(Item { hash: hex(h)?, variant: hex(v)? })
-        })
-        .collect();
-    let npc = list.split(',').any(|i| i.trim() == "NPC");
-    (!name.is_empty() && (npc || !items.is_empty())).then_some(Preset { name, model, items, launcher, npc, path: String::new() })
+    let mut items: Vec<Item> = Vec::new();
+    let mut body_hair = body_hair::BodyHairMap::new();
+    let mut npc = false;
+    for raw_tok in list.split(',') {
+        let tok = raw_tok.trim();
+        if tok == "NPC" {
+            npc = true;
+            continue;
+        }
+        if let Some((kind, maybe_item)) = body_hair::parse_preset_token(tok) {
+            match maybe_item {
+                None => {
+                    body_hair.entry(kind).or_insert(body_hair::HairSlot::Removed);
+                }
+                Some(it) => {
+                    if !items.iter().any(|existing| existing.hash == it.hash && existing.variant == it.variant) {
+                        items.push(it);
+                    }
+                    match body_hair.entry(kind) {
+                        alloc::collections::btree_map::Entry::Vacant(e) => {
+                            e.insert(body_hair::HairSlot::Items(alloc::vec![it]));
+                        }
+                        alloc::collections::btree_map::Entry::Occupied(mut e) => match e.get_mut() {
+                            body_hair::HairSlot::Items(v) => {
+                                if !v.contains(&it) {
+                                    v.push(it);
+                                }
+                            }
+                            slot => *slot = body_hair::HairSlot::Items(alloc::vec![it]),
+                        },
+                    }
+                }
+            }
+            continue;
+        }
+        if let Some((h, v)) = tok.split_once(':') {
+            if let (Some(hash), Some(variant)) = (hex(h), hex(v)) {
+                let it = Item { hash, variant };
+                if !items.iter().any(|existing| existing.hash == it.hash && existing.variant == it.variant) {
+                    items.push(it);
+                }
+            }
+        }
+    }
+    (!name.is_empty() && (npc || !items.is_empty() || !body_hair.is_empty())).then_some(Preset {
+        name,
+        model,
+        items,
+        body_hair,
+        launcher,
+        npc,
+        path: String::new(),
+    })
 }
 
 fn parse_labels(text: &str) -> BTreeMap<u32, (String, bool)> {
@@ -1148,9 +1201,12 @@ fn parse_labels(text: &str) -> BTreeMap<u32, (String, bool)> {
 }
 
 fn format_preset(p: &Preset) -> String {
-    let items: Vec<String> = p.items.iter().map(|i| format!("{:08X}:{:08X}", i.hash, i.variant)).collect();
-    let npc = if p.npc { ",NPC" } else { "" };
-    format!("{}|{:016X}|{}{npc}", p.name, p.model, items.join(","))
+    let mut tokens: Vec<String> = p.items.iter().map(|i| format!("{:08X}:{:08X}", i.hash, i.variant)).collect();
+    if p.npc {
+        tokens.push(String::from("NPC"));
+    }
+    tokens.extend(body_hair::format_preset_tokens(&p.body_hair));
+    format!("{}|{:016X}|{}", p.name, p.model, tokens.join(","))
 }
 
 impl Wardrobe {
@@ -1534,6 +1590,10 @@ impl Wardrobe {
                     Go::ToggleKeepLowerDetails => Row::toggle(label, self.details.keep_lower_details),
                     Go::ToggleNoTightsCull => Row::toggle(label, self.details.no_tights_cull),
                     Go::Back | Go::OwnSet | Go::Me | Go::Random | Go::Rescan => Row::action(label),
+                    Go::ClearBodyHair => {
+                        let n = self.body_hair.count(self.fav_model);
+                        Row::action(label).detail(if n == 0 { String::from("none") } else { format!("{n} saved") })
+                    }
                     Go::Sets => Row::submenu(label).detail(format!("{}", self.sets.len())),
                     _ => Row::submenu(label),
                 };
@@ -1607,6 +1667,12 @@ impl Wardrobe {
             }
             Go::BodyAll => menu.push(self.tree_page(g, Group::Body, "", 0, "Body parts")),
             Go::BodyShape => menu.push(self.tree_page(g, Group::BodyShape, BODY_SHAPE, 0, BODY_SHAPE)),
+            Go::ClearBodyHair => {
+                self.clear_saved_body_hair(g);
+                if let Some(p) = menu.page_mut() {
+                    p.set_rows(self.branch_page(BODY_MENU, "Body editor").rows);
+                }
+            }
             Go::Random => {
                 self.list_npcs(g);
                 let all = (0..self.npcs.len()).collect();
@@ -1825,8 +1891,14 @@ impl Wardrobe {
     fn arrived(&mut self, g: &Game<'_>, then: Option<Preset>) -> Result<()> {
         (self.last, self.npc_set) = (None, 0);
         let (who, now) = self.current(g)?;
-        if let Some(p) = then.filter(|p| !p.items.is_empty()) {
-            self.change_to(g, who, &now, p.items, format!("Wearing preset: {}", p.name), Some(p.path));
+        if let Some(p) = then.filter(|p| !p.items.is_empty() || !p.body_hair.is_empty()) {
+            let _ = self.load(g);
+            let target = body_hair::apply_to_items(&p.items, &p.body_hair, |h| self.piece_kind_of(h), &[])
+                .unwrap_or_else(|| p.items.clone());
+            if p.model != 0 {
+                self.sync_body_hair_from_preset(g, p.model, &p);
+            }
+            self.change_from_restore(g, who, &now, target, format!("Wearing preset: {}", p.name), Some(p.path));
             return Ok(());
         }
         // NPCs made by VIper come without clothes.
@@ -2598,13 +2670,42 @@ impl Wardrobe {
         }
     }
 
-    /// Dresses the player for good (ends a preview). Says so if it can't.
+    /// Dresses the player for good (ends a preview) after a player edit. Says so if it can't.
     fn change(&mut self, g: &Game<'_>, who: ScriptHandle, old: &[Item], items: Vec<Item>, what: String) -> bool {
-        self.change_to(g, who, old, items, what, None)
+        self.change_to_with_record(g, who, old, items, what, None, true)
     }
 
     /// [`Self::change`] that puts on a preset (`path`): noted as the current preset once on.
     fn change_to(&mut self, g: &Game<'_>, who: ScriptHandle, old: &[Item], items: Vec<Item>, what: String, preset: Option<String>) -> bool {
+        self.change_to_with_record(g, who, old, items, what, preset, false)
+    }
+
+    /// Background/preset restore path: dresses `who` without treating the diff as a manual body-hair edit.
+    pub(crate) fn change_from_restore(
+        &mut self,
+        g: &Game<'_>,
+        who: ScriptHandle,
+        old: &[Item],
+        items: Vec<Item>,
+        what: String,
+        preset: Option<String>,
+    ) -> bool {
+        self.change_to_with_record(g, who, old, items, what, preset, false)
+    }
+
+    fn change_to_with_record(
+        &mut self,
+        g: &Game<'_>,
+        who: ScriptHandle,
+        old: &[Item],
+        items: Vec<Item>,
+        what: String,
+        preset: Option<String>,
+        record_hair: bool,
+    ) -> bool {
+        if record_hair {
+            self.record_body_hair_edit(g, who, old, &items);
+        }
         self.remember(who, old);
         self.forget_next(g);
         self.preview = None;
@@ -3300,8 +3401,10 @@ impl Wardrobe {
                     return;
                 }
                 let c = p.list[p.pos];
-                let (who, mut items) = (p.who, self.with(&p.base, c));
+                let prev_base = p.base.clone();
+                let (who, mut items) = (p.who, self.with(&prev_base, c));
                 self.decent(g, who, &mut items);
+                self.record_body_hair_edit(g, who, &prev_base, &items);
                 if let Choice::Piece(k, v) = c {
                     // The body editor goes on with the piece that is worn now.
                     let new = &self.pieces[k];
@@ -3411,7 +3514,11 @@ impl Wardrobe {
             0 => {
                 self.forget_next(g);
                 if let Some(p) = self.preview.take() {
-                    if let Choice::Piece(k, v) = p.list[p.pos] {
+                    let c = p.list[p.pos];
+                    let mut items = self.with(&p.base, c);
+                    self.decent(g, p.who, &mut items);
+                    self.record_body_hair_edit(g, p.who, &p.base, &items);
+                    if let Choice::Piece(k, v) = c {
                         // The body editor goes on with the piece that is worn now.
                         let new = &self.pieces[k];
                         let (by_hash, pieces) = (&self.by_hash, &self.pieces);
@@ -3420,7 +3527,7 @@ impl Wardrobe {
                             *i = Item { hash: new.hash, variant: new.variants[v] };
                         }
                     }
-                    let msg = format!("Wearing: {}", self.label(p.list[p.pos]));
+                    let msg = format!("Wearing: {}", self.label(c));
                     say(g, &msg);
                 }
                 menu.input(Input::Back);
@@ -3553,6 +3660,98 @@ impl Wardrobe {
         };
         say(g, &msg);
         self.reapply_for_details(g, &msg);
+    }
+
+    // --- Persisted body & genital hair -------------------------------------------------------
+
+    pub(crate) fn piece_kind_of(&self, hash: u32) -> Option<u32> {
+        self.by_hash.get(&hash).map(|&k| self.pieces[k].kind_hash)
+    }
+
+    pub(crate) fn read_body_hair(&mut self, g: &Game<'_>) {
+        if self.body_hair_read {
+            return;
+        }
+        self.body_hair_read = true;
+        let Ok(text) = g.read_mod_text(body_hair::FILE) else { return };
+        self.body_hair = body_hair::Store::parse(&text);
+        if !self.body_hair.is_empty() {
+            viper::log!(
+                "appearance: loaded saved body/genital hair (Jason: {} kind(s), Lucia: {} kind(s))",
+                self.body_hair.count(LEAD_MAN.hash()),
+                self.body_hair.count(LEAD_WOMAN.hash()),
+            );
+        }
+    }
+
+    fn write_body_hair(&self, g: &Game<'_>) {
+        let text = self.body_hair.format();
+        if let Err(e) = g.write_mod_file(body_hair::FILE, text.as_bytes()) {
+            viper::log!("appearance: {} not saved: {e}", body_hair::FILE);
+        }
+    }
+
+    /// Records any body/genital hair change between `old` and `new` for `who`'s ped model and
+    /// persists `body_hair.txt` immediately so startup, save loads, and character switches keep it.
+    pub(crate) fn record_body_hair_edit(&mut self, g: &Game<'_>, who: ScriptHandle, old: &[Item], new: &[Item]) {
+        let Some(model) = g.ped_from_handle(who).and_then(|p| p.model().ok()).map(|m| m.hash()) else { return };
+        if model == 0 || self.pieces.is_empty() {
+            return;
+        }
+        self.read_body_hair(g);
+        let by_hash = &self.by_hash;
+        let pieces = &self.pieces;
+        let changed = self
+            .body_hair
+            .record_diff(model, old, new, |h| by_hash.get(&h).map(|&k| pieces[k].kind_hash));
+        if changed {
+            self.write_body_hair(g);
+            viper::log!(
+                "appearance: saved body/genital hair for {:016X} ({} kind(s) persisted)",
+                model,
+                self.body_hair.count(model)
+            );
+        }
+    }
+
+    /// Updates `model`'s persisted body/genital hair state after wearing a full (non-clothing-only)
+    /// preset so subsequent startup, save loads, and character switches keep the preset's hair.
+    pub(crate) fn sync_body_hair_from_preset(&mut self, g: &Game<'_>, model: u64, preset: &Preset) {
+        if model == 0 || self.pieces.is_empty() {
+            return;
+        }
+        self.read_body_hair(g);
+        let by_hash = &self.by_hash;
+        let pieces = &self.pieces;
+        let changed = self.body_hair.sync_from_full_preset(
+            model,
+            &preset.items,
+            &preset.body_hair,
+            |h| by_hash.get(&h).map(|&k| pieces[k].kind_hash),
+        );
+        if changed {
+            self.write_body_hair(g);
+            viper::log!(
+                "appearance: synced saved body/genital hair for {:016X} from preset '{}' ({} kind(s))",
+                model,
+                preset.name,
+                self.body_hair.count(model)
+            );
+        }
+    }
+
+    fn clear_saved_body_hair(&mut self, g: &Game<'_>) {
+        let model = self.subject_model(g);
+        if model == 0 {
+            return;
+        }
+        self.read_body_hair(g);
+        if self.body_hair.clear_model(model) {
+            self.write_body_hair(g);
+            say(g, "Cleared saved body & genital hair for this character");
+        } else {
+            say(g, "No saved body & genital hair for this character");
+        }
     }
 
     // --- Favorites ---------------------------------------------------------------------------
@@ -3884,6 +4083,7 @@ impl MenuHandler for Wardrobe {
         self.refresh(g, false);
         self.read_presets(g);
         self.read_favorites(g);
+        self.read_body_hair(g);
         self.fav_model = self.subject_model(g);
         let name = self.other_name(g);
         let mut page = self.branch_page(MAIN, name.unwrap_or("Appearance"));
@@ -4559,5 +4759,123 @@ FC5DB08D||clothes
         assert!(!w.fits(&jacket, Who::Woman));
         assert!(w.fits(&morph, Who::Woman));
         assert!(w.fits(&hair, Who::Woman));
+    }
+
+    #[test]
+    fn preset_round_trip_preserves_body_and_genital_hair_and_stays_backward_compatible() {
+        // Legacy preset line (pre-0.1.20, no BH tokens) parses cleanly with empty body_hair map.
+        let legacy = "Old Look|0000000012345678|AABBCCDD:00000001,11223344:00000002,NPC";
+        let p_old = parse_preset(legacy, false).expect("legacy preset parses");
+        assert_eq!(p_old.name, "Old Look");
+        assert_eq!(p_old.model, 0x1234_5678);
+        assert!(p_old.npc);
+        assert_eq!(p_old.items.len(), 2);
+        assert!(p_old.body_hair.is_empty());
+
+        // New preset with explicit genital hair + color + removed body hair round-trips identically.
+        let mut bh = body_hair::BodyHairMap::new();
+        bh.insert(0x8C8F_5410, body_hair::HairSlot::Items(vec![Item { hash: 0x0C3E_F4A5, variant: 0x0000_0003 }]));
+        bh.insert(0xCEAA_17C8, body_hair::HairSlot::Items(vec![Item { hash: 0x2233_4455, variant: 0x0000_0007 }]));
+        bh.insert(0xA228_CC57, body_hair::HairSlot::Removed);
+
+        let p_new = Preset {
+            name: "Lucia Custom".into(),
+            model: LEAD_WOMAN.hash(),
+            items: vec![
+                Item { hash: 0xAAAA_0001, variant: 1 },
+                Item { hash: 0x0C3E_F4A5, variant: 3 },
+                Item { hash: 0x2233_4455, variant: 7 },
+            ],
+            body_hair: bh.clone(),
+            launcher: false,
+            npc: true,
+            path: String::new(),
+        };
+        let encoded = format_preset(&p_new);
+        assert_eq!(encoded.split('|').count(), 3, "must keep 3 pipe-separated fields for launcher compatibility");
+        assert!(encoded.contains("BH=8C8F5410=0C3EF4A5=00000003"));
+        assert!(encoded.contains("BH=CEAA17C8=22334455=00000007"));
+        assert!(encoded.contains("BH-A228CC57"));
+
+        let decoded = parse_preset(&encoded, false).expect("encoded preset parses");
+        assert_eq!(decoded.name, p_new.name);
+        assert_eq!(decoded.model, p_new.model);
+        assert_eq!(decoded.items, p_new.items);
+        assert_eq!(decoded.body_hair, bh);
+        assert!(decoded.npc);
+    }
+
+    #[test]
+    fn all_body_hair_kinds_exist_in_kinds_table_and_classify_as_identity() {
+        for &kind in &body_hair::BODY_HAIR_KINDS {
+            let (game, place) = kinds::find(kind).expect("body/genital hair kind must be in kinds::KINDS");
+            assert!(!game.is_empty() && !place.is_empty());
+            assert!(is_identity_section(place), "kind {game} ({place}) must be an identity section");
+        }
+    }
+
+    #[test]
+    fn character_switch_and_clothing_only_preserve_independent_jason_and_lucia_body_hair() {
+        let mut w = Wardrobe::default();
+        let mut shirt = piece(0x1001, 0x2F44_5C6B, false, Slot::Top);
+        shirt.kind = "Tops / T-shirts";
+        let mut j_body_hair = piece(0x2001, 0xA228_CC57, true, Slot::Body);
+        j_body_hair.kind = "Hair / Body hair / Style";
+        let mut j_chest_hair = piece(0x2002, 0x7751_84B7, true, Slot::Body);
+        j_chest_hair.kind = "Hair / Chest hair / Style";
+        let mut l_genital_hair = piece(0x3001, 0x8C8F_5410, true, Slot::Body);
+        l_genital_hair.kind = "Body parts / Genitals / Hair";
+        let mut l_genital_default = piece(0x3002, 0x8C8F_5410, true, Slot::Body);
+        l_genital_default.kind = "Body parts / Genitals / Hair";
+        w.pieces = vec![shirt, j_body_hair, j_chest_hair, l_genital_hair, l_genital_default];
+        w.by_hash = w.pieces.iter().enumerate().map(|(i, p)| (p.hash, i)).collect();
+
+        // Jason chooses chest hair 0x2002:4 and hides body hair 0x2001.
+        let (by_hash, pieces) = (&w.by_hash, &w.pieces);
+        let kind_of = |h: u32| by_hash.get(&h).map(|&k| pieces[k].kind_hash);
+        assert!(w.body_hair.record_diff(
+            LEAD_MAN.hash(),
+            &[Item { hash: 0x1001, variant: 0 }, Item { hash: 0x2001, variant: 1 }],
+            &[Item { hash: 0x1001, variant: 0 }, Item { hash: 0x2002, variant: 4 }],
+            kind_of,
+        ));
+        // Lucia chooses genital hair 0x3001:2.
+        assert!(w.body_hair.record_diff(
+            LEAD_WOMAN.hash(),
+            &[Item { hash: 0x1001, variant: 0 }, Item { hash: 0x3002, variant: 0 }],
+            &[Item { hash: 0x1001, variant: 0 }, Item { hash: 0x3001, variant: 2 }],
+            kind_of,
+        ));
+
+        // Simulate restart: serialize & reload body_hair.txt.
+        let reloaded = body_hair::Store::parse(&w.body_hair.format());
+
+        // Switch to Jason after save load (game reverted Jason to default body hair 0x2001:1, no chest hair).
+        let jason_reverted = vec![Item { hash: 0x1001, variant: 9 }, Item { hash: 0x2001, variant: 1 }];
+        let jason_restored = body_hair::apply_to_items(
+            &jason_reverted,
+            reloaded.get(LEAD_MAN.hash()).unwrap(),
+            |h| w.piece_kind_of(h),
+            &[],
+        )
+        .expect("Jason should restore");
+        assert!(jason_restored.contains(&Item { hash: 0x1001, variant: 9 })); // shirt untouched
+        assert!(jason_restored.contains(&Item { hash: 0x2002, variant: 4 })); // chest hair restored
+        assert!(!jason_restored.iter().any(|i| i.hash == 0x2001)); // hidden body hair stays removed
+        assert!(!jason_restored.iter().any(|i| i.hash == 0x3001)); // Lucia's hair never leaks to Jason
+
+        // Switch to Lucia (game reverted Lucia to default genital hair 0x3002:0).
+        let lucia_reverted = vec![Item { hash: 0x1001, variant: 5 }, Item { hash: 0x3002, variant: 0 }];
+        let lucia_restored = body_hair::apply_to_items(
+            &lucia_reverted,
+            reloaded.get(LEAD_WOMAN.hash()).unwrap(),
+            |h| w.piece_kind_of(h),
+            &[],
+        )
+        .expect("Lucia should restore");
+        assert!(lucia_restored.contains(&Item { hash: 0x1001, variant: 5 }));
+        assert!(lucia_restored.contains(&Item { hash: 0x3001, variant: 2 }));
+        assert!(!lucia_restored.iter().any(|i| i.hash == 0x3002));
+        assert!(!lucia_restored.iter().any(|i| i.hash == 0x2002)); // Jason's hair never leaks to Lucia
     }
 }
