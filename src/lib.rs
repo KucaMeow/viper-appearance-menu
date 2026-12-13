@@ -981,6 +981,11 @@ const UNNAMED_BODY: &str = "Unnamed";
 /// The section of the game's body shape presets: one kind per region and setting ("Hips / Weight width").
 const BODY_SHAPE: &str = "Body shape";
 
+/// Whether `kind_hash` is one of the 40 built-in `Body shape / ...` morph kinds.
+fn is_body_shape_kind(kind_hash: u32) -> bool {
+    kinds::find(kind_hash).is_some_and(|(_, at)| under(at, BODY_SHAPE))
+}
+
 /// Not part of a change of clothes: hair, body, nails, piercings.
 fn is_body(s: Slot) -> bool {
     matches!(s, Slot::Body | Slot::Nails | Slot::Piercing)
@@ -1077,6 +1082,16 @@ fn parse_preset(line: &str, launcher: bool) -> Option<Preset> {
     (!name.is_empty() && (npc || !items.is_empty())).then_some(Preset { name, model, items, launcher, npc, path: String::new() })
 }
 
+fn parse_labels(text: &str) -> BTreeMap<u32, (String, bool)> {
+    text.lines()
+        .filter_map(|l| {
+            let mut p = l.trim().splitn(3, '|');
+            let (kind, name, what) = (hex(p.next()?)?, clean_name(p.next()?), p.next()?);
+            Some((kind, (name, what == "clothes")))
+        })
+        .collect()
+}
+
 fn format_preset(p: &Preset) -> String {
     let items: Vec<String> = p.items.iter().map(|i| format!("{:08X}:{:08X}", i.hash, i.variant)).collect();
     let npc = if p.npc { ",NPC" } else { "" };
@@ -1110,13 +1125,7 @@ impl Wardrobe {
     fn read_labels(&mut self, g: &Game<'_>) {
         self.labels.clear();
         let Ok(text) = g.read_mod_text(LABEL_FILE) else { return };
-        self.labels.extend(text
-            .lines()
-            .filter_map(|l| {
-                let mut p = l.trim().splitn(3, '|');
-                let (kind, name, what) = (hex(p.next()?)?, clean_name(p.next()?), p.next()?);
-                Some((kind, (name, what == "clothes")))
-            }));
+        self.labels = parse_labels(&text);
     }
 
     fn write_labels(&self, g: &Game<'_>) -> Result<()> {
@@ -1183,6 +1192,7 @@ impl Wardrobe {
         let body = self.pieces.iter().filter(|p| p.body).count();
         viper::log!("appearance: {body} pieces are hair, skin or body parts; {} kinds", kind_names.len());
         self.name_unnamed();
+        self.log_body_shape_summary();
         self.pieces.sort_by(|a, b| (a.kind, numbered(&a.label), &a.raw).cmp(&(b.kind, numbered(&b.label), &b.raw)));
         self.by_hash = self.pieces.iter().enumerate().map(|(i, p)| (p.hash, i)).collect();
         self.variant_names = found.variant_names;
@@ -1227,11 +1237,18 @@ impl Wardrobe {
         let mut sections_made: BTreeMap<String, &'static str> = BTreeMap::new();
         let mut unknown: BTreeSet<u32> = BTreeSet::new();
         for p in self.pieces.iter_mut() {
-            let label = self.labels.get(&p.kind_hash);
-            let custom = label.map(|l| l.0.as_str()).filter(|n| !n.is_empty());
             let found = kinds::find(p.kind_hash);
+            let is_body_shape = found.is_some_and(|(_, at)| under(at, BODY_SHAPE));
+            // Built-in Body shape morph kinds are immune to legacy/stale custom_names.txt
+            // `|clothes` or custom-name overrides so they can never be hidden from Body shape.
+            let label = (!is_body_shape).then(|| self.labels.get(&p.kind_hash)).flatten();
+            let custom = label.map(|l| l.0.as_str()).filter(|n| !n.is_empty());
             let mut place = String::new();
-            if p.body && label.is_some_and(|l| l.1) {
+            if is_body_shape {
+                p.body = true;
+                p.slot = Slot::Body;
+                place = found.map_or(String::new(), |f| f.1.to_string());
+            } else if p.body && label.is_some_and(|l| l.1) {
                 p.body = false;
                 p.slot = Slot::Other;
                 p.ty = format!("{:08X}", p.kind_hash);
@@ -1329,7 +1346,59 @@ impl Wardrobe {
             p.haystack = format!("{} {}", p.haystack, last.2);
         }
         let unknown = unknown.len();
+        #[cfg(not(test))]
         viper::log!("appearance: {} sections; {unknown} kinds without a name", sections_made.len());
+        #[cfg(test)]
+        let _ = unknown;
+    }
+
+    /// Formats a 1-line startup summary of Body shape preset/category/region coverage.
+    fn body_shape_summary(&self) -> String {
+        let expected: BTreeSet<u32> = kinds::KINDS
+            .iter()
+            .filter(|&&(_, _, place)| under(place, BODY_SHAPE))
+            .map(|&(hash, _, _)| hash)
+            .collect();
+        let mut present_kinds: BTreeSet<u32> = BTreeSet::new();
+        let mut regions: BTreeSet<&str> = BTreeSet::new();
+        let mut presets = 0usize;
+        for p in &self.pieces {
+            if p.body && under(p.kind, BODY_SHAPE) {
+                presets += 1;
+                present_kinds.insert(p.kind_hash);
+                if let Some(region) = p.kind.split(SEP).nth(1) {
+                    regions.insert(region);
+                }
+            }
+        }
+        let ignored_overrides = self.labels.keys().filter(|&&k| expected.contains(&k)).count();
+        let missing: Vec<String> = expected
+            .iter()
+            .filter(|k| !present_kinds.contains(k))
+            .map(|k| format!("{k:08X}"))
+            .collect();
+        if ignored_overrides > 0 {
+            format!(
+                "appearance: body shape: {presets} presets across {}/{} categories in {} regions; missing=[{}] (ignored {ignored_overrides} stale custom_names.txt overrides)",
+                present_kinds.len(),
+                expected.len(),
+                regions.len(),
+                missing.join(",")
+            )
+        } else {
+            format!(
+                "appearance: body shape: {presets} presets across {}/{} categories in {} regions; missing=[{}]",
+                present_kinds.len(),
+                expected.len(),
+                regions.len(),
+                missing.join(",")
+            )
+        }
+    }
+
+    /// Logs a 1-line startup summary of Body shape preset/category/region coverage.
+    fn log_body_shape_summary(&self) {
+        viper::log!("{}", self.body_shape_summary());
     }
 
     /// Writes the named pieces for the editor page in the launcher.
@@ -1970,16 +2039,19 @@ impl Wardrobe {
     fn body_piece_page(&self) -> Option<Page> {
         let i = self.body_items.get(self.body_open)?;
         let known = self.by_hash.get(&i.hash).map(|&k| &self.pieces[k]);
+        let is_shape = known.is_some_and(|p| is_body_shape_kind(p.kind_hash));
         let others = self.same_kind(i).0.len();
         let styles = known.map_or(0, |p| p.variants.len());
-        let rows = alloc::vec![
+        let mut rows = alloc::vec![
             Row::action("Show me where it is").description("Hides this part for a moment, so you see which one it is."),
             Row::action("Swap for another").detail(format!("{others} of this kind")).description("Goes through all parts of the same kind one by one. Undone unless you keep one."),
             Row::action("Change its style").detail(format!("{styles} styles")).description("Goes through the colors and variants of this same part."),
             Row::action("Hide it").description("Takes this part off for good. It can leave a hole in the body. Put everything back undoes it."),
-            Row::action("Set custom name...").description("Your own name for this kind of part, used in all lists. Leave it empty to get the usual name back."),
-            Row::action("This is clothes").description("If this is really clothing: moves every piece of this kind from the body to the clothes."),
         ];
+        if !is_shape {
+            rows.push(Row::action("Set custom name...").description("Your own name for this kind of part, used in all lists. Leave it empty to get the usual name back."));
+            rows.push(Row::action("This is clothes").description("If this is really clothing: moves every piece of this kind from the body to the clothes."));
+        }
         Some(page(BODY_PIECE, self.body_label(i), rows))
     }
 
@@ -2062,11 +2134,17 @@ impl Wardrobe {
             }
             (4, Some(k)) => {
                 let kind = self.pieces[k].kind_hash;
+                if is_body_shape_kind(kind) {
+                    return Ok(());
+                }
                 menu.close();
                 self.ask_kind_name(g, kind)?;
             }
             (_, Some(k)) => {
                 let kind = self.pieces[k].kind_hash;
+                if is_body_shape_kind(kind) {
+                    return Ok(());
+                }
                 self.labels.entry(kind).or_default().1 = true;
                 self.write_labels(g)?;
                 // Indices in the open pages are out of date after this.
@@ -3155,7 +3233,7 @@ impl Wardrobe {
                 let name = self.style_name(g, piece, v);
                 rows.push(Row::action("Next style").detail(name).description(format!("Another color or variant of the same piece. {}", self.code(piece.hash, &piece.raw))));
             }
-            if piece.body || piece.raw.is_empty() {
+            if (piece.body || piece.raw.is_empty()) && !is_body_shape_kind(piece.kind_hash) {
                 rows.push(
                     Row::action("Set custom name...")
                         .description("Ends the preview and asks for your own name for this whole section. Leave it empty to get the usual name back."),
@@ -3173,7 +3251,7 @@ impl Wardrobe {
         }
         if let Some(Choice::Piece(i, _)) = self.preview.as_ref().map(|p| p.list[p.pos]) {
             let piece = &self.pieces[i];
-            if (piece.body || piece.raw.is_empty()) && row == 4 + usize::from(piece.variants.len() > 1) {
+            if (piece.body || piece.raw.is_empty()) && !is_body_shape_kind(piece.kind_hash) && row == 4 + usize::from(piece.variants.len() > 1) {
                 let kind = piece.kind_hash;
                 self.end_preview(g, "Preview ended");
                 menu.close();
@@ -3726,5 +3804,160 @@ mod tests {
         w.group = Group::OwnBody;
         assert!(!w.fits(&shape, Who::Anyone));
         assert!(w.fits(&head, Who::Anyone));
+    }
+
+    #[test]
+    fn body_shape_ignores_legacy_custom_names_clothes_overrides() {
+        // Exact legacy custom_names.txt that moved 16 built-in bodyshape* kinds (including 6/7
+        // Breast & chest categories, all 3 Thighs categories, Butt Weight/Muscle, Hips, Belly
+        // Weight, and Obliques Weight) into `Extras / Moved from the body`.
+        const LEGACY_CUSTOM_NAMES: &str = "\
+127BFC6A||clothes
+19E080D1||clothes
+1BF7ABF8||clothes
+5CD3731A||clothes
+6DD0C267||clothes
+767601EE||clothes
+79E3B7FC||clothes
+7BEA1930||clothes
+90DCC65A||clothes
+A0247E2D||clothes
+AF401FA6||clothes
+BC5D1108||clothes
+C8BC4E01||clothes
+E52A2D00||clothes
+E6DDD8D7||clothes
+E740422F||clothes
+F40F8855||clothes
+FC5DB08D||clothes
+1F4B44FB|Custom Renamed|body
+";
+        // Exact per-kind preset counts from GTA VI 1.0.2.1 (sum = 539 across 40 kinds).
+        const COUNTS: &[(u32, usize)] = &[
+            (0x06AC_E83B, 21),
+            (0x0D1E_1E17, 6),
+            (0x0FB7_213C, 11),
+            (0x127B_FC6A, 6),
+            (0x1760_2C9C, 21),
+            (0x19E0_80D1, 6),
+            (0x1A1D_2A69, 6),
+            (0x1BF7_ABF8, 11),
+            (0x1E04_7664, 25),
+            (0x1F4B_44FB, 11),
+            (0x209F_6D73, 6),
+            (0x2F4A_4518, 21),
+            (0x3CB6_69D0, 6),
+            (0x3D02_1A99, 6),
+            (0x4267_DD15, 6),
+            (0x455C_2057, 21),
+            (0x472D_14AF, 21),
+            (0x5CD3_731A, 21),
+            (0x6A11_0F78, 21),
+            (0x6DD0_C267, 21),
+            (0x7676_01EE, 21),
+            (0x79E3_B7FC, 21),
+            (0x7ADB_761F, 6),
+            (0x7AE5_DD5E, 1),
+            (0x7BEA_1930, 21),
+            (0x8908_2BAE, 6),
+            (0x8B6E_D8A8, 6),
+            (0x90DC_C65A, 6),
+            (0xA024_7E2D, 21),
+            (0xAF40_1FA6, 21),
+            (0xB9CB_66E9, 21),
+            (0xBD8B_3095, 21),
+            (0xC3F0_FF7D, 11),
+            (0xE52A_2D00, 21),
+            (0xE6DD_D8D7, 21),
+            (0xE740_422F, 11),
+            (0xF40F_8855, 6),
+            (0xFABD_7980, 6),
+            (0xFC5D_B08D, 11),
+            (0xFEC9_C3CD, 6),
+        ];
+
+        let mut w = Wardrobe::default();
+        w.labels = parse_labels(LEGACY_CUSTOM_NAMES);
+        let mut next_hash = 1u32;
+        for &(kind_hash, n) in COUNTS {
+            for _ in 0..n {
+                let mut p = piece(next_hash, kind_hash, true, Slot::Body);
+                p.kind = UNNAMED_BODY;
+                w.pieces.push(p);
+                next_hash += 1;
+            }
+        }
+        // Include non-body-shape entries from the same file to confirm their override still works.
+        let mut genitals = piece(next_hash, 0xC8BC_4E01, true, Slot::Body);
+        genitals.kind = UNNAMED_BODY;
+        w.pieces.push(genitals);
+        next_hash += 1;
+        let mut brows = piece(next_hash, 0xBC5D_1108, true, Slot::Body);
+        brows.kind = UNNAMED_BODY;
+        w.pieces.push(brows);
+
+        w.name_unnamed();
+
+        w.group = Group::BodyShape;
+        let mut by_region: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+        let mut by_region_count: BTreeMap<&str, usize> = BTreeMap::new();
+        let mut kinds_seen: BTreeSet<u32> = BTreeSet::new();
+        let mut total_presets = 0usize;
+        for p in &w.pieces {
+            if w.fits(p, Who::Anyone) {
+                assert!(p.body, "body shape piece {:08X} must keep body=true", p.kind_hash);
+                assert!(p.slot == Slot::Body);
+                total_presets += 1;
+                kinds_seen.insert(p.kind_hash);
+                let steps: Vec<&str> = p.kind.split(SEP).collect();
+                assert_eq!(steps.len(), 3, "unexpected body shape path: {}", p.kind);
+                assert_eq!(steps[0], BODY_SHAPE);
+                by_region.entry(steps[1]).or_default().insert(steps[2]);
+                *by_region_count.entry(steps[1]).or_default() += 1;
+            }
+        }
+        assert_eq!(total_presets, 539);
+        assert_eq!(kinds_seen.len(), 40);
+        assert_eq!(by_region.len(), 13);
+        assert_eq!(by_region["Breast & chest"].len(), 7);
+        assert_eq!(by_region_count["Breast & chest"], 112);
+        assert_eq!(by_region["Thighs"].len(), 3);
+        assert_eq!(by_region_count["Thighs"], 38);
+        assert_eq!(by_region["Butt"].len(), 4);
+        assert_eq!(by_region_count["Butt"], 39);
+        assert_eq!(by_region["Hips"].len(), 3);
+        assert_eq!(by_region_count["Hips"], 38);
+
+        // Non-body-shape `|clothes` entries still move to Extras as before.
+        let genitals_piece = w.pieces.iter().find(|p| p.kind_hash == 0xC8BC_4E01).unwrap();
+        assert!(!genitals_piece.body);
+        assert_eq!(genitals_piece.kind, "Extras / Moved from the body");
+
+        assert_eq!(
+            w.body_shape_summary(),
+            "appearance: body shape: 539 presets across 40/40 categories in 13 regions; missing=[] (ignored 17 stale custom_names.txt overrides)"
+        );
+    }
+
+    #[test]
+    fn body_piece_page_hides_clothes_move_for_body_shape_kinds() {
+        let mut w = Wardrobe::default();
+        let mut shape = piece(10, 0xE52A_2D00, true, Slot::Body);
+        shape.kind = "Body shape / Breast & chest / Volume";
+        let mut head = piece(20, 0x378A_D10C, true, Slot::Body);
+        head.kind = "Body parts / Head";
+        w.pieces = vec![shape, head];
+        w.by_hash = w.pieces.iter().enumerate().map(|(i, p)| (p.hash, i)).collect();
+
+        w.body_items = vec![Item { hash: 10, variant: 0 }, Item { hash: 20, variant: 0 }];
+        w.body_open = 0;
+        let shape_page = w.body_piece_page().unwrap();
+        assert_eq!(shape_page.rows.len(), 4);
+        assert!(!shape_page.rows.iter().any(|r| r.label == "This is clothes" || r.label == "Set custom name..."));
+
+        w.body_open = 1;
+        let head_page = w.body_piece_page().unwrap();
+        assert_eq!(head_page.rows.len(), 6);
+        assert!(head_page.rows.iter().any(|r| r.label == "This is clothes"));
     }
 }

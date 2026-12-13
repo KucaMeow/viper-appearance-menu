@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.15
+
+- **Protect built-in Body shape categories from legacy `custom_names.txt` overrides**: any stale `<hash>||clothes` or custom-name entries in `mods/viper_appearance_menu/custom_names.txt` for the 40 built-in `bodyshape*` kinds are now ignored, so all 13 regions, 40 categories, and 539 presets always appear in `Body editor > Body shape` even on existing installs that previously clicked "This is clothes" on body morphs.
+- **Prevent moving Body shape kinds to clothes**: hid "This is clothes" and "Set custom name..." for built-in Body shape morphs in `On this body now` (and preview), so players cannot accidentally move morph categories into `Extras / Moved from the body`.
+- **Body shape startup summary log**: logs exact loaded Body shape preset/category/region counts (plus any ignored stale `custom_names.txt` overrides) to `mods/viper_appearance_menu.log` on load.
+
 ## v0.1.14
 
 - **Complete Body shape menu (all 539 game morph presets across 13 regions and 40 categories)**:
