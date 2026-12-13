@@ -301,7 +301,13 @@ fn variants(m: &mut Mem, pieces: &BTreeMap<u32, usize>, rec: usize) -> Vec<u32> 
         if n <= 256 {
             for i in 0..n {
                 match m.get::<u32>(p + i * VARIANT_SIZE) {
-                    Some(v) if v != 0 && !list.contains(&v) => list.push(v),
+                    Some(v)
+                        if v != 0
+                            && v != crate::details::SUPPRESSED_DETAIL_STYLE
+                            && !list.contains(&v) =>
+                    {
+                        list.push(v)
+                    }
                     Some(_) => {}
                     None => break,
                 }
@@ -641,4 +647,46 @@ pub fn hides(hash: u32, variant: u32) -> Vec<(u32, usize)> {
         }
     }
     out
+}
+
+/// One loaded variant record exposed to [`scan_variants`].
+pub struct VariantScan {
+    pub kind_hash: u32,
+    pub variant_addr: usize,
+    pub variant_hash: u32,
+    pub model_id: u64,
+    /// `(layer_hash, mask_32b_addr)` entries owned directly by this variant record.
+    pub hides: Vec<(u32, usize)>,
+}
+
+/// Scans every loaded piece's own variant records in `PIECES`, after verifying [`SITES`].
+pub fn scan_variants(mut f: impl FnMut(&VariantScan)) {
+    let mut m = Mem::default();
+    if !SITES.iter().all(|(rva, want)| m.get::<[u8; 7]>(game_addr(*rva)) == Some(*want)) {
+        return;
+    }
+    let Some(pieces) = table(&mut m, PIECES, PIECE_SIZE) else { return };
+    for (&_hash, &rec) in &pieces {
+        let kind_hash = kind_of(&mut m, &pieces, rec);
+        let n = m.get::<i32>(rec + VARIANT_COUNT).unwrap_or(0).clamp(0, 256) as usize;
+        let list: usize = m.get(rec + VARIANTS).unwrap_or(0);
+        if n == 0 || list == 0 {
+            continue;
+        }
+        for k in 0..n {
+            let v = list + k * VARIANT_SIZE;
+            let Some(variant_hash) = m.get::<u32>(v) else { break };
+            let model_id = m.get::<u64>(v + VARIANT_MODEL).unwrap_or(0);
+            let mut hides = Vec::new();
+            if let (Some(masks), Some(count)) = (m.get::<usize>(v + HIDES), m.get::<u16>(v + HIDE_COUNT)) {
+                for i in 0..usize::from(count.min(64)) {
+                    let one = masks + i * HIDE_SIZE;
+                    if let Some(layer) = m.get::<u32>(one).filter(|_| m.ok(one, HIDE_SIZE)) {
+                        hides.push((layer, one + 4));
+                    }
+                }
+            }
+            f(&VariantScan { kind_hash, variant_addr: v, variant_hash, model_id, hides });
+        }
+    }
 }

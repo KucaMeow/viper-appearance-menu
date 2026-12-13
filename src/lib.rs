@@ -12,6 +12,7 @@ mod camera;
 mod catalog;
 mod copy;
 mod current;
+mod details;
 mod guard;
 mod holster;
 mod trace;
@@ -54,6 +55,9 @@ fn register(m: &mut Mod) {
         .collect();
     let seconds = m.setting_u64("preview_seconds").unwrap_or(20).clamp(5, 120);
     let preset_clothing_only_toml = m.setting_bool("preset_clothing_only");
+    let keep_lower_toml = m.setting_bool("keep_lower_details");
+    let no_tights_cull_toml = m.setting_bool("no_tights_cull");
+    let details_state = details::State::new(keep_lower_toml, no_tights_cull_toml);
     let wardrobe = Wardrobe {
         mine_only: m.setting_bool("only_my_character").unwrap_or(true),
         replace: m.setting_bool("replace_same_place").unwrap_or(true),
@@ -64,6 +68,7 @@ fn register(m: &mut Mod) {
         shop_on: m.setting_bool("wardrobe_screen").unwrap_or(true),
         preset_clothing_only: preset_clothing_only_toml.unwrap_or(false),
         preset_clothing_only_toml,
+        details: details_state,
         preview_ms: seconds * 1000,
         presets,
         ..Wardrobe::default()
@@ -136,11 +141,13 @@ fn register(m: &mut Mod) {
         if let Ok(mut w) = w_pin.try_borrow_mut() {
             w.read_presets(g);
             w.read_favorites(g);
+            w.read_body_details(g);
             w.sync_pin_redirects(g);
         }
         let w = w_pin.clone();
         g.every(1500, move |g| {
             if let Ok(mut w) = w.try_borrow_mut() {
+                w.details.sync();
                 w.persist_tick(g);
             }
             Ok(Flow::Continue)
@@ -150,6 +157,7 @@ fn register(m: &mut Mod) {
     let w = wardrobe.clone();
     m.on_unload(move |g| {
         let mut w = w.borrow_mut();
+        w.details.restore_all();
         w.clear_lead_redirects(g);
         w.screen.hide(g);
         w.camera.off(g);
@@ -715,6 +723,8 @@ struct Wardrobe {
     /// Edge-triggered `Tab` / `Y` (Triangle) favorite toggle watcher on the wardrobe screen.
     fav_input: favorites::FavInput,
     fav_watching: bool,
+    /// Reversible lower-body detail preservation & tights/socks body-cull override state.
+    details: details::State,
 }
 
 /// A section of the lists that is open in the menu.
@@ -815,6 +825,8 @@ enum Go {
     ToggleMine,
     ToggleReplace,
     TogglePresetClothingOnly,
+    ToggleKeepLowerDetails,
+    ToggleNoTightsCull,
     Test,
 }
 
@@ -863,6 +875,8 @@ const SETTINGS_ROWS: Branch = &[
     (Go::ToggleMine, "Only this character's clothes", "On: the lists leave out clothes made for the other main character. Off: they show both."),
     (Go::ToggleReplace, "Replace the same place", "On: a new hat takes the old hat off. Off: pieces are worn on top of each other and may overlap."),
     (Go::TogglePresetClothingOnly, "Presets: Clothing Only (Keep Hair/Skin/Tattoos)", "On: applying or auto-restoring a preset on the same character changes only clothes/accessories and keeps your current hair, skin, face, body, and tattoos. Off: loads the full preset."),
+    (Go::ToggleKeepLowerDetails, "Keep lower-body details under clothes", "On: stops tights, stockings, underwear, and bottoms from hiding lower-body details (genitals, genital hair, body hair, and female pelvis region 251). Off: game default."),
+    (Go::ToggleNoTightsCull, "No body culling under tights & socks", "On: clears lower-body and toenail hide masks on tights, leggings, socks, underwear, and lingerie so bare legs/skin stay full underneath (may clip on thick opaque leggings/socks). Off: game default."),
     (Go::Rescan, "Debug: rescan NPC clothes", "Not needed to play. Looks for NPC clothes again after a game update. It explains itself and asks first; choose it again to stop."),
 ];
 
@@ -1514,6 +1528,8 @@ impl Wardrobe {
                     Go::ToggleMine => Row::toggle(label, self.mine_only),
                     Go::ToggleReplace => Row::toggle(label, self.replace),
                     Go::TogglePresetClothingOnly => Row::toggle(label, self.preset_clothing_only),
+                    Go::ToggleKeepLowerDetails => Row::toggle(label, self.details.keep_lower_details),
+                    Go::ToggleNoTightsCull => Row::toggle(label, self.details.no_tights_cull),
                     Go::Back | Go::OwnSet | Go::Me | Go::Random | Go::Rescan => Row::action(label),
                     Go::Sets => Row::submenu(label).detail(format!("{}", self.sets.len())),
                     _ => Row::submenu(label),
@@ -1654,6 +1670,8 @@ impl Wardrobe {
             Go::ToggleMine => self.mine_only = on,
             Go::ToggleReplace => self.replace = on,
             Go::TogglePresetClothingOnly => self.set_preset_clothing_only(g, on),
+            Go::ToggleKeepLowerDetails => self.set_keep_lower_details(g, on),
+            Go::ToggleNoTightsCull => self.set_no_tights_cull(g, on),
         }
         Ok(())
     }
@@ -2392,6 +2410,9 @@ impl Wardrobe {
     fn put_on(&mut self, g: &Game<'_>, job: Job) -> Result<()> {
         if g.ped_from_handle(job.who).is_none() {
             return Err(Error::EntityGone);
+        }
+        if self.details.any_active() {
+            self.details.sync();
         }
         let asked = g.now_ms();
         let ready = match self.prepared.iter().position(|r| r.want == job.items) {
@@ -3431,6 +3452,76 @@ impl Wardrobe {
         };
         self.change(g, who, &now, items, "Your clothes are back".into());
         Ok(())
+    }
+
+    // --- Lower-body details & tights/socks body culling --------------------------------------
+
+    fn read_body_details(&mut self, g: &Game<'_>) {
+        let text = g.read_mod_text(details::OPTIONS_FILE).ok();
+        let (keep, cull, rewrite) =
+            details::resolve_options(self.details.toml_keep, self.details.toml_cull, text.as_deref());
+        self.details.keep_lower_details = keep;
+        self.details.no_tights_cull = cull;
+        if rewrite {
+            self.write_body_details(g);
+        }
+        if self.details.any_active() {
+            self.details.sync();
+        }
+    }
+
+    fn write_body_details(&self, g: &Game<'_>) {
+        let text = details::format_options(
+            self.details.keep_lower_details,
+            self.details.no_tights_cull,
+            self.details.toml_keep,
+            self.details.toml_cull,
+        );
+        if let Err(e) = g.write_mod_file(details::OPTIONS_FILE, text.as_bytes()) {
+            viper::log!("appearance: {} not saved: {e}", details::OPTIONS_FILE);
+        }
+    }
+
+    fn reapply_for_details(&mut self, g: &Game<'_>, what: &str) {
+        if let Ok((who, now)) = self.current(g) {
+            if !now.is_empty() {
+                let _ = self.change(g, who, &now, now.clone(), what.to_string());
+            }
+        }
+    }
+
+    fn set_keep_lower_details(&mut self, g: &Game<'_>, on: bool) {
+        if self.details.keep_lower_details == on {
+            return;
+        }
+        self.details.keep_lower_details = on;
+        self.write_body_details(g);
+        self.details.sync();
+        let (styles, masks) = self.details.active_patch_counts();
+        let msg = if on {
+            format!("Keep lower-body details: On ({styles} style, {masks} mask)")
+        } else {
+            "Keep lower-body details: Off (game default restored)".to_string()
+        };
+        say(g, &msg);
+        self.reapply_for_details(g, &msg);
+    }
+
+    fn set_no_tights_cull(&mut self, g: &Game<'_>, on: bool) {
+        if self.details.no_tights_cull == on {
+            return;
+        }
+        self.details.no_tights_cull = on;
+        self.write_body_details(g);
+        self.details.sync();
+        let (styles, masks) = self.details.active_patch_counts();
+        let msg = if on {
+            format!("No body culling under tights & socks: On ({styles} style, {masks} mask)")
+        } else {
+            "No body culling under tights & socks: Off (game default restored)".to_string()
+        };
+        say(g, &msg);
+        self.reapply_for_details(g, &msg);
     }
 
     // --- Favorites ---------------------------------------------------------------------------

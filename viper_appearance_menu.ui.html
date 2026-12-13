@@ -224,6 +224,14 @@
         <label class="switch"><input id="preset_clothing_only" type="checkbox" /><span class="track"><span class="thumb"></span></span></label>
       </div>
       <div class="toggle-row">
+        <div class="toggle-copy"><strong>Keep lower-body details under clothes</strong><span>Stops tights, stockings, underwear, and bottoms from hiding lower-body details (genitals, genital hair, body hair, and female pelvis region 251)</span></div>
+        <label class="switch"><input id="keep_lower_details" type="checkbox" /><span class="track"><span class="thumb"></span></span></label>
+      </div>
+      <div class="toggle-row">
+        <div class="toggle-copy"><strong>No body culling under tights &amp; socks</strong><span>Clears lower-body and toenail hide masks on tights, leggings, socks, underwear, and lingerie so bare legs/skin stay full underneath (may clip on thick opaque leggings/socks)</span></div>
+        <label class="switch"><input id="no_tights_cull" type="checkbox" /><span class="track"><span class="thumb"></span></span></label>
+      </div>
+      <div class="toggle-row">
         <div class="toggle-copy"><strong>Leg holster takes the pistol</strong><span>With a leg holster on, a holstered pistol goes into it, whatever belt you wear</span></div>
         <label class="switch"><input id="leg_holster_first" type="checkbox" /><span class="track"><span class="thumb"></span></span></label>
       </div>
@@ -270,7 +278,7 @@
   </div>
 <script>
   const KEYS = { menu: "F8", restore: "none", rescan: "none", animal_attack: "none", preset_1: "none", preset_2: "none", preset_3: "none", preset_4: "none", preset_5: "none" };
-  const FLAGS = { preview: true, wardrobe_screen: true, menu_camera: true, only_my_character: true, replace_same_place: true, preset_clothing_only: false, leg_holster_first: true, animals_attack: true, show_unsorted: true, show_codes: true, notifications: false };
+  const FLAGS = { preview: true, wardrobe_screen: true, menu_camera: true, only_my_character: true, replace_same_place: true, preset_clothing_only: false, keep_lower_details: false, no_tights_cull: false, leg_holster_first: true, animals_attack: true, show_unsorted: true, show_codes: true, notifications: false };
   const SECONDS = 20, MAX_PRESETS = 20, MAX_BYTES = 3900, MAX_RESULTS = 60;
   const IDLE = "Changes apply the next time you start the game";
   const $ = (id) => document.getElementById(id);

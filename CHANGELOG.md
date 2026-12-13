@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.1.18
+
+- **Keep lower-body details under tights, stockings, underwear, and bottoms** (`Settings > Keep lower-body details under clothes`, persisted in `mods/viper_appearance_menu/body_details.txt` and launcher UI):
+  - Prevents lower-body garments (including sheer female tights/stockings, g-strings, thongs, lingerie, leggings, and bottoms) from triggering the game's `0x6E40_CCF6` detail-hide style swap that replaces `bodygenitals2`, `bodygenitals`, `genitalhair`, and `bodyhair` with a blank placeholder mesh.
+  - Also clears female-only pelvis/genital hide bit 251 on `layer_2` (`0xE062_2B84`) for lower garments while leaving leg anti-clipping masks intact.
+  - Re-applies the active outfit immediately when toggled and cleanly restores all original catalog bytes when disabled or unloaded.
+- **Optional full body-cull bypass for tights & socks** (`Settings > No body culling under tights & socks`, default Off, persisted in `body_details.txt` and launcher UI):
+  - Clears `layer_2` (`0xE062_2B84`) lower-body hide masks on tights, leggings, socks/stockings, underwear, and lingerie — plus `layer_5` (`0xEDF7_46AE`) toenail hide masks on socks — so full underlying legs, skin, leg hair, and toenails stay rendered underneath (note: thick opaque compression leggings/socks may show skin clipping when enabled).
+
 ## v0.1.17
 
 - **Favorites system (per-character starred parts)**:
