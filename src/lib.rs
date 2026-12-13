@@ -17,6 +17,7 @@ mod holster;
 mod trace;
 mod custom;
 mod fast;
+mod favorites;
 mod geo;
 mod kinds;
 mod npcs;
@@ -134,6 +135,7 @@ fn register(m: &mut Mod) {
     m.on_start(move |g| {
         if let Ok(mut w) = w_pin.try_borrow_mut() {
             w.read_presets(g);
+            w.read_favorites(g);
             w.sync_pin_redirects(g);
         }
         let w = w_pin.clone();
@@ -505,11 +507,24 @@ struct Shop {
     sub: String,
     /// The choices the search leaves.
     shown: Vec<usize>,
+    /// Currently highlighted row index inside `shown`.
+    at: usize,
     search: String,
     /// The section to look at, when the choices themselves don't say.
     place: String,
     /// What the choices are called, if not as the game's pieces (custom models).
     names: Vec<String>,
+}
+
+/// What a row of the top-level Favorites page opens.
+enum FavRow {
+    All,
+    Section(String),
+    List(String),
+    Worn,
+    Remove,
+    Clear,
+    None,
 }
 
 /// A change of clothes to send to the game.
@@ -684,6 +699,22 @@ struct Wardrobe {
     applied_read: bool,
     /// The preset "Current preset" opens.
     current_path: Option<String>,
+    /// Per-character starred parts (`mods/viper_appearance_menu/favorites.txt`).
+    favorites: favorites::Favorites,
+    favorites_read: bool,
+    /// Subject model hash used to scope favorites for the currently open menu.
+    fav_model: u64,
+    /// Row actions on the `FAVORITES` page.
+    fav_rows: Vec<FavRow>,
+    /// Currently worn items listed on `FAV_WORN`.
+    fav_worn_items: Vec<Item>,
+    /// Favorite piece hashes listed on `FAV_REMOVE` (filtered by search).
+    fav_remove_shown: Vec<u32>,
+    /// Double-press confirmation state for "Clear all favorites".
+    fav_clear_asked: bool,
+    /// Edge-triggered `Tab` / `Y` (Triangle) favorite toggle watcher on the wardrobe screen.
+    fav_input: favorites::FavInput,
+    fav_watching: bool,
 }
 
 /// A section of the lists that is open in the menu.
@@ -714,6 +745,8 @@ enum Group {
     OwnBody,
     /// Everything, also pieces without a name, by ID.
     Ids,
+    /// Starred parts (clothes, accessories, body parts, hair, tattoos, morphs) for this character.
+    Favorites,
 }
 
 const MAIN: u32 = 0;
@@ -741,6 +774,9 @@ const CUSTOM: u32 = 200;
 const CUSTOM_END: u32 = 220;
 /// The wardrobe screen.
 const SHOP: u32 = 20;
+const FAVORITES: u32 = 21;
+const FAV_WORN: u32 = 22;
+const FAV_REMOVE: u32 = 23;
 const TREE_END: u32 = 120;
 
 /// What a row of the menu tree does.
@@ -748,6 +784,7 @@ const TREE_END: u32 = 120;
 enum Go {
     Current,
     Presets,
+    Favorites,
     Npc,
     Clothes,
     Body,
@@ -786,6 +823,7 @@ type Branch = &'static [(Go, &'static str, &'static str)];
 const MAIN_ROWS: Branch = &[
     (Go::Current, "Current preset", "The preset this character wears now, with its folder path."),
     (Go::Presets, "Presets", "Save your whole look under a name, in folders, and put it on again later."),
+    (Go::Favorites, "Favorites", "Your starred clothes, hair, makeup, tattoos and body morphs for this character. Press Tab (KB) or Y/Triangle (controller) while browsing to star any part."),
     (Go::Npc, "NPC", "Become any person or animal in the game, or go back to your own character."),
     (Go::Clothes, "Clothes", "See what you wear, take it off, and try on any clothes or accessories."),
     (Go::Body, "Body editor", "Change the body itself: head, shape, hair, makeup, skin, tattoos."),
@@ -1430,6 +1468,7 @@ impl Wardrobe {
         let accessory = p.kind.split(SEP).next().is_some_and(|t| ACCESSORIES.contains(&t));
         let group = match self.group {
             Group::Ids => return true,
+            Group::Favorites => return self.favorites.is_favorite(self.fav_model, p.hash),
             Group::Body => return p.body && !under(p.kind, BODY_SHAPE),
             Group::BodyShape => return p.body && under(p.kind, BODY_SHAPE),
             Group::OwnClothes => return !p.body && self.same_sex(p),
@@ -1502,6 +1541,10 @@ impl Wardrobe {
             },
             Go::Presets => {
                 let p = self.folder_page(g, "", 0);
+                menu.push(p);
+            }
+            Go::Favorites => {
+                let p = self.favorites_page(g);
                 menu.push(p);
             }
             Go::Npc => menu.push(self.branch_page(NPC, "NPC")),
@@ -1920,15 +1963,25 @@ impl Wardrobe {
             .map(|&i| {
                 let p = &self.pieces[i];
                 let n = p.variants.len();
-                let label = if self.group == Group::Ids { format!("{:08X}  {}", p.hash, p.label) } else { p.label.clone() };
-                let row = if n > 1 { Row::submenu(label) } else { Row::action(label) };
+                let fav = self.favorites.is_favorite(self.fav_model, p.hash);
+                let base_label = if self.group == Group::Ids { format!("{:08X}  {}", p.hash, p.label) } else { p.label.clone() };
+                let label = if fav { format!("* {base_label}") } else { base_label };
+                let row = if n > 1 && self.group != Group::Favorites { Row::submenu(label) } else { Row::action(label) };
                 let row = if p.body && !under(p.kind, BODY_SHAPE) {
                     row.description("Part of the body: taking it off removes part of the character.")
                 } else {
                     row
                 };
-                let detail = if n > 1 { format!("{} {n} styles", p.who.text()) } else { p.who.text().to_string() };
-                let detail = if on.contains(&p.hash) { format!("on now {detail}") } else { detail };
+                let mut detail = if self.group == Group::Favorites {
+                    leaf(p.kind).to_string()
+                } else if n > 1 {
+                    format!("{} {n} styles", p.who.text())
+                } else {
+                    p.who.text().to_string()
+                };
+                if on.contains(&p.hash) {
+                    detail = format!("on now {detail}");
+                }
                 let code = self.code(p.hash, &p.raw);
                 let row = row.detail(detail.trim());
                 if row.description.is_empty() { row.description(code) } else { row }
@@ -1946,7 +1999,7 @@ impl Wardrobe {
 
     fn styles_page(&self, g: &Game<'_>) -> Page {
         let p = &self.pieces[self.styles_of];
-        let rows = (0..p.variants.len())
+        let mut rows: Vec<Row> = (0..p.variants.len())
             .map(|i| {
                 let row = Row::action(self.style_name(g, p, i)).description(format!("ID {:08X} {:08X}", p.hash, p.variants[i]));
                 if i == 0 {
@@ -1956,6 +2009,11 @@ impl Wardrobe {
                 }
             })
             .collect();
+        let fav = self.favorites.is_favorite(self.fav_model, p.hash);
+        rows.push(
+            Row::action(if fav { "Remove from Favorites" } else { "Add to Favorites" })
+                .description("Star or unstar this part for the current character."),
+        );
         page(STYLES, p.label.clone(), rows)
     }
 
@@ -2022,7 +2080,12 @@ impl Wardrobe {
             .iter()
             .map(|i| {
                 let kind = self.by_hash.get(&i.hash).map_or("not in the list", |&k| leaf(self.pieces[k].kind));
-                Row::submenu(self.body_label(i)).detail(kind).description(format!("ID {:08X} {:08X}", i.hash, i.variant))
+                let fav = self.favorites.is_favorite(self.fav_model, i.hash);
+                let label = self.body_label(i);
+                let label = if fav { format!("* {label}") } else { label };
+                Row::submenu(label)
+                    .detail(kind)
+                    .description(format!("ID {:08X} {:08X}", i.hash, i.variant))
             })
             .collect()
     }
@@ -2040,6 +2103,7 @@ impl Wardrobe {
         let i = self.body_items.get(self.body_open)?;
         let known = self.by_hash.get(&i.hash).map(|&k| &self.pieces[k]);
         let is_shape = known.is_some_and(|p| is_body_shape_kind(p.kind_hash));
+        let fav = self.favorites.is_favorite(self.fav_model, i.hash);
         let others = self.same_kind(i).0.len();
         let styles = known.map_or(0, |p| p.variants.len());
         let mut rows = alloc::vec![
@@ -2047,6 +2111,8 @@ impl Wardrobe {
             Row::action("Swap for another").detail(format!("{others} of this kind")).description("Goes through all parts of the same kind one by one. Undone unless you keep one."),
             Row::action("Change its style").detail(format!("{styles} styles")).description("Goes through the colors and variants of this same part."),
             Row::action("Hide it").description("Takes this part off for good. It can leave a hole in the body. Put everything back undoes it."),
+            Row::action(if fav { "Remove from Favorites" } else { "Add to Favorites" })
+                .description("Star or unstar this body part or morph for the current character."),
         ];
         if !is_shape {
             rows.push(Row::action("Set custom name...").description("Your own name for this kind of part, used in all lists. Leave it empty to get the usual name back."));
@@ -2113,6 +2179,14 @@ impl Wardrobe {
                     }
                 }
             }
+            (4, _) => {
+                self.toggle_favorite(g, item.hash, item.variant);
+                if let Some(updated) = self.body_piece_page() {
+                    if let Some(p) = menu.page_mut() {
+                        p.set_rows(updated.rows);
+                    }
+                }
+            }
             (_, None) => say(g, "The game's list doesn't have this piece"),
             (1 | 2, Some(k)) => {
                 let (list, pos) = if row == 1 {
@@ -2132,7 +2206,7 @@ impl Wardrobe {
                 self.preview_on = on;
                 r?;
             }
-            (4, Some(k)) => {
+            (5, Some(k)) => {
                 let kind = self.pieces[k].kind_hash;
                 if is_body_shape_kind(kind) {
                     return Ok(());
@@ -3018,13 +3092,18 @@ impl Wardrobe {
                 pos = Some(0);
             }
         }
-        // Worn pieces in the style they are worn in.
+        // Worn pieces in the style they are worn in; Favorites open in their saved style.
+        let fav_group = self.group == Group::Favorites;
         for c in list.iter_mut() {
             if let Choice::Piece(i, v) = c {
                 let p = &self.pieces[*i];
                 let worn = base.iter().find(|w| w.hash == p.hash);
                 if let (Some(w), 0) = (worn, *v) {
                     *v = p.variants.iter().position(|x| *x == w.variant).unwrap_or(0);
+                } else if fav_group && *v == 0 {
+                    if let Some(saved) = self.favorites.variant(self.fav_model, p.hash) {
+                        *v = p.variants.iter().position(|x| *x == saved).unwrap_or(0);
+                    }
                 }
             }
         }
@@ -3034,19 +3113,24 @@ impl Wardrobe {
             ("", Choice::Piece(i, _)) => self.pieces[i].kind.to_string(),
             (p, _) => p.to_string(),
         };
-        let (title, sub) = match place.rsplit_once(SEP) {
-            Some((up, last)) => (last.to_string(), up.replace(SEP, " - ")),
-            None if place.is_empty() => ("Outfits".to_string(), String::new()),
-            None => (place.clone(), String::new()),
+        let (title, sub) = if fav_group && place.is_empty() {
+            ("Favorites".to_string(), String::new())
+        } else {
+            match place.rsplit_once(SEP) {
+                Some((up, last)) => (last.to_string(), up.replace(SEP, " - ")),
+                None if place.is_empty() => ("Outfits".to_string(), String::new()),
+                None => (place.clone(), String::new()),
+            }
         };
         let shown: Vec<usize> = (0..list.len()).collect();
         let rows = shown.iter().map(|_| Row::action("")).collect();
         self.preview = Some(Preview { who, base, list, pos, id: 0 });
-        self.shop = Some(Shop { title: title.to_uppercase(), sub, shown, search: String::new(), place, names });
+        self.shop = Some(Shop { title: title.to_uppercase(), sub, shown, at: pos, search: String::new(), place, names });
         if !self.show_preview(g) {
             self.shop = None;
             return Ok(());
         }
+        self.start_fav_watcher(g);
         let mut p = Page::new(SHOP, "", rows).with_search().drawn_by_mod();
         p.select(pos);
         menu.push(p);
@@ -3056,27 +3140,44 @@ impl Wardrobe {
 
     /// Brings the screen and the camera up to date.
     fn draw_shop(&mut self, g: &Game<'_>, menu: &Menu) {
-        let (Some(shop), Some(p)) = (self.shop.as_ref(), self.preview.as_ref()) else { return };
         let at = menu.page().map_or(0, |p| p.selected());
+        if let Some(shop) = self.shop.as_mut() {
+            shop.at = at;
+        }
+        self.redraw_shop_screen(g);
+    }
+
+    /// Renders the wardrobe screen from the current `Shop` / `Preview` state (also called when
+    /// `Tab` or `Y` toggles a favorite live without a menu navigation event).
+    fn redraw_shop_screen(&mut self, g: &Game<'_>) {
+        let (Some(shop), Some(p)) = (self.shop.as_ref(), self.preview.as_ref()) else { return };
         let n = shop.shown.len();
+        let at = if n == 0 { 0 } else { shop.at.min(n - 1) };
         let top = at.saturating_sub(screen::ROWS / 2).min(n.saturating_sub(screen::ROWS));
         let clean = |s: &str| s.replace(['\t', '\n', '\r'], " ");
+        let fav_group = self.group == Group::Favorites;
         let mut rows: Vec<String> = Vec::new();
         for &i in shop.shown.iter().skip(top).take(screen::ROWS) {
             let c = p.list[i];
-            let (detail, worn) = match c {
+            let (detail, worn, fav) = match c {
                 Choice::Piece(k, _) => {
                     let piece = &self.pieces[k];
-                    let d = match piece.variants.len() {
-                        1 => String::new(),
-                        n => format!("{n} styles"),
+                    let d = if fav_group {
+                        leaf(piece.kind).to_string()
+                    } else {
+                        match piece.variants.len() {
+                            1 => String::new(),
+                            n => format!("{n} styles"),
+                        }
                     };
-                    (d, p.base.iter().any(|w| w.hash == piece.hash))
+                    let is_fav = shop.names.is_empty() && self.favorites.is_favorite(self.fav_model, piece.hash);
+                    (d, p.base.iter().any(|w| w.hash == piece.hash), is_fav)
                 }
-                Choice::Set(k) => (format!("{} pieces", self.sets[k].items.len()), false),
+                Choice::Set(k) => (format!("{} pieces", self.sets[k].items.len()), false, false),
             };
-            let name = shop.names.get(i).map_or(self.label(c), |n| n.as_str());
-            rows.push(format!("{}\t{detail}\t{}", clean(name), u8::from(worn)));
+            let base_name = shop.names.get(i).map_or(self.label(c), |n| n.as_str());
+            let name = if fav { format!("* {}", clean(base_name)) } else { clean(base_name) };
+            rows.push(format!("{name}\t{detail}\t{}", u8::from(worn)));
         }
         let (mut style, mut about) = (String::new(), String::new());
         let mut place = shop.place.clone();
@@ -3088,7 +3189,13 @@ impl Wardrobe {
                         style = format!("{}\t{}/{}", clean(&self.style_name(g, piece, v)), v + 1, piece.variants.len());
                     }
                     place = piece.kind.to_string();
-                    about = format!("{}\n{}", self.code(piece.hash, &piece.raw), about::section(piece.kind));
+                    let fav_tag = if shop.names.is_empty() && self.favorites.is_favorite(self.fav_model, piece.hash) {
+                        "  [Favorited]"
+                    } else {
+                        ""
+                    };
+                    let desc = if fav_group { piece.kind } else { about::section(piece.kind) };
+                    about = format!("{}{fav_tag}\n{desc}", self.code(piece.hash, &piece.raw));
                 }
                 Choice::Set(k) => about = self.code(self.sets[k].hash, &self.sets[k].raw),
             }
@@ -3102,7 +3209,7 @@ impl Wardrobe {
             highlighted: if n == 0 { -1 } else { (at - top) as i32 },
             style,
             about,
-            hints: "Enter/A wear  B back  RS/Ins-Del turn+height  LT-RT/Home-End zoom".into(),
+            hints: "Enter/A wear  B back  Tab/Y fav  RS turn+height  LT-RT zoom".into(),
         };
         self.screen.show(g, view);
         self.camera.look(g, camera::focus(&place));
@@ -3233,6 +3340,11 @@ impl Wardrobe {
                 let name = self.style_name(g, piece, v);
                 rows.push(Row::action("Next style").detail(name).description(format!("Another color or variant of the same piece. {}", self.code(piece.hash, &piece.raw))));
             }
+            let fav = self.favorites.is_favorite(self.fav_model, piece.hash);
+            rows.push(
+                Row::action(if fav { "Remove from Favorites" } else { "Add to Favorites" })
+                    .description("Star or unstar this part for the current character."),
+            );
             if (piece.body || piece.raw.is_empty()) && !is_body_shape_kind(piece.kind_hash) {
                 rows.push(
                     Row::action("Set custom name...")
@@ -3249,9 +3361,16 @@ impl Wardrobe {
             menu.input(Input::Back);
             return;
         }
-        if let Some(Choice::Piece(i, _)) = self.preview.as_ref().map(|p| p.list[p.pos]) {
+        if let Some(Choice::Piece(i, v)) = self.preview.as_ref().map(|p| p.list[p.pos]) {
             let piece = &self.pieces[i];
-            if (piece.body || piece.raw.is_empty()) && !is_body_shape_kind(piece.kind_hash) && row == 4 + usize::from(piece.variants.len() > 1) {
+            let fav_row = 4 + usize::from(piece.variants.len() > 1);
+            if row == fav_row {
+                let (hash, variant) = (piece.hash, piece.variants[v]);
+                self.toggle_favorite(g, hash, variant);
+                self.preview_page(g, menu);
+                return;
+            }
+            if (piece.body || piece.raw.is_empty()) && !is_body_shape_kind(piece.kind_hash) && row == fav_row + 1 {
                 let kind = piece.kind_hash;
                 self.end_preview(g, "Preview ended");
                 menu.close();
@@ -3314,6 +3433,281 @@ impl Wardrobe {
         Ok(())
     }
 
+    // --- Favorites ---------------------------------------------------------------------------
+
+    fn read_favorites(&mut self, g: &Game<'_>) {
+        if self.favorites_read {
+            return;
+        }
+        self.favorites_read = true;
+        let Ok(text) = g.read_mod_text(favorites::FILE) else { return };
+        self.favorites = favorites::Favorites::parse(&text);
+        let total = self.favorites.total_count();
+        if total > 0 {
+            viper::log!("appearance: loaded {total} favorite part(s) from {}", favorites::FILE);
+        }
+    }
+
+    fn write_favorites(&self, g: &Game<'_>) {
+        let text = self.favorites.format();
+        if let Err(e) = g.write_mod_file(favorites::FILE, text.as_bytes()) {
+            viper::log!("appearance: can't write {}: {e}", favorites::FILE);
+        }
+    }
+
+    fn subject_model(&self, g: &Game<'_>) -> u64 {
+        self.subject(g).and_then(|p| p.model()).map_or(0, |m| m.hash())
+    }
+
+    fn fav_style_idx(&self, p: &Piece) -> usize {
+        self.favorites
+            .variant(self.fav_model, p.hash)
+            .and_then(|saved| p.variants.iter().position(|&v| v == saved))
+            .unwrap_or(0)
+    }
+
+    fn toggle_favorite(&mut self, g: &Game<'_>, hash: u32, variant: u32) -> Option<favorites::ToggleResult> {
+        let model = if self.fav_model != 0 { self.fav_model } else { self.subject_model(g) };
+        if model == 0 || hash == 0 {
+            return None;
+        }
+        self.fav_model = model;
+        let label = self
+            .by_hash
+            .get(&hash)
+            .map(|&k| self.pieces[k].label.clone())
+            .unwrap_or_else(|| format!("Piece {hash:08X}"));
+        let res = self.favorites.toggle(model, hash, variant);
+        match res {
+            favorites::ToggleResult::Added => {
+                self.write_favorites(g);
+                say(g, &format!("Added to Favorites: {label}"));
+            }
+            favorites::ToggleResult::Removed => {
+                self.write_favorites(g);
+                say(g, &format!("Removed from Favorites: {label}"));
+            }
+            favorites::ToggleResult::CapacityFull => {
+                say(g, &format!("Favorites limit reached ({} per character)", favorites::MAX_PER_MODEL));
+            }
+        }
+        Some(res)
+    }
+
+    /// Watches `Tab` (KB) and `Y` / `Triangle` (Xbox & DualSense) while the wardrobe screen is open.
+    fn start_fav_watcher(&mut self, g: &Game<'_>) {
+        self.fav_input.sync();
+        if self.fav_watching {
+            return;
+        }
+        self.fav_watching = true;
+        let this = self.this.clone();
+        g.every(33, move |g| {
+            let Some(this) = this.upgrade() else { return Ok(Flow::Stop) };
+            let Ok(mut w) = this.try_borrow_mut() else { return Ok(Flow::Continue) };
+            if !w.menu_open || w.shop.is_none() || w.preview.is_none() {
+                w.fav_watching = false;
+                return Ok(Flow::Stop);
+            }
+            if !w.fav_input.poll_pressed() {
+                return Ok(Flow::Continue);
+            }
+            let target = match (w.shop.as_ref(), w.preview.as_ref()) {
+                (Some(shop), Some(p)) if shop.names.is_empty() && !shop.shown.is_empty() => match p.list.get(p.pos).copied() {
+                    Some(Choice::Piece(k, v)) => w.pieces.get(k).map(|pc| (pc.hash, pc.variants[v])),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some((hash, variant)) = target {
+                w.toggle_favorite(g, hash, variant);
+                w.redraw_shop_screen(g);
+            }
+            Ok(Flow::Continue)
+        });
+    }
+
+    fn favorites_page(&mut self, g: &Game<'_>) -> Page {
+        self.read_favorites(g);
+        self.fav_model = self.subject_model(g);
+        self.fav_clear_asked = false;
+        let mut by_top: BTreeMap<(bool, &'static str), (usize, bool)> = BTreeMap::new();
+        let mut total = 0usize;
+        for p in self.pieces.iter().filter(|p| self.favorites.is_favorite(self.fav_model, p.hash)) {
+            total += 1;
+            let (step, deeper) = p.kind.split_once(SEP).map_or((p.kind, false), |x| (x.0, true));
+            let c = by_top.entry((LAST.contains(&step), step)).or_default();
+            c.0 += 1;
+            c.1 |= deeper;
+        }
+        let mut rows = Vec::new();
+        let mut to = Vec::new();
+        if total > 0 {
+            rows.push(
+                Row::submenu("All favorites")
+                    .detail(format!("{total}"))
+                    .description("Every starred part for this character in one list. Select to wear; press Tab (KB) or Y/Triangle (controller) to unstar."),
+            );
+            to.push(FavRow::All);
+            for ((_, step), (n, deeper)) in by_top {
+                rows.push(Row::submenu(step).detail(format!("{n}")).description(about::section(step)));
+                to.push(if deeper { FavRow::Section(step.to_string()) } else { FavRow::List(step.to_string()) });
+            }
+        } else {
+            rows.push(
+                Row::action("No favorites yet").description(
+                    "While browsing clothes, body parts or Body shape, press Tab (KB) or Y/Triangle (controller) to star any part, or use 'Star from currently worn' below.",
+                ),
+            );
+            to.push(FavRow::None);
+        }
+        rows.push(
+            Row::submenu("Star from currently worn")
+                .description("Toggle favorites on any clothing, hair, tattoo or body shape morph this character wears right now."),
+        );
+        to.push(FavRow::Worn);
+        let saved_count = self.favorites.count(self.fav_model);
+        if saved_count > 0 {
+            rows.push(
+                Row::submenu("Remove a favorite")
+                    .detail(format!("{saved_count}"))
+                    .description("Search your starred parts for this character and choose one to remove it."),
+            );
+            to.push(FavRow::Remove);
+            rows.push(
+                Row::action("Clear all favorites")
+                    .description("Removes every favorite for this character (other characters keep theirs). Asks once more."),
+            );
+            to.push(FavRow::Clear);
+        }
+        self.fav_rows = to;
+        page(FAVORITES, "Favorites", rows)
+    }
+
+    fn favorites_event(&mut self, g: &Game<'_>, menu: &mut Menu, row: usize) -> Result<()> {
+        let Some(action) = self.fav_rows.get(row) else { return Ok(()) };
+        let clear_clicked = matches!(action, FavRow::Clear);
+        if !clear_clicked && self.fav_clear_asked {
+            self.fav_clear_asked = false;
+            let p = self.favorites_page(g);
+            if let Some(cur) = menu.page_mut() {
+                cur.set_rows(p.rows);
+            }
+        }
+        match self.fav_rows.get(row) {
+            Some(FavRow::All) => {
+                (self.group, self.kind, self.exact) = (Group::Favorites, None, false);
+                let rows = self.list_rows(g, "");
+                if self.shown.is_empty() {
+                    let updated = self.favorites_page(g);
+                    if let Some(p) = menu.page_mut() {
+                        p.set_rows(updated.rows);
+                    }
+                } else if self.shop_on && self.preview_on && !self.screen.failed() {
+                    let list: Vec<Choice> = self.shown.iter().map(|&i| Choice::Piece(i, self.fav_style_idx(&self.pieces[i]))).collect();
+                    if let Err(e) = self.open_shop(g, menu, list, None, "", Vec::new()) {
+                        say(g, &format!("Can't do this: {e}"));
+                    }
+                } else {
+                    menu.push(page(LIST, "Favorites", rows).with_search());
+                }
+            }
+            Some(FavRow::Section(step)) => {
+                let step = step.clone();
+                let p = self.tree_page(g, Group::Favorites, &step, 0, &step);
+                menu.push(p);
+            }
+            Some(FavRow::List(step)) => {
+                let step = step.clone();
+                (self.group, self.kind, self.exact) = (Group::Favorites, Some(step.clone()), false);
+                let rows = self.list_rows(g, "");
+                if self.shop_on && self.preview_on && !self.shown.is_empty() && !self.screen.failed() {
+                    let list: Vec<Choice> = self.shown.iter().map(|&i| Choice::Piece(i, self.fav_style_idx(&self.pieces[i]))).collect();
+                    if let Err(e) = self.open_shop(g, menu, list, None, &step, Vec::new()) {
+                        say(g, &format!("Can't do this: {e}"));
+                    }
+                } else {
+                    menu.push(page(LIST, step, rows).with_search());
+                }
+            }
+            Some(FavRow::Worn) => {
+                let (_, items) = self.current(g)?;
+                self.fav_worn_items = items;
+                menu.push(page(FAV_WORN, "Star worn parts", self.fav_worn_rows()));
+            }
+            Some(FavRow::Remove) => {
+                menu.push(page(FAV_REMOVE, "Remove favorite", self.fav_remove_rows("")).with_search());
+            }
+            Some(FavRow::Clear) if !self.fav_clear_asked => {
+                self.fav_clear_asked = true;
+                let n = self.favorites.count(self.fav_model);
+                if let Some(r) = menu.page_mut().and_then(|p| p.rows.get_mut(row)) {
+                    r.label = format!("Clear {n} favorites: press Enter again");
+                }
+            }
+            Some(FavRow::Clear) => {
+                let cleared = self.favorites.clear_model(self.fav_model);
+                self.fav_clear_asked = false;
+                self.write_favorites(g);
+                say(g, &format!("Cleared {cleared} favorite(s) for this character"));
+                let updated = self.favorites_page(g);
+                if let Some(p) = menu.page_mut() {
+                    p.set_rows(updated.rows);
+                }
+            }
+            Some(FavRow::None) | None => {}
+        }
+        Ok(())
+    }
+
+    fn fav_worn_rows(&self) -> Vec<Row> {
+        if self.fav_worn_items.is_empty() {
+            return alloc::vec![Row::action("Nothing worn").description("No pieces reported on this character.")];
+        }
+        self.fav_worn_items
+            .iter()
+            .map(|i| {
+                let fav = self.favorites.is_favorite(self.fav_model, i.hash);
+                let (base_label, detail) = match self.by_hash.get(&i.hash) {
+                    Some(&k) => (self.pieces[k].label.clone(), leaf(self.pieces[k].kind)),
+                    None => (format!("Unknown {:08X}", i.hash), "unknown"),
+                };
+                let label = if fav { format!("* {base_label}") } else { base_label };
+                Row::action(label)
+                    .detail(detail)
+                    .description(format!("Toggle favorite. ID {:08X} {:08X}", i.hash, i.variant))
+            })
+            .collect()
+    }
+
+    fn fav_remove_rows(&mut self, query: &str) -> Vec<Row> {
+        let items: Vec<favorites::Favorite> = self.favorites.list(self.fav_model).to_vec();
+        self.fav_remove_shown.clear();
+        let mut rows = Vec::new();
+        for f in items {
+            let (label, detail, haystack) = match self.by_hash.get(&f.hash) {
+                Some(&k) => {
+                    let p = &self.pieces[k];
+                    (p.label.clone(), leaf(p.kind).to_string(), p.haystack.clone())
+                }
+                None => (format!("Piece {:08X}", f.hash), String::new(), format!("{:08x}", f.hash)),
+            };
+            if !matches(&haystack, query) {
+                continue;
+            }
+            self.fav_remove_shown.push(f.hash);
+            rows.push(
+                Row::action(format!("* {label}"))
+                    .detail(detail)
+                    .description(format!("Choose to remove from Favorites. ID {:08X} {:08X}", f.hash, f.variant)),
+            );
+        }
+        if rows.is_empty() {
+            rows.push(Row::action("No favorites match").description("Press Backspace to go back."));
+        }
+        rows
+    }
+
     /// Finds what the player typed: `ID`, `ID STYLE` or the game's internal name.
     fn find_id(&self, text: &str) -> Option<Choice> {
         let mut words = text.split(|c: char| c.is_whitespace() || c == ':').filter(|w| !w.is_empty());
@@ -3367,6 +3761,8 @@ impl MenuHandler for Wardrobe {
         }
         self.refresh(g, false);
         self.read_presets(g);
+        self.read_favorites(g);
+        self.fav_model = self.subject_model(g);
         let name = self.other_name(g);
         let mut page = self.branch_page(MAIN, name.unwrap_or("Appearance"));
         let (detail, what, path) = self.status_text(g);
@@ -3374,6 +3770,12 @@ impl MenuHandler for Wardrobe {
         if let Some(r) = page.rows.iter_mut().zip(MAIN_ROWS).find(|(_, b)| b.0 == Go::Current).map(|(r, _)| r) {
             r.detail = detail;
             r.description = what;
+        }
+        let fav_count = self.favorites.count(self.fav_model);
+        if fav_count > 0 {
+            if let Some(r) = page.rows.iter_mut().zip(MAIN_ROWS).find(|(_, b)| b.0 == Go::Favorites).map(|(r, _)| r) {
+                r.detail = format!("{fav_count}");
+            }
         }
         Ok(page)
     }
@@ -3446,7 +3848,41 @@ impl MenuHandler for Wardrobe {
             | Event::Search { page: SHOP, .. }
             | Event::Moved { page: SHOP, .. }
             | Event::Side { page: SHOP, .. } => self.shop_event(g, menu, event),
-            Event::Left { page: SHOP } => self.leave_shop(g),
+            Event::Left { page: SHOP } => {
+                self.leave_shop(g);
+                if menu.page().is_some_and(|p| p.id == FAVORITES) {
+                    let updated = self.favorites_page(g);
+                    if let Some(p) = menu.page_mut() {
+                        p.set_rows(updated.rows);
+                    }
+                }
+            }
+            Event::Selected { page: FAVORITES, row } => self.favorites_event(g, menu, row)?,
+            Event::Selected { page: FAV_WORN, row } => {
+                if let Some(&item) = self.fav_worn_items.get(row) {
+                    self.toggle_favorite(g, item.hash, item.variant);
+                    let rows = self.fav_worn_rows();
+                    if let Some(p) = menu.page_mut() {
+                        p.set_rows(rows);
+                    }
+                }
+            }
+            Event::Search { page: FAV_REMOVE, text } => {
+                let rows = self.fav_remove_rows(&text);
+                if let Some(p) = menu.page_mut() {
+                    p.set_rows(rows);
+                }
+            }
+            Event::Selected { page: FAV_REMOVE, row } => {
+                if let Some(&hash) = self.fav_remove_shown.get(row) {
+                    self.toggle_favorite(g, hash, 0);
+                    let q = menu.page().and_then(|p| p.search.clone()).unwrap_or_default();
+                    let rows = self.fav_remove_rows(&q);
+                    if let Some(p) = menu.page_mut() {
+                        p.set_rows(rows);
+                    }
+                }
+            }
             Event::Selected { page: PREVIEW, row } => self.preview_event(g, menu, row),
             Event::Search { page: LIST, text } => {
                 let rows = self.list_rows(g, &text);
@@ -3462,8 +3898,13 @@ impl MenuHandler for Wardrobe {
             }
             Event::Selected { page: LIST, row } => {
                 if let Some(&i) = self.shown.get(row) {
-                    if self.preview_on || self.pieces[i].variants.len() == 1 {
-                        let list = self.shown.iter().map(|&i| Choice::Piece(i, 0)).collect();
+                    if self.preview_on || self.pieces[i].variants.len() == 1 || self.group == Group::Favorites {
+                        let fav_group = self.group == Group::Favorites;
+                        let list = self
+                            .shown
+                            .iter()
+                            .map(|&j| Choice::Piece(j, if fav_group { self.fav_style_idx(&self.pieces[j]) } else { 0 }))
+                            .collect();
                         self.choose(g, menu, list, row)?;
                     } else {
                         self.styles_of = i;
@@ -3476,6 +3917,15 @@ impl MenuHandler for Wardrobe {
                 if row < n {
                     let list = (0..n).map(|v| Choice::Piece(self.styles_of, v)).collect();
                     self.choose(g, menu, list, row)?;
+                } else if row == n {
+                    if let Some(piece) = self.pieces.get(self.styles_of) {
+                        let (hash, variant) = (piece.hash, piece.variants.first().copied().unwrap_or(0));
+                        self.toggle_favorite(g, hash, variant);
+                        let updated = self.styles_page(g);
+                        if let Some(p) = menu.page_mut() {
+                            p.set_rows(updated.rows);
+                        }
+                    }
                 }
             }
             Event::Selected { page: SETS, row } => {
@@ -3952,12 +4402,40 @@ FC5DB08D||clothes
         w.body_items = vec![Item { hash: 10, variant: 0 }, Item { hash: 20, variant: 0 }];
         w.body_open = 0;
         let shape_page = w.body_piece_page().unwrap();
-        assert_eq!(shape_page.rows.len(), 4);
+        assert_eq!(shape_page.rows.len(), 5);
+        assert!(shape_page.rows.iter().any(|r| r.label == "Add to Favorites"));
         assert!(!shape_page.rows.iter().any(|r| r.label == "This is clothes" || r.label == "Set custom name..."));
 
         w.body_open = 1;
         let head_page = w.body_piece_page().unwrap();
-        assert_eq!(head_page.rows.len(), 6);
+        assert_eq!(head_page.rows.len(), 7);
+        assert!(head_page.rows.iter().any(|r| r.label == "Add to Favorites"));
         assert!(head_page.rows.iter().any(|r| r.label == "This is clothes"));
+    }
+
+    #[test]
+    fn favorites_group_filters_per_character_across_all_categories() {
+        let mut w = Wardrobe::default();
+        let mut jacket = piece(0x1001, 0xAAAA, false, Slot::Jacket);
+        jacket.kind = "Outerwear / Jackets";
+        let mut morph = piece(0x2002, 0xE52A_2D00, true, Slot::Body);
+        morph.kind = "Body shape / Breast & chest / Volume";
+        let mut hair = piece(0x3003, 0xBBBB, true, Slot::Body);
+        hair.kind = "Hair / Head hair / Style";
+
+        w.favorites.add(LEAD_MAN.hash(), jacket.hash, 0x11);
+        w.favorites.add(LEAD_WOMAN.hash(), morph.hash, 0x22);
+        w.favorites.add(LEAD_WOMAN.hash(), hair.hash, 0x33);
+
+        w.group = Group::Favorites;
+        w.fav_model = LEAD_MAN.hash();
+        assert!(w.fits(&jacket, Who::Man));
+        assert!(!w.fits(&morph, Who::Man));
+        assert!(!w.fits(&hair, Who::Man));
+
+        w.fav_model = LEAD_WOMAN.hash();
+        assert!(!w.fits(&jacket, Who::Woman));
+        assert!(w.fits(&morph, Who::Woman));
+        assert!(w.fits(&hair, Who::Woman));
     }
 }

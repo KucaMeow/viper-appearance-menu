@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.17
+
+- **Favorites system (per-character starred parts)**:
+  - **Star / unstar any part while browsing**: press <kbd>Tab</kbd> (keyboard) or <kbd>Y</kbd> / <kbd>Triangle</kbd> (Xbox & DualSense) on the Wardrobe screen to star or unstar any clothing, accessory, hair, makeup, tattoo, body part, or body shape morph — saving its exact selected style/variant too. Inline **Add to Favorites / Remove from Favorites** rows are also available on plain-list Preview, Styles, and **Body editor > On this body now**.
+  - **Clear visual markers**: starred parts are marked with `* ` (and `[Favorited]` on the Wardrobe screen) using guaranteed ASCII glyphs in both Scaleform fonts.
+  - **Top-level `Favorites` menu**: sits right below **Presets**, scoped per character model (Jason, Lucia, and NPCs each keep their own favorites). Browse **All favorites** or drill down by category (Tops, Bottoms, Hair, Body shape, etc.), select to equip in the saved style, toggle favorites directly from **Star from currently worn**, search & remove in **Remove a favorite**, or **Clear all favorites** (double-press confirmation).
+  - **Persistent storage**: saved cleanly to `mods/viper_appearance_menu/favorites.txt` across restarts with deduplication, corruption-tolerant parsing, and per-character capacity bounds (512 per character).
+
 ## v0.1.16
 
 - **Xbox & DualSense controller camera controls (Body editor & Wardrobe screen)**:

@@ -7,7 +7,7 @@
 **Change how your character looks, or become someone else.**<br>
 A mod for the [VIper](https://viper-mods.com/) launcher.
 
-[![Version](https://img.shields.io/badge/version-0.1.16-1b4f8a)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.1.17-1b4f8a)](CHANGELOG.md)
 [![VIper](https://img.shields.io/badge/VIper-0.2.20-1b4f8a)](https://viper-mods.com/)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-1b4f8a)](LICENSE)
 
@@ -23,6 +23,7 @@ A mod for the [VIper](https://viper-mods.com/) launcher.
 | 🧍 **Body editor** | Hair, face, skin, makeup, tattoos, body shape and more. The shape and color of one part are side by side. **Body shape** has all 539 game morph presets across 13 regions and 40 categories (breast & chest, butt, hips, belly, obliques, back, shoulders, neck, arms, thighs, calves, overall). |
 | 🪞 **Wardrobe screen** | Pick a piece, then its style, with a camera on the part you change. Turn your character and zoom in. |
 | 🎭 **Become someone else** | Play as people and animals, or let the mod pick a random one. As an animal, the attack button bites or mauls whoever is in front of you. |
+| ⭐ **Favorites** | Star any clothing, accessory, hair, makeup, tattoo or body morph part with <kbd>Tab</kbd> (KB) or <kbd>Y</kbd>/<kbd>Triangle</kbd> (controller) while browsing, and jump straight to per-character categorized Favorites from the top menu. |
 | 💾 **Presets** | Save your whole look under a name: character, clothes and body. Sort presets into folders and bind up to five to keys. |
 | 👥 **Dress other people** | Focus on somebody and press <kbd>F8</kbd>: the same menu, for them. Change how they look or replace them. |
 | 📁 **Custom models** | Give pieces your own names and sort them in folders. In development on this branch: your own 3D shapes and pictures on worn pieces, see [docs/custom-models](docs/custom-models/README.md). |
@@ -75,8 +76,9 @@ Delete these from the `mods` folder:
 | --- | --- |
 | <kbd>↑</kbd> <kbd>↓</kbd> | Choose a piece. You wear it at once |
 | <kbd>←</kbd> <kbd>→</kbd> | Choose its style |
-| <kbd>Enter</kbd> | Keep it |
-| <kbd>Backspace</kbd> | Leave. What you didn't keep goes away |
+| <kbd>Enter</kbd> / <kbd>A</kbd> | Keep it |
+| <kbd>Tab</kbd> / <kbd>Y</kbd> (<kbd>Triangle</kbd>) | Star or unstar the highlighted part for this character |
+| <kbd>Backspace</kbd> / <kbd>B</kbd> | Leave. What you didn't keep goes away |
 
 **Camera**, on both (Xbox, DualSense & Keyboard)
 
