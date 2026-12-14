@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.1.22-beta.4
+
+- **True side-by-side Native Wardrobe hook chaining with `bbc-mods` (`vi_body` / `undress-wardrobe` / `Extended Shops`)**:
+  - Replaced the bail-out yield check in `wardrobe_native` with safe cross-DLL `E9 rel32` / `FF 25 abs64` hook chaining (`RVA_TEXT_LOOKUP`, `RVA_UI_PUSH_EVENT`, `RVA_CAT_SUBCATS`), splicing only the disjoint `Appearance Menu` tab (`0xA99E_3000`) into `NODE_WARDROBE` and re-syncing live tab indices/counts after chained mods append `Body Studio` and `Mandy and Vicki`.
+  - The **`Appearance Menu`** tab now appears **side-by-side** with `bbc-mods`'s tabs inside Jason & Lucia's native Safehouse Wardrobe (`Settings > Native Wardrobe integration` shows `Active (chained)`).
+  - Expanded the native Wardrobe tab with direct **Body & Genital Hair controls** (`Shave / Remove All`, `Genital Hair: Next Style/Color`, `Body Hair: Next Style/Color`, `Chest/Leg Hair`), **non-conflicting CBBE-safe Body Parts & Variants** (`Head Hair`, `Eyebrows`, `Eyelashes`, `Eyes`, `Makeup Lips`, `Next Worn Clothing Variant`), saved presets, CBBE-safe Favorites, curated NPC sets, and **Restore Original Outfit** — while `CBBE compat` continues yielding only conflicting bodyshape/skeleton/flex hooks.
+- **Un-trapped `"Moved from the body"` Body/Genital Hair + One-Click Revert Menu**:
+  - Protected all 10 built-in `BODY_HAIR_KINDS` (including `0xA228CC57` `bodyhair` -> Lucia's `0x1058A252` pubic hair) from legacy `custom_names.txt` `|clothes` overrides so previously moved body/genital hair pieces automatically return to `Hair / Body hair / Style` (`body = true`) on launch instead of getting stuck as `"Extras / Moved from the body"` (`"Moved from the body 1"`).
+  - Added **`Moved from the body`** / **`Revert moved-from-body pieces`** (in **Body editor**, **Settings**, and **Wearing now**) to inspect and revert any moved-from-body kind in `custom_names.txt` back to Body individually or **Restore ALL back to Body** in one click.
+  - Added **Body editor > Shave / remove genital & body hair** to immediately strip & persist shaved genital + body hair (`0x8C8F5410` + `0xA228CC57`).
+- **Eliminated Background Restore Loops & HUD Toast Spam**:
+  - Legacy presets saved before `v0.1.20` (no `BH=/BH-` metadata) now preserve existing shaved (`Removed`) body/genital hair overrides instead of wiping `body_hair.txt`.
+  - Background body/genital hair & anchor maintenance now runs quietly (throttling HUD banners + backing off cleanly on unchanged stuck outfits while re-arming immediately on outfit changes).
+  - Pieces accepted by `outfit.add` yet silently dropped by GTA VI during apply (`not shown yet`) are now recorded as refused so pinned presets never infinite-loop every 6 seconds.
+
 ## v0.1.22-beta.3
 
 - Clean CDN cache-bust rebuild of `v0.1.22-beta.2` (includes Native Safehouse Wardrobe integration, 36 continuous native Body Sliders + CBBE starter presets, automatic `bbc-mods` / `vi_body` / CBBE / Extended Shops compatibility, `bbc-mods`-safe Anti-Outfit-Reset Anchor Accessory protection, and unbreakable Body & Genital Hair persistence).

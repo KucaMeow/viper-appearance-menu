@@ -1310,7 +1310,6 @@ impl Wardrobe {
         // Pieces the game refused when this ped was last dressed can't be put on: a ped wearing
         // all the rest already wears the preset. (Counting them made the restore run again and
         // again, every few seconds, over anything else put on.)
-        let target = self.apply_cbbe_compat_filter(&current_items, target);
         let want: Vec<viper::appearance::Item> = target.iter().copied().filter(|t| !refused.contains(t)).collect();
         let same = current_items.len() == want.len()
             && want.iter().all(|t| current_items.iter().any(|c| c.hash == t.hash && c.variant == t.variant));
@@ -1412,21 +1411,60 @@ impl Wardrobe {
         self.observe_anchor_for_model(model.hash(), &current_items);
         let refused: &[viper::appearance::Item] = self.refused.iter().find(|r| r.0 == who).map_or(&[], |r| r.1.as_slice());
         let Some(target) = body_hair::apply_to_items(&current_items, &saved_hair, |h| self.piece_kind_of(h), refused) else {
+            if !is_partner {
+                self.hair_retry_sig = 0;
+                self.hair_retry_count = 0;
+                self.hair_backoff_until_ms = 0;
+            }
             return false;
         };
+        let now = g.now_ms();
+        // Order-independent signature of this ped's current outfit so if an external mod or the
+        // engine refuses to drop a hair piece, we back off smoothly (3s -> 8s -> 20s -> 45s)
+        // instead of looping every 5 seconds — while re-arming immediately on any outfit change!
+        let mut sig = model.hash();
+        for it in &current_items {
+            sig ^= (u64::from(it.hash) << 32) | u64::from(it.variant);
+            sig = sig.rotate_left(7).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        }
+        if !is_partner {
+            if sig == self.hair_retry_sig {
+                if now < self.hair_backoff_until_ms {
+                    return false;
+                }
+                self.hair_retry_count = self.hair_retry_count.saturating_add(1);
+                let delay_ms = match self.hair_retry_count {
+                    1 => 8_000,
+                    2 => 20_000,
+                    _ => 45_000,
+                };
+                self.hair_backoff_until_ms = now.saturating_add(delay_ms);
+            } else {
+                self.hair_retry_sig = sig;
+                self.hair_retry_count = 0;
+                self.hair_backoff_until_ms = now.saturating_add(3_000);
+            }
+        }
         self.last_pin_apply = 2; // 2 * 1.5s = 3.0s cooldown
         viper::log!(
-            "appearance: restoring {} body/genital hair for {:016X} ({} kind(s))",
+            "appearance: restoring {} body/genital hair for {:016X} ({} kind(s), retry={})",
             if is_partner { "partner" } else { "player" },
             model.hash(),
             saved_hair.len(),
+            if is_partner { 0 } else { self.hair_retry_count },
         );
         let msg = if is_partner {
             String::from("Restored partner body/genital hair")
         } else {
             String::from("Restored body/genital hair")
         };
-        self.change_from_restore(g, who, &current_items, target, msg, None)
+        let show_toast = self.last_bg_toast_ms == 0 || now.saturating_sub(self.last_bg_toast_ms) >= 30_000;
+        if show_toast {
+            self.last_bg_toast_ms = now;
+            self.change_from_restore(g, who, &current_items, target, msg, None)
+        } else {
+            self.change_from_restore_silent(g, who, &current_items, target, msg, None)
+        }
     }
 
     /// Passive anti-outfit-reset guard: observes tiny anchor accessories on `ped`, and if
@@ -1478,7 +1516,7 @@ impl Wardrobe {
         } else {
             String::from("Kept anti-reset anchor accessory")
         };
-        self.change_from_restore(g, who, &current_items, target, msg, None)
+        self.change_from_restore_silent(g, who, &current_items, target, msg, None)
     }
 
     /// Background watcher: re-applies Jason's or Lucia's pinned preset (both active player and

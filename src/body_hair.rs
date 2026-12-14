@@ -20,19 +20,27 @@ pub const FILE: &str = "body_hair.txt";
 const MAX_MODELS: usize = 64;
 const MAX_ITEMS_PER_KIND: usize = 8;
 
+/// Key body/genital hair kind hashes (also used by native Wardrobe quick-shave / cycle controls).
+pub const KIND_GENITAL_HAIR: u32 = 0x8C8F_5410;
+pub const KIND_GENITAL_HAIR_COLOR: u32 = 0xCEAA_17C8;
+pub const KIND_BODY_HAIR: u32 = 0xA228_CC57;
+pub const KIND_BODY_HAIR_COLOR: u32 = 0x1A6F_9D53;
+pub const KIND_CHEST_HAIR: u32 = 0x7751_84B7;
+pub const KIND_LEG_HAIR: u32 = 0x904B_B7CE;
+
 /// All 10 MetaPed kinds representing body hair and genital hair (style + color).
 /// Matches `src/kinds.rs` and `Outfit Tools` (`outfit-lock`) 1-to-1.
 pub const BODY_HAIR_KINDS: [u32; 10] = [
-    0x8C8F_5410, // genitalhair       ("Body parts / Genitals / Hair")
-    0xCEAA_17C8, // genitalhaircolor  ("Body parts / Genitals / Hair color")
-    0xA228_CC57, // bodyhair          ("Hair / Body hair / Style")
-    0x1A6F_9D53, // bodyhaircolor     ("Hair / Body hair / Color")
-    0x7751_84B7, // chesthair         ("Hair / Chest hair / Style")
-    0xC551_E613, // chesthaircolor    ("Hair / Chest hair / Color")
-    0x13CF_4B00, // armpithair        ("Hair / Armpit hair / Style")
-    0x6F31_50CE, // armpithaircolor   ("Hair / Armpit hair / Color")
-    0x904B_B7CE, // leghair           ("Hair / Leg hair / Style")
-    0x926F_8865, // leghaircolor      ("Hair / Leg hair / Color")
+    KIND_GENITAL_HAIR,       // genitalhair       ("Body parts / Genitals / Hair")
+    KIND_GENITAL_HAIR_COLOR, // genitalhaircolor  ("Body parts / Genitals / Hair color")
+    KIND_BODY_HAIR,          // bodyhair          ("Hair / Body hair / Style")
+    KIND_BODY_HAIR_COLOR,    // bodyhaircolor     ("Hair / Body hair / Color")
+    KIND_CHEST_HAIR,         // chesthair         ("Hair / Chest hair / Style")
+    0xC551_E613,             // chesthaircolor    ("Hair / Chest hair / Color")
+    0x13CF_4B00,             // armpithair        ("Hair / Armpit hair / Style")
+    0x6F31_50CE,             // armpithaircolor   ("Hair / Armpit hair / Color")
+    KIND_LEG_HAIR,           // leghair           ("Hair / Leg hair / Style")
+    0x926F_8865,             // leghaircolor      ("Hair / Leg hair / Color")
 ];
 
 /// Returns `true` if `kind_hash` is one of the 10 body/genital hair MetaPed kinds.
@@ -286,6 +294,27 @@ impl Store {
         self.by_model.remove(&model).is_some_and(|m| !m.is_empty())
     }
 
+    /// Marks both genital hair (`0x8C8F_5410`) and body hair (`0xA228_CC57`, which includes
+    /// Lucia's `0x1058_A252` pubic hair) as explicitly shaved/removed for `model`.
+    /// Returns `true` if persisted state changed.
+    pub fn set_shaved_genital_and_body(&mut self, model: u64) -> bool {
+        if model == 0 {
+            return false;
+        }
+        if !self.by_model.contains_key(&model) && self.by_model.len() >= MAX_MODELS {
+            return false;
+        }
+        let entry = self.by_model.entry(model).or_default();
+        let mut changed = false;
+        for kind in [KIND_GENITAL_HAIR, KIND_BODY_HAIR] {
+            if entry.get(&kind) != Some(&HairSlot::Removed) {
+                entry.insert(kind, HairSlot::Removed);
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// Compares `old` and `new` outfits for `model` and persists any body/genital hair kind that
     /// changed (new piece/variant chosen, or kind explicitly removed/hidden).
     /// Returns `true` if persisted state changed.
@@ -333,6 +362,10 @@ impl Store {
     /// Syncs `model`'s persisted body/genital hair state after wearing a full (non-clothing-only)
     /// preset, so subsequent startup / save load / character switches preserve the preset's look
     /// rather than reverting to an older override.
+    ///
+    /// Legacy presets saved before `v0.1.20` (no explicit `BH=` / `BH-` tokens AND no body-hair
+    /// pieces in `preset_items`) preserve any existing `HairSlot::Removed` (shaved) overrides so
+    /// wearing an older preset never accidentally un-shaves genital/body hair.
     /// Returns `true` if persisted state changed.
     pub fn sync_from_full_preset<F: Fn(u32) -> Option<u32>>(
         &mut self,
@@ -345,6 +378,7 @@ impl Store {
             return false;
         }
         let from_items = extract_from_items(preset_items, kind_of);
+        let legacy_no_hair_metadata = preset_body_hair.is_empty() && from_items.is_empty();
         let mut next = BodyHairMap::new();
         for &kind in &BODY_HAIR_KINDS {
             if let Some(slot) = preset_body_hair.get(&kind) {
@@ -361,6 +395,11 @@ impl Store {
                 }
             } else if let Some(v) = from_items.get(&kind).filter(|v| !v.is_empty()) {
                 next.insert(kind, HairSlot::Items(v.clone()));
+            } else if legacy_no_hair_metadata {
+                // Keep explicit shaved/removed overrides intact when wearing legacy presets.
+                if let Some(HairSlot::Removed) = self.by_model.get(&model).and_then(|m| m.get(&kind)) {
+                    next.insert(kind, HairSlot::Removed);
+                }
             }
         }
         let changed = if next.is_empty() {
@@ -628,5 +667,29 @@ mod tests {
             Some(&HairSlot::Items(vec![it(0x0C3E_F4A5, 2)]))
         );
         assert!(s.get(JASON).unwrap().get(&KIND_BODY_HAIR).is_none());
+    }
+
+    #[test]
+    fn legacy_preset_without_hair_tokens_preserves_shaved_overrides_and_strips_pubic_hair() {
+        let mut s = Store::default();
+        assert!(s.set_shaved_genital_and_body(LUCIA));
+        assert_eq!(s.get(LUCIA).unwrap().get(&KIND_BODY_HAIR), Some(&HairSlot::Removed));
+        assert_eq!(s.get(LUCIA).unwrap().get(&KIND_GENITAL_HAIR), Some(&HairSlot::Removed));
+
+        // Legacy preset saved before v0.1.20 (only clothing/body items, zero BH= tokens).
+        assert!(!s.sync_from_full_preset(
+            LUCIA,
+            &[it(0xAAAA_0002, 0)],
+            &BodyHairMap::new(),
+            test_kind,
+        ));
+        assert_eq!(s.get(LUCIA).unwrap().get(&KIND_BODY_HAIR), Some(&HairSlot::Removed));
+        assert_eq!(s.get(LUCIA).unwrap().get(&KIND_GENITAL_HAIR), Some(&HairSlot::Removed));
+
+        // Even if bbc-mods or GTA VI re-adds Lucia's `0x1058_A252` pubic hair, `apply_to_items` strips it.
+        let ped = vec![it(0xAAAA_0002, 0), it(0x1058_A252, 0x44E2_1C90)];
+        let stripped = apply_to_items(&ped, s.get(LUCIA).unwrap(), |_| None, &[])
+            .expect("must strip 0x1058_A252");
+        assert_eq!(stripped, vec![it(0xAAAA_0002, 0)]);
     }
 }

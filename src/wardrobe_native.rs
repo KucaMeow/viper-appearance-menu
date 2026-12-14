@@ -3,18 +3,21 @@
 //!
 //! Injects a native `"Appearance Menu"` tab (`0xA99E_3000`, completely disjoint from `bbc-mods`'s
 //! `0xBEBE_xxxx` namespace) directly into Jason & Lucia's safehouse wardrobe so saved Appearance
-//! Menu presets, starred NPC & wardrobe clothing favorites, and quick NPC clothing outfits can be
-//! browsed, previewed, and equipped right inside GTA VI's native wardrobe screen with native
-//! camera and lighting.
+//! Menu presets, body & genital hair controls, non-conflicting body parts & variants, starred
+//! favorites, and quick NPC clothing outfits can be browsed, previewed, and equipped right inside
+//! GTA VI's native wardrobe screen with native camera and lighting.
 //!
-//! Safety & Coexistence (`bbc-mods` / `undress-wardrobe` / `Extended Shops`):
-//! - Before patching any function, checks `viper_rt::hooks::is_prologue_patched` on all 3 sites
-//!   (`RVA_CAT_SUBCATS`, `RVA_UI_PUSH_EVENT`, `RVA_TEXT_LOOKUP`). If another wardrobe/shop mod
-//!   already detoured any of them, yields cleanly with zero double-hooks and zero crashes.
+//! Safety & True Coexistence (`bbc-mods` / `undress-wardrobe` / `vi_body` / `Extended Shops`):
+//! - Uses cross-DLL `E9 rel32` / `FF 25 abs64` hook chaining (`detour_or_chain`, zero Windows
+//!   imports via `viper_rt::win32::api()`) on all 3 sites (`RVA_TEXT_LOOKUP`, `RVA_UI_PUSH_EVENT`,
+//!   `RVA_CAT_SUBCATS`), so `"Appearance Menu"` coexists side-by-side with `bbc-mods`'s
+//!   `"Body Studio"`, `"Mandy and Vicki"`, and `"Naked"` options with zero double-hook corruption!
+//! - Splices ONLY `TXT_TAB_AM` (`0xA99E_3000`) into/out of `NODE_WARDROBE.kids` (never truncating
+//!   tabs added by external mods) and re-syncs the live `AM_TAB_IDX` & `TOTAL_TABS` after chaining
+//!   to `orig_cat_subcats(...)` so RB/LB tab wraparound works across all tabs.
 //! - Never executes outfit/streaming natives inside UI hooks: `hook_ui_push_event` only posts an
 //!   atomic pending command that `Wardrobe::tick_native_wardrobe` drains safely on VIper's main
 //!   script thread.
-//! - Cleanly hides the injected tab (`wn.num_kids = orig_kids`) when disabled or unloaded.
 
 use alloc::string::String;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
@@ -25,7 +28,7 @@ use viper::appearance::Item;
 pub const TXT_NAMESPACE_MASK: u32 = 0xFFFF_FF00;
 pub const TXT_TAB_AM: u32 = 0xA99E_3000;
 pub const TXT_ITEM_BASE: u32 = 0xA99E_3010;
-pub const MAX_ENTRIES: usize = 64;
+pub const MAX_ENTRIES: usize = 96;
 const LABEL_SLOTS: usize = 128;
 const LABEL_CAP: usize = 96;
 
@@ -51,13 +54,30 @@ const _: () = assert!((TXT_ITEM_BASE & 0xFF) as usize + MAX_ENTRIES <= LABEL_SLO
 /// What selecting or hovering an entry inside the native `"Appearance Menu"` wardrobe tab does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NativeEntry {
+    /// Shave / remove body & genital hair and persist `Removed` in `body_hair.txt`.
+    ShaveBodyHair {
+        label: String,
+    },
+    /// Cycle the next available piece or style/color in a specific MetaPed kind (body hair,
+    /// genital hair, head hair, eyebrows, eyelashes, eyes, makeup, etc. — 100% CBBE-safe!).
+    CycleKind {
+        label: String,
+        kind_hash: u32,
+        /// If true, cycles color/variant styles on the currently worn piece of `kind_hash`
+        /// before advancing to the next piece; if false, advances piece directly.
+        cycle_variants: bool,
+    },
+    /// Cycle the color/style variant of the currently worn clothing item (CBBE-safe).
+    CycleWornVariant {
+        label: String,
+    },
     /// Apply a saved file or launcher preset by path/name.
     Preset {
         label: String,
         path: String,
         launcher_idx: Option<usize>,
     },
-    /// Equip a single favorited NPC/wardrobe clothing item (respecting `replace` / `details`).
+    /// Equip a single favorited NPC/wardrobe clothing or non-CBBE body item.
     FavoriteItem {
         label: String,
         item: Item,
@@ -76,11 +96,23 @@ pub enum NativeEntry {
 impl NativeEntry {
     pub fn label(&self) -> &str {
         match self {
-            Self::Preset { label, .. }
+            Self::ShaveBodyHair { label }
+            | Self::CycleKind { label, .. }
+            | Self::CycleWornVariant { label }
+            | Self::Preset { label, .. }
             | Self::FavoriteItem { label, .. }
             | Self::NpcSet { label, .. }
             | Self::RestoreOriginal { label } => label,
         }
+    }
+
+    /// Returns `true` if hovering this row should trigger live 3D preview (false for action/cycle
+    /// rows that only fire on explicit Select so scrolling down doesn't accidentally shave/cycle).
+    pub fn preview_on_hover(&self) -> bool {
+        matches!(
+            self,
+            Self::Preset { .. } | Self::FavoriteItem { .. } | Self::NpcSet { .. }
+        )
     }
 }
 
@@ -92,6 +124,66 @@ pub enum PendingCommand {
     RestorePreview,
 }
 
+/// Classification of the live bytes at a hook target before installing or chaining a detour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntryKind {
+    /// Pristine stock GTA VI 1.0.2.1 prologue bytes.
+    Fresh,
+    /// Already hooked with a 5-byte `0xE9 <rel32>` jump (e.g. `bbc-mods`, `vi_body`, MinHook).
+    ChainedE9(usize),
+    /// Already hooked with a 14-byte `FF 25 00 00 00 00 <abs64>` jump.
+    ChainedFf25(usize),
+    /// Unknown or incompatible prologue bytes (refuse safely without patching).
+    Mismatch,
+}
+
+const JMP_FF25_PREFIX: [u8; 6] = [0xFF, 0x25, 0x00, 0x00, 0x00, 0x00];
+
+/// Classifies `cur` (live bytes read at `target`) against `expected` (stock PIC prologue).
+pub fn classify_entry_bytes(cur: &[u8], expected: &[u8], target: usize) -> EntryKind {
+    if cur.len() < expected.len() || expected.len() < 5 {
+        return EntryKind::Mismatch;
+    }
+    if &cur[..expected.len()] == expected {
+        return EntryKind::Fresh;
+    }
+    if cur[0] == 0xE9 {
+        let rel = i32::from_le_bytes([cur[1], cur[2], cur[3], cur[4]]);
+        let dest = target.wrapping_add(5).wrapping_add_signed(rel as isize);
+        if (0x1_0000..=0x7FFF_FFFF_FFFF).contains(&dest) {
+            return EntryKind::ChainedE9(dest);
+        }
+        return EntryKind::Mismatch;
+    }
+    if cur.len() >= 14 && cur[0..6] == JMP_FF25_PREFIX {
+        let dest = u64::from_le_bytes([
+            cur[6], cur[7], cur[8], cur[9], cur[10], cur[11], cur[12], cur[13],
+        ]) as usize;
+        if (0x1_0000..=0x7FFF_FFFF_FFFF).contains(&dest) {
+            return EntryKind::ChainedFf25(dest);
+        }
+        return EntryKind::Mismatch;
+    }
+    EntryKind::Mismatch
+}
+
+/// Encodes a 5-byte `jmp rel32` (`0xE9`) from `from` to `to`, or `None` if out of `±2 GiB` range.
+pub fn encode_e9(from: usize, to: usize) -> Option<[u8; 5]> {
+    let next = from.checked_add(5)?;
+    let disp = i32::try_from(to as i128 - next as i128).ok()?;
+    let mut out = [0xE9u8; 5];
+    out[1..5].copy_from_slice(&disp.to_le_bytes());
+    Some(out)
+}
+
+/// Encodes a 14-byte `jmp qword ptr [rip + 0]` (`FF 25 00 00 00 00 <abs64>`) to `to`.
+pub fn encode_ff25(to: usize) -> [u8; 14] {
+    let mut out = [0u8; 14];
+    out[0..6].copy_from_slice(&JMP_FF25_PREFIX);
+    out[6..14].copy_from_slice(&(to as u64).to_le_bytes());
+    out
+}
+
 const CMD_NONE: u32 = 0;
 const CMD_PREVIEW: u32 = 1;
 const CMD_COMMIT: u32 = 2;
@@ -99,6 +191,7 @@ const CMD_RESTORE: u32 = 3;
 
 static ENABLED: AtomicBool = AtomicBool::new(true);
 static INSTALLED: AtomicBool = AtomicBool::new(false);
+static CHAINED: AtomicBool = AtomicBool::new(false);
 static EXTERNAL_MOD: AtomicBool = AtomicBool::new(false);
 static ENTRY_COUNT: AtomicU32 = AtomicU32::new(0);
 
@@ -114,19 +207,25 @@ static PREVIEW_DIRTY: AtomicBool = AtomicBool::new(false);
 static FOCUSED_IDX: AtomicU32 = AtomicU32::new(0);
 static CUR_TAB: AtomicU32 = AtomicU32::new(u32::MAX);
 static AM_TAB_IDX: AtomicU32 = AtomicU32::new(u32::MAX);
-static ORIG_KIDS: AtomicU32 = AtomicU32::new(0);
+static TOTAL_TABS: AtomicU32 = AtomicU32::new(0);
 static WARDROBE_NODE_PTR: AtomicUsize = AtomicUsize::new(0);
 static AM_TAB_NODE_PTR: AtomicUsize = AtomicUsize::new(0);
 static TREE_INJECTED: AtomicBool = AtomicBool::new(false);
 static LAST_TAB_SWITCH_MS: AtomicU64 = AtomicU64::new(0);
+static LAST_SELECT_MS: AtomicU64 = AtomicU64::new(0);
 
 // Static UTF-8 null-terminated label table served lock-free by `hook_text_lookup`.
 static mut LABEL_BUF: [[u8; LABEL_CAP]; LABEL_SLOTS] = [[0u8; LABEL_CAP]; LABEL_SLOTS];
 static LABEL_READY: [AtomicBool; LABEL_SLOTS] = [const { AtomicBool::new(false) }; LABEL_SLOTS];
 
-/// Returns `true` if our native safehouse wardrobe hooks are installed.
+/// Returns `true` if our native safehouse wardrobe hooks are installed (fresh OR chained).
 pub fn is_installed() -> bool {
     INSTALLED.load(Ordering::Acquire)
+}
+
+/// Returns `true` if our native wardrobe hooks chained cleanly alongside an external wardrobe mod.
+pub fn is_chained() -> bool {
+    CHAINED.load(Ordering::Acquire)
 }
 
 /// Returns `true` if an external wardrobe/shop mod (`bbc-mods` / `Extended Shops`) was detected.
@@ -215,18 +314,81 @@ fn post_command(kind: u32, idx: u32, at_ms: u64) {
     HAS_PENDING.store(true, Ordering::Release);
 }
 
+/// Coexistence-safe tab visibility splice: adds or removes ONLY `TXT_TAB_AM` (`AM_TAB_NODE_PTR`)
+/// from `NODE_WARDROBE.kids`, preserving any external mod tabs (`Body Studio`, `Mandy and Vicki`)
+/// appended before or after ours!
 fn set_tab_visibility(show: bool) {
     if !TREE_INJECTED.load(Ordering::Acquire) {
         return;
     }
     let wn_ptr = WARDROBE_NODE_PTR.load(Ordering::Acquire);
-    let orig = ORIG_KIDS.load(Ordering::Acquire) as u16;
-    if wn_ptr >= 0x1_0000 && orig > 0 {
-        // SAFETY: `wn_ptr` is the verified live `NODE_WARDROBE` whose `kids` buffer has capacity `orig + 1`.
-        unsafe {
-            let wn = &mut *(wn_ptr as *mut CatalogNode);
-            wn.num_kids = if show { orig + 1 } else { orig };
+    let tab_ptr = AM_TAB_NODE_PTR.load(Ordering::Acquire) as *mut CatalogNode;
+    if wn_ptr < 0x1_0000 || (tab_ptr as usize) < 0x1_0000 {
+        return;
+    }
+    // SAFETY: `wn_ptr` is the verified live `NODE_WARDROBE` `CatalogNode`; we only read existing
+    // pointers in `[0..num_kids]` and either shift in-place (on hide) or replace `kids` with a
+    // leaked `Box<[*mut CatalogNode]>` containing every existing tab plus `tab_ptr` (on show).
+    unsafe {
+        let wn = &mut *(wn_ptr as *mut CatalogNode);
+        let n = (wn.num_kids as usize).min(64);
+        if wn.kids.is_null() {
+            return;
         }
+        let slice = core::slice::from_raw_parts_mut(wn.kids, n);
+        let pos = slice
+            .iter()
+            .position(|&p| !p.is_null() && (*p).hash == TXT_TAB_AM);
+        if show {
+            if let Some(i) = pos {
+                AM_TAB_IDX.store(i as u32, Ordering::Release);
+                TOTAL_TABS.store(n as u32, Ordering::Release);
+                return;
+            }
+            let mut next = alloc::vec::Vec::with_capacity(n + 1);
+            next.extend_from_slice(slice);
+            let idx = next.len() as u32;
+            next.push(tab_ptr);
+            let new_len = next.len() as u16;
+            let leaked = alloc::boxed::Box::leak(next.into_boxed_slice());
+            wn.kids = leaked.as_mut_ptr();
+            wn.cap_kids = new_len;
+            wn.num_kids = new_len;
+            AM_TAB_IDX.store(idx, Ordering::Release);
+            TOTAL_TABS.store(u32::from(new_len), Ordering::Release);
+        } else if let Some(i) = pos {
+            // Shift subsequent tabs (e.g. `Body Studio` / `Mandy and Vicki`) left by 1 cleanly.
+            for k in i..(n - 1) {
+                slice[k] = slice[k + 1];
+            }
+            wn.num_kids = (n - 1) as u16;
+            AM_TAB_IDX.store(u32::MAX, Ordering::Release);
+            TOTAL_TABS.store((n - 1) as u32, Ordering::Release);
+        }
+    }
+}
+
+/// Refreshes `AM_TAB_IDX` and `TOTAL_TABS` from the live `NODE_WARDROBE.kids` array (essential
+/// after chained external mods like `vi_body` / `undress-wardrobe` append their own tabs!).
+fn refresh_live_tab_indices() {
+    let wn_ptr = WARDROBE_NODE_PTR.load(Ordering::Acquire);
+    if wn_ptr < 0x1_0000 {
+        return;
+    }
+    // SAFETY: `wn_ptr` is the verified live `NODE_WARDROBE`.
+    unsafe {
+        let wn = &*(wn_ptr as *const CatalogNode);
+        let n = (wn.num_kids as usize).min(64);
+        if wn.kids.is_null() {
+            return;
+        }
+        let slice = core::slice::from_raw_parts(wn.kids, n);
+        let pos = slice
+            .iter()
+            .position(|&p| !p.is_null() && (*p).hash == TXT_TAB_AM)
+            .map_or(u32::MAX, |i| i as u32);
+        AM_TAB_IDX.store(pos, Ordering::Release);
+        TOTAL_TABS.store(n as u32, Ordering::Release);
     }
 }
 
@@ -243,7 +405,8 @@ fn update_injected_count(count: usize) {
     }
 }
 
-/// Restores `NODE_WARDROBE.num_kids` cleanly on mod unload.
+/// Removes ONLY `TXT_TAB_AM` from `NODE_WARDROBE.kids` cleanly on mod unload (preserving any
+/// external mod tabs).
 pub fn shutdown() {
     ENABLED.store(false, Ordering::Release);
     ON_AM_TAB.store(false, Ordering::Release);
@@ -265,7 +428,8 @@ pub extern "system" fn lookup_local_label(hash: u32) -> *const u8 {
     unsafe { (*core::ptr::addr_of!(LABEL_BUF))[slot].as_ptr() }
 }
 
-/// Builds a concise, ASCII-safe display label for a native wardrobe row (max 60 chars).
+/// Builds a concise, ASCII-safe display label for a native wardrobe row (max 60 chars; strips
+/// `<` and `>` because GTA VI's Scaleform text parser interprets angle brackets as XML tags).
 pub fn format_row_label(prefix: &str, name: &str) -> String {
     let mut out = String::new();
     if !prefix.is_empty() {
@@ -274,7 +438,7 @@ pub fn format_row_label(prefix: &str, name: &str) -> String {
     }
     let clean: String = name
         .chars()
-        .filter(|&c| c >= ' ' && c != '\x7f')
+        .filter(|&c| c >= ' ' && c != '\x7f' && c != '<' && c != '>')
         .take(52)
         .collect();
     out.push_str(clean.trim());
@@ -288,31 +452,36 @@ pub fn format_row_label(prefix: &str, name: &str) -> String {
 mod runtime {
     use super::*;
     use alloc::boxed::Box;
+    use alloc::format;
     use alloc::vec::Vec;
     use core::ffi::c_void;
     use viper_rt::hooks;
     use viper_rt::sys;
+    use viper_rt::win32::{
+        self, MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE, PAGE_READWRITE,
+    };
 
-    // Verified GTA VI 1.0.2.1 Wardrobe / SHOP_MENU RVAs & prologues.
+    // Verified GTA VI 1.0.2.1 Wardrobe / SHOP_MENU RVAs & PIC prologues (0 RIP-relative bytes!).
     const RVA_CATALOG_TREE: usize = 0x0ABB_8E50;
     const RVA_CAT_FIND_ROOT: usize = 0x05EB_BD30;
     const RVA_CAT_SUBCATS: u32 = 0x03E9_B500;
     const RVA_UI_PUSH_EVENT: u32 = 0x01B9_6760;
     const RVA_TEXT_LOOKUP: u32 = 0x0375_D280;
-    const RVA_TEXT_LOOKUP_HELPER: usize = 0x0375_80D0;
-    const RVA_TEXT_LOOKUP_RESUME: usize = 0x0375_D291;
 
+    // 16-byte PIC prologue at `0x143E9B500` (all pushes + `sub rsp, 0x58`).
     const PROLOGUE_CAT_SUBCATS: &[u8] = &[
         0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC,
         0x58,
     ];
+    // 19-byte PIC prologue at `0x141B96760` (all pushes + `sub rsp, 0x178`).
     const PROLOGUE_UI_PUSH_EVENT: &[u8] = &[
         0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC,
         0x78, 0x01, 0x00, 0x00,
     ];
+    // 12-byte PIC prologue at `0x14375D280` (`push rsi; push rdi; push rbx; sub rsp, 0x40; xor r9d,r9d; xor esi,esi`).
+    // Matches `bbc-mods` (`pause_entries.rs` / `vi_body`) byte-for-byte with 0 RIP-relative ops!
     const PROLOGUE_TEXT_LOOKUP: &[u8] = &[
-        0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x45, 0x31, 0xC9, 0x31, 0xF6, 0xE8, 0x3F, 0xAE,
-        0xFF, 0xFF,
+        0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x45, 0x31, 0xC9, 0x31, 0xF6,
     ];
 
     // Catalog & SHOP_MENU hashes verified against GTA VI 1.0.2.1.
@@ -339,8 +508,13 @@ mod runtime {
 
     static ORIG_CAT_SUBCATS: AtomicUsize = AtomicUsize::new(0);
     static ORIG_UI_PUSH_EVENT: AtomicUsize = AtomicUsize::new(0);
-    static TEXT_HELPER_ADDR: AtomicUsize = AtomicUsize::new(0);
-    static TEXT_RESUME_ADDR: AtomicUsize = AtomicUsize::new(0);
+    static ORIG_TEXT_LOOKUP: AtomicUsize = AtomicUsize::new(0);
+
+    // Relay/trampoline bump allocator within `±2 GiB` of the game image (zero Windows imports!).
+    const PAGE_LEN: usize = 0x1000;
+    const SLOT_LEN: usize = 64;
+    static RELAY_PAGE: AtomicUsize = AtomicUsize::new(0);
+    static RELAY_USED: AtomicUsize = AtomicUsize::new(0);
 
     #[inline]
     fn valid_ptr(p: usize) -> bool {
@@ -356,46 +530,207 @@ mod runtime {
         Some(unsafe { viper_rt::engine::rd::<T>(addr) })
     }
 
-    #[unsafe(naked)]
-    unsafe extern "system" fn text_lookup_wrapper() {
-        core::arch::naked_asm!(
-            "mov eax, edx",
-            "and eax, 0xFFFFFF00",
-            "cmp eax, 0xA99E3000",
-            "jne 2f",
-            "push rcx",
-            "push rdx",
-            "push r8",
-            "push r9",
-            "push r10",
-            "push r11",
-            "sub rsp, 0x28",
-            "mov ecx, edx",
-            "call {lookup_local}",
-            "add rsp, 0x28",
-            "pop r11",
-            "pop r10",
-            "pop r9",
-            "pop r8",
-            "pop rdx",
-            "pop rcx",
-            "test rax, rax",
-            "jnz 3f",
-            "2:",
-            "push rsi",
-            "push rdi",
-            "push rbx",
-            "sub rsp, 0x40",
-            "xor r9d, r9d",
-            "xor esi, esi",
-            "call qword ptr [rip + {text_helper}]",
-            "jmp qword ptr [rip + {text_resume}]",
-            "3:",
-            "ret",
-            lookup_local = sym lookup_local_label,
-            text_helper = sym TEXT_HELPER_ADDR,
-            text_resume = sym TEXT_RESUME_ADDR,
-        );
+    fn alloc_near_page(target: usize) -> Result<usize, String> {
+        let api = win32::api().ok_or_else(|| String::from("host Win32 APIs unavailable"))?;
+        const GRANULE: usize = 0x1_0000;
+        let above = (target.saturating_add(GRANULE - 1)) & !(GRANULE - 1);
+        for k in 0..(1usize << 14) {
+            for hint in [
+                target.checked_sub(GRANULE + k * GRANULE),
+                above.checked_add(k * GRANULE),
+            ] {
+                let Some(addr) = hint.filter(|&a| a >= 0x1_0000) else { continue };
+                if addr.abs_diff(target) > 0x7000_0000 {
+                    continue;
+                }
+                // SAFETY: probing unmapped VA space near `target` with hint address.
+                let p = unsafe {
+                    (api.virtual_alloc)(
+                        addr as *const c_void,
+                        PAGE_LEN,
+                        MEM_RESERVE | MEM_COMMIT,
+                        PAGE_READWRITE,
+                    )
+                };
+                if !p.is_null() {
+                    return Ok(p as usize);
+                }
+            }
+        }
+        Err(format!("no free relay page within 2 GiB of {target:#x}"))
+    }
+
+    fn alloc_relay_slot(target: usize) -> Result<(usize, usize), String> {
+        let mut page = RELAY_PAGE.load(Ordering::Acquire);
+        let used = RELAY_USED.load(Ordering::Acquire);
+        if page == 0 || page.abs_diff(target) > 0x6000_0000 || used + SLOT_LEN > PAGE_LEN {
+            page = alloc_near_page(target)?;
+            RELAY_PAGE.store(page, Ordering::Release);
+            RELAY_USED.store(SLOT_LEN, Ordering::Release);
+            return Ok((page, page));
+        }
+        RELAY_USED.store(used + SLOT_LEN, Ordering::Release);
+        Ok((page, page + used))
+    }
+
+    /// Places a 5-byte `E9 rel32` detour at `target` (pristine GTA VI prologue) OR safely chains
+    /// in front of an existing `E9 rel32` / `FF 25 abs64` detour (e.g. `bbc-mods` / `vi_body` /
+    /// `undress-wardrobe` / `Extended Shops`), publishing the previous target in `orig_out` BEFORE
+    /// patching `target`.
+    unsafe fn detour_or_chain(
+        image_base: usize,
+        image_size: usize,
+        rva: u32,
+        expected: &[u8],
+        replacement: usize,
+        orig_out: &AtomicUsize,
+    ) -> Result<&'static str, String> {
+        let api = win32::api().ok_or_else(|| String::from("host Win32 APIs unavailable"))?;
+        let end = (rva as usize)
+            .checked_add(expected.len().max(14))
+            .ok_or_else(|| String::from("RVA overflow"))?;
+        if end > image_size {
+            return Err(format!("RVA {rva:#x} outside image"));
+        }
+        let target = image_base + rva as usize;
+        let read_len = expected.len().max(14);
+        let cur = core::slice::from_raw_parts(target as *const u8, read_len);
+        let kind = classify_entry_bytes(cur, expected, target);
+
+        match kind {
+            EntryKind::ChainedE9(prev_dest) => {
+                let (page, relay) = alloc_relay_slot(target)?;
+                let relay_stub = encode_ff25(replacement);
+                let new_e9 = encode_e9(target, relay)
+                    .ok_or_else(|| format!("relay {relay:#x} out of rel32 reach of {target:#x}"))?;
+                let mut old_p = 0u32;
+                if (api.virtual_protect)(
+                    page as *const c_void,
+                    PAGE_LEN,
+                    PAGE_EXECUTE_READWRITE,
+                    &mut old_p,
+                ) == 0
+                {
+                    return Err(format!("VirtualProtect(RWX relay {page:#x}) failed"));
+                }
+                core::ptr::copy_nonoverlapping(relay_stub.as_ptr(), relay as *mut u8, relay_stub.len());
+                let mut unused = 0u32;
+                (api.virtual_protect)(page as *const c_void, PAGE_LEN, PAGE_EXECUTE_READ, &mut unused);
+                (api.flush_instruction_cache)((api.get_current_process)(), relay as *const c_void, relay_stub.len());
+
+                // Publish previous hook destination BEFORE redirecting `target`.
+                orig_out.store(prev_dest, Ordering::Release);
+
+                let mut old_t = 0u32;
+                if (api.virtual_protect)(
+                    target as *const c_void,
+                    5,
+                    PAGE_EXECUTE_READWRITE,
+                    &mut old_t,
+                ) == 0
+                {
+                    return Err(format!("VirtualProtect(RWX chain-e9 {target:#x}) failed"));
+                }
+                core::ptr::copy_nonoverlapping(new_e9[1..5].as_ptr(), (target + 1) as *mut u8, 4);
+                (api.virtual_protect)(target as *const c_void, 5, old_t, &mut unused);
+                (api.flush_instruction_cache)((api.get_current_process)(), target as *const c_void, 5);
+                Ok("chained-e9")
+            }
+            EntryKind::ChainedFf25(prev_dest) => {
+                orig_out.store(prev_dest, Ordering::Release);
+                let mut old_t = 0u32;
+                if (api.virtual_protect)(
+                    (target + 6) as *const c_void,
+                    8,
+                    PAGE_EXECUTE_READWRITE,
+                    &mut old_t,
+                ) == 0
+                {
+                    return Err(format!("VirtualProtect(RWX chain-ff25 {target:#x}) failed"));
+                }
+                let bytes = (replacement as u64).to_le_bytes();
+                core::ptr::copy_nonoverlapping(bytes.as_ptr(), (target + 6) as *mut u8, 8);
+                let mut unused = 0u32;
+                (api.virtual_protect)((target + 6) as *const c_void, 8, old_t, &mut unused);
+                (api.flush_instruction_cache)((api.get_current_process)(), target as *const c_void, 14);
+                Ok("chained-ff25")
+            }
+            EntryKind::Fresh => {
+                let (page, relay) = alloc_relay_slot(target)?;
+                let relay_stub = encode_ff25(replacement);
+                let tramp = relay + 16; // 16-byte aligned trampoline inside our 64-byte slot
+                let back_jmp = encode_ff25(target + expected.len());
+                if 16 + expected.len() + back_jmp.len() > SLOT_LEN {
+                    return Err(format!("prologue too long ({}) for relay slot", expected.len()));
+                }
+                let entry_e9 = encode_e9(target, relay)
+                    .ok_or_else(|| format!("relay {relay:#x} out of rel32 reach of {target:#x}"))?;
+
+                let mut old_p = 0u32;
+                if (api.virtual_protect)(
+                    page as *const c_void,
+                    PAGE_LEN,
+                    PAGE_EXECUTE_READWRITE,
+                    &mut old_p,
+                ) == 0
+                {
+                    return Err(format!("VirtualProtect(RWX relay {page:#x}) failed"));
+                }
+                core::ptr::copy_nonoverlapping(relay_stub.as_ptr(), relay as *mut u8, relay_stub.len());
+                core::ptr::copy_nonoverlapping(expected.as_ptr(), tramp as *mut u8, expected.len());
+                core::ptr::copy_nonoverlapping(
+                    back_jmp.as_ptr(),
+                    (tramp + expected.len()) as *mut u8,
+                    back_jmp.len(),
+                );
+                let mut unused = 0u32;
+                (api.virtual_protect)(page as *const c_void, PAGE_LEN, PAGE_EXECUTE_READ, &mut unused);
+                (api.flush_instruction_cache)((api.get_current_process)(), relay as *const c_void, SLOT_LEN);
+
+                // Publish trampoline BEFORE patching `target`.
+                orig_out.store(tramp, Ordering::Release);
+
+                let mut old_t = 0u32;
+                if (api.virtual_protect)(
+                    target as *const c_void,
+                    expected.len(),
+                    PAGE_EXECUTE_READWRITE,
+                    &mut old_t,
+                ) == 0
+                {
+                    return Err(format!("VirtualProtect(RWX fresh {target:#x}) failed"));
+                }
+                let entry = core::slice::from_raw_parts_mut(target as *mut u8, expected.len());
+                entry[0..5].copy_from_slice(&entry_e9);
+                entry[5..].fill(0x90);
+                (api.virtual_protect)(target as *const c_void, expected.len(), old_t, &mut unused);
+                (api.flush_instruction_cache)((api.get_current_process)(), target as *const c_void, expected.len());
+                Ok("fresh")
+            }
+            EntryKind::Mismatch => Err(format!(
+                "entry bytes mismatch at {rva:#x} (got {:02X?})",
+                &cur[..cur.len().min(8)]
+            )),
+        }
+    }
+
+    /// Chained `CTheText` lookup hook (`0x0375_D280`): resolves our disjoint `0xA99E_30xx`
+    /// labels lock-free and forwards all other hashes (including `bbc-mods`'s `0xBEBE_xxxx`
+    /// and stock GTA VI strings) to the previous hook or stock trampoline.
+    unsafe extern "win64" fn hook_text_lookup(ctx: usize, hash: u32, flag: u32) -> *const u8 {
+        if (hash & TXT_NAMESPACE_MASK) == TXT_TAB_AM {
+            let p = lookup_local_label(hash);
+            if !p.is_null() {
+                return p;
+            }
+        }
+        let orig = ORIG_TEXT_LOOKUP.load(Ordering::Acquire);
+        if orig != 0 {
+            let f: unsafe extern "win64" fn(usize, u32, u32) -> *const u8 =
+                core::mem::transmute(orig);
+            return f(ctx, hash, flag);
+        }
+        core::ptr::null()
     }
 
     fn collect_item_refs(node_ptr: usize, depth: usize, out: &mut Vec<[u8; 0x18]>) {
@@ -506,8 +841,12 @@ mod runtime {
         for i in 0..w_num as usize {
             if let Some(c) = rd::<usize>(w_kids + i * 8).filter(|&p| valid_ptr(p)) {
                 let h = rd::<u32>(c).unwrap_or(0);
-                // Already injected? Avoid duplicating.
+                // Already injected? Sync pointers and return.
                 if h == TXT_TAB_AM {
+                    WARDROBE_NODE_PTR.store(wardrobe_ptr, Ordering::Release);
+                    AM_TAB_NODE_PTR.store(c, Ordering::Release);
+                    TREE_INJECTED.store(true, Ordering::Release);
+                    refresh_live_tab_indices();
                     return;
                 }
                 if h == NODE_TOPS {
@@ -585,32 +924,21 @@ mod runtime {
         }));
         let tab_node_ptr = tab_node as *mut CatalogNode;
 
-        let mut new_kids: Vec<*mut CatalogNode> = Vec::with_capacity(w_num as usize + 1);
-        for i in 0..w_num as usize {
-            let Some(p) = rd::<usize>(w_kids + i * 8) else { return };
-            new_kids.push(p as *mut CatalogNode);
-        }
-        new_kids.push(tab_node_ptr);
-        let new_kids_leaked: &'static mut [*mut CatalogNode] =
-            Box::leak(new_kids.into_boxed_slice());
-
-        let visible = show_tab && active_entries > 0;
-        // SAFETY: `wardrobe_ptr` is the live `NODE_WARDROBE` `CatalogNode` (`0x38` bytes),
-        // mutated on the script thread inside `GET_CATALOG_SUBCATEGORIES`.
-        unsafe {
-            let wn = &mut *(wardrobe_ptr as *mut CatalogNode);
-            wn.kids = new_kids_leaked.as_mut_ptr();
-            wn.cap_kids = w_num + 1;
-            wn.num_kids = if visible { w_num + 1 } else { w_num };
-        }
-
         WARDROBE_NODE_PTR.store(wardrobe_ptr, Ordering::Release);
         AM_TAB_NODE_PTR.store(tab_node_ptr as usize, Ordering::Release);
-        ORIG_KIDS.store(u32::from(w_num), Ordering::Release);
-        AM_TAB_IDX.store(u32::from(w_num), Ordering::Release);
         TREE_INJECTED.store(true, Ordering::Release);
+
+        let visible = show_tab && active_entries > 0;
+        if visible {
+            set_tab_visibility(true);
+        } else {
+            refresh_live_tab_indices();
+        }
         viper::log!(
-            "wardrobe_native: injected 'Appearance Menu' tab into safehouse Wardrobe ({active_entries} entries, {pool_len} borrowed refs, orig_tabs={w_num}, shown={visible})"
+            "wardrobe_native: injected 'Appearance Menu' tab into safehouse Wardrobe ({active_entries} entries, {pool_len} borrowed refs, tab_idx={}, total_tabs={}, chained={}, shown={visible})",
+            AM_TAB_IDX.load(Ordering::Relaxed),
+            TOTAL_TABS.load(Ordering::Relaxed),
+            CHAINED.load(Ordering::Relaxed),
         );
     }
 
@@ -640,18 +968,21 @@ mod runtime {
     }
 
     unsafe extern "win64" fn hook_cat_subcats(catalog: u32, path_arr: usize, flags: u32) -> usize {
+        let mut resync_tabs = false;
         if catalog == CAT_WARDROBE {
             let show = ENABLED.load(Ordering::Acquire);
             sync_wardrobe_tree(show);
             let (count, elems) = read_path(path_arr);
             let now = sys::now_ms();
             if count == 1 && elems[0] == NODE_WARDROBE {
+                resync_tabs = true;
                 IN_WARDROBE.store(true, Ordering::Release);
                 CUR_TAB.store(0, Ordering::Release);
                 leave_am_tab(true);
             } else if count == 2 && elems[0] == NODE_WARDROBE && elems[1] == TXT_TAB_AM {
                 let last_sw = LAST_TAB_SWITCH_MS.load(Ordering::Acquire);
-                if show && IN_WARDROBE.load(Ordering::Acquire) && now.saturating_sub(last_sw) <= 200 {
+                if show && IN_WARDROBE.load(Ordering::Acquire) && now.saturating_sub(last_sw) <= 250 {
+                    refresh_live_tab_indices();
                     let am_idx = AM_TAB_IDX.load(Ordering::Acquire);
                     if am_idx != u32::MAX {
                         CUR_TAB.store(am_idx, Ordering::Release);
@@ -661,17 +992,23 @@ mod runtime {
                 }
             } else if count >= 2 && elems[0] == NODE_WARDROBE && elems[1] != TXT_TAB_AM {
                 let last_sw = LAST_TAB_SWITCH_MS.load(Ordering::Acquire);
-                if count >= 3 || now.saturating_sub(last_sw) <= 200 {
+                if count >= 3 || now.saturating_sub(last_sw) <= 250 {
                     leave_am_tab(true);
                 }
             }
-        } else if IN_WARDROBE.swap(false, Ordering::AcqRel) {
+        } else if !ON_AM_TAB.load(Ordering::Acquire) && IN_WARDROBE.swap(false, Ordering::AcqRel) {
             leave_am_tab(false);
         }
 
         let orig: extern "win64" fn(u32, usize, u32) -> usize =
             core::mem::transmute(ORIG_CAT_SUBCATS.load(Ordering::Acquire));
-        orig(catalog, path_arr, flags)
+        let ret = orig(catalog, path_arr, flags);
+        if resync_tabs {
+            // Re-sync live `AM_TAB_IDX` & `TOTAL_TABS` AFTER chained external mods (`vi_body` /
+            // `undress-wardrobe`) finish appending their own tabs (`Body Studio`, `Mandy and Vicki`)!
+            refresh_live_tab_indices();
+        }
+        ret
     }
 
     #[inline]
@@ -697,6 +1034,7 @@ mod runtime {
         if channel == CHAN_SHOP_MENU && ENABLED.load(Ordering::Acquire) && valid_ptr(ev_ptr as usize)
         {
             if let Some(ev) = rd::<[u32; 6]>(ev_ptr as usize) {
+                let now = sys::now_ms();
                 if (ev[0] == EV_ITEM_SELECTED && is_exit_hk(ev[2]))
                     || (matches!(ev[0], EV_SCREEN_HOTKEY | EV_HOTKEY_ACTION)
                         && (is_exit_hk(ev[1]) || is_exit_hk(ev[2])))
@@ -706,6 +1044,8 @@ mod runtime {
                 } else if matches!(ev[0], EV_ITEM_SELECTED | EV_ITEM_FOCUSED)
                     && ev[2] == TAB_GROUP_ID
                 {
+                    LAST_TAB_SWITCH_MS.store(now, Ordering::Release);
+                    refresh_live_tab_indices();
                     let am_idx = AM_TAB_IDX.load(Ordering::Acquire);
                     CUR_TAB.store(ev[1], Ordering::Release);
                     if am_idx != u32::MAX && IN_WARDROBE.load(Ordering::Acquire) {
@@ -717,15 +1057,10 @@ mod runtime {
                         }
                     }
                 } else if matches!(ev[0], EV_TAB_NEXT | EV_TAB_PREV) {
-                    let now = sys::now_ms();
                     LAST_TAB_SWITCH_MS.store(now, Ordering::Release);
+                    refresh_live_tab_indices();
                     let am_idx = AM_TAB_IDX.load(Ordering::Acquire);
-                    let orig = ORIG_KIDS.load(Ordering::Acquire);
-                    let total = if am_idx != u32::MAX && ENTRY_COUNT.load(Ordering::Acquire) > 0 {
-                        am_idx + 1
-                    } else {
-                        orig
-                    };
+                    let total = TOTAL_TABS.load(Ordering::Acquire);
                     let prev = CUR_TAB.load(Ordering::Acquire);
                     if IN_WARDROBE.load(Ordering::Acquire) && total > 1 && prev < total {
                         let next = if ev[0] == EV_TAB_NEXT {
@@ -748,11 +1083,7 @@ mod runtime {
                             if ev[1] < count {
                                 FOCUSED_IDX.store(ev[1], Ordering::Release);
                                 PREVIEW_DIRTY.store(true, Ordering::Release);
-                                post_command(
-                                    CMD_PREVIEW,
-                                    ev[1],
-                                    sys::now_ms().saturating_add(140),
-                                );
+                                post_command(CMD_PREVIEW, ev[1], now.saturating_add(140));
                             }
                         }
                         EV_ITEM_SELECTED if is_back_or_exit_hk(ev[2]) => {
@@ -765,8 +1096,12 @@ mod runtime {
                                 FOCUSED_IDX.load(Ordering::Acquire)
                             };
                             if idx < count {
-                                PREVIEW_DIRTY.store(false, Ordering::Release);
-                                post_command(CMD_COMMIT, idx, sys::now_ms());
+                                // Debounce: GTA VI emits both `EV_ITEM_SELECTED` and `EV_SCREEN_HOTKEY(Select)`.
+                                if now.saturating_sub(LAST_SELECT_MS.load(Ordering::Acquire)) >= 160 {
+                                    LAST_SELECT_MS.store(now, Ordering::Release);
+                                    PREVIEW_DIRTY.store(false, Ordering::Release);
+                                    post_command(CMD_COMMIT, idx, now);
+                                }
                                 // Swallow so the wardrobe stays on our tab instead of drilling into borrowed refs.
                                 return;
                             }
@@ -776,8 +1111,11 @@ mod runtime {
                         {
                             let idx = FOCUSED_IDX.load(Ordering::Acquire);
                             if idx < count {
-                                PREVIEW_DIRTY.store(false, Ordering::Release);
-                                post_command(CMD_COMMIT, idx, sys::now_ms());
+                                if now.saturating_sub(LAST_SELECT_MS.load(Ordering::Acquire)) >= 160 {
+                                    LAST_SELECT_MS.store(now, Ordering::Release);
+                                    PREVIEW_DIRTY.store(false, Ordering::Release);
+                                    post_command(CMD_COMMIT, idx, now);
+                                }
                                 return;
                             }
                         }
@@ -806,77 +1144,96 @@ mod runtime {
             return;
         }
 
-        // Check all 3 prologues BEFORE touching any memory so we never partially hook or
-        // collide with `bbc-mods` (`undress-wardrobe` / `vi_body`) or `Extended Shops`.
-        let subcats_patched = unsafe {
-            hooks::is_prologue_patched(base, size, RVA_CAT_SUBCATS, PROLOGUE_CAT_SUBCATS)
+        // Pre-verify ALL 3 sites are either pristine OR valid `E9`/`FF 25` hooks BEFORE patching
+        // any byte so we never leave a partial hook set on an unknown game binary.
+        let check_site = |rva: u32, expected: &[u8]| -> EntryKind {
+            let need = expected.len().max(14);
+            if (rva as usize).saturating_add(need) > size {
+                return EntryKind::Mismatch;
+            }
+            let target = base + rva as usize;
+            // SAFETY: checked within `[base..base + size]`.
+            let cur = unsafe { core::slice::from_raw_parts(target as *const u8, need) };
+            classify_entry_bytes(cur, expected, target)
         };
-        let push_patched = unsafe {
-            hooks::is_prologue_patched(base, size, RVA_UI_PUSH_EVENT, PROLOGUE_UI_PUSH_EVENT)
-        };
-        let text_patched = unsafe {
-            hooks::is_prologue_patched(base, size, RVA_TEXT_LOOKUP, PROLOGUE_TEXT_LOOKUP)
-        };
-        if subcats_patched || push_patched || text_patched {
+
+        let k_text = check_site(RVA_TEXT_LOOKUP, PROLOGUE_TEXT_LOOKUP);
+        let k_push = check_site(RVA_UI_PUSH_EVENT, PROLOGUE_UI_PUSH_EVENT);
+        let k_sub = check_site(RVA_CAT_SUBCATS, PROLOGUE_CAT_SUBCATS);
+
+        let any_external = matches!(k_text, EntryKind::ChainedE9(_) | EntryKind::ChainedFf25(_))
+            || matches!(k_push, EntryKind::ChainedE9(_) | EntryKind::ChainedFf25(_))
+            || matches!(k_sub, EntryKind::ChainedE9(_) | EntryKind::ChainedFf25(_));
+        if any_external {
             EXTERNAL_MOD.store(true, Ordering::Release);
+        }
+
+        if matches!(k_text, EntryKind::Mismatch)
+            || matches!(k_push, EntryKind::Mismatch)
+            || matches!(k_sub, EntryKind::Mismatch)
+        {
             viper::log!(
-                "wardrobe_native: external wardrobe/shop mod detected (subcats={subcats_patched}, push={push_patched}, text={text_patched}) — yielding cleanly with zero conflict"
+                "wardrobe_native: unsupported entry bytes (text={k_text:?}, push={k_push:?}, subcats={k_sub:?}) — skipping safely"
             );
             return;
         }
 
-        TEXT_HELPER_ADDR.store(base + RVA_TEXT_LOOKUP_HELPER, Ordering::Release);
-        TEXT_RESUME_ADDR.store(base + RVA_TEXT_LOOKUP_RESUME, Ordering::Release);
-
-        // SAFETY: all 3 prologues are byte-verified against GTA VI 1.0.2.1.
-        let r_text = unsafe {
-            hooks::detour_prologue(
+        // SAFETY: all 3 sites passed strict prologue / `E9` / `FF 25` verification above.
+        let m_text = match unsafe {
+            detour_or_chain(
                 base,
                 size,
                 RVA_TEXT_LOOKUP,
                 PROLOGUE_TEXT_LOOKUP,
-                text_lookup_wrapper as *const c_void,
-                None,
+                hook_text_lookup as *const () as usize,
+                &ORIG_TEXT_LOOKUP,
             )
+        } {
+            Ok(m) => m,
+            Err(e) => {
+                viper::log!("wardrobe_native: text_lookup hook failed: {e}");
+                return;
+            }
         };
-        if !matches!(r_text, Ok(Some(_))) {
-            viper::log!("wardrobe_native: text_lookup hook skipped: {r_text:?}");
-            return;
-        }
 
-        let r_push = unsafe {
-            hooks::detour_prologue(
+        let m_push = match unsafe {
+            detour_or_chain(
                 base,
                 size,
                 RVA_UI_PUSH_EVENT,
                 PROLOGUE_UI_PUSH_EVENT,
-                hook_ui_push_event as *const c_void,
-                Some(&ORIG_UI_PUSH_EVENT),
+                hook_ui_push_event as *const () as usize,
+                &ORIG_UI_PUSH_EVENT,
             )
+        } {
+            Ok(m) => m,
+            Err(e) => {
+                viper::log!("wardrobe_native: ui_push_event hook failed: {e}");
+                return;
+            }
         };
-        if !matches!(r_push, Ok(Some(_))) {
-            viper::log!("wardrobe_native: ui_push_event hook skipped: {r_push:?}");
-            return;
-        }
 
-        let r_sub = unsafe {
-            hooks::detour_prologue(
+        let m_sub = match unsafe {
+            detour_or_chain(
                 base,
                 size,
                 RVA_CAT_SUBCATS,
                 PROLOGUE_CAT_SUBCATS,
-                hook_cat_subcats as *const c_void,
-                Some(&ORIG_CAT_SUBCATS),
+                hook_cat_subcats as *const () as usize,
+                &ORIG_CAT_SUBCATS,
             )
+        } {
+            Ok(m) => m,
+            Err(e) => {
+                viper::log!("wardrobe_native: cat_subcats hook failed: {e}");
+                return;
+            }
         };
-        if !matches!(r_sub, Ok(Some(_))) {
-            viper::log!("wardrobe_native: cat_subcats hook skipped: {r_sub:?}");
-            return;
-        }
 
+        CHAINED.store(any_external, Ordering::Release);
         INSTALLED.store(true, Ordering::Release);
         viper::log!(
-            "wardrobe_native: safehouse Wardrobe integration active (tab=0x{TXT_TAB_AM:08X}, enabled={enabled})"
+            "wardrobe_native: safehouse Wardrobe integration active (tab=0x{TXT_TAB_AM:08X}, text={m_text}, push={m_push}, subcats={m_sub}, external_coexist={any_external}, enabled={enabled})"
         );
     }
 }
@@ -891,7 +1248,7 @@ mod runtime {
     }
 }
 
-/// Installs the native safehouse wardrobe hooks (yields cleanly if `bbc-mods` / Extended Shops already hooked them).
+/// Installs (or cleanly chains alongside `bbc-mods` / Extended Shops) the native safehouse wardrobe hooks.
 pub fn install(enabled: bool) {
     runtime::install(enabled);
 }
@@ -907,12 +1264,71 @@ mod tests {
         // Must never overlap `bbc-mods` (`0xBEBE_xxxx`).
         assert_ne!(TXT_TAB_AM & 0xFFFF_0000, 0xBEBE_0000);
         assert_eq!(TXT_TAB_AM & TXT_NAMESPACE_MASK, TXT_TAB_AM);
-        assert_eq!((TXT_ITEM_BASE + MAX_ENTRIES as u32 - 1) & TXT_NAMESPACE_MASK, TXT_TAB_AM);
+        assert_eq!(
+            (TXT_ITEM_BASE + MAX_ENTRIES as u32 - 1) & TXT_NAMESPACE_MASK,
+            TXT_TAB_AM
+        );
     }
 
     #[test]
-    fn label_table_and_pending_command_round_trip() {
+    fn classify_entry_bytes_handles_fresh_e9_ff25_and_mismatch() {
+        let target: usize = 0x1_4375_D280;
+        let expected: [u8; 12] = [0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x45, 0x31, 0xC9, 0x31, 0xF6];
+
+        // 1. Pristine stock bytes -> Fresh
+        let mut buf = [0u8; 16];
+        buf[..12].copy_from_slice(&expected);
+        assert_eq!(classify_entry_bytes(&buf, &expected, target), EntryKind::Fresh);
+
+        // 2. Existing 5-byte `E9 rel32` (bbc-mods / vi_body / MinHook) -> ChainedE9(prev_dest)
+        let prev_dest: usize = target + 0x12_3450;
+        let e9 = encode_e9(target, prev_dest).expect("in rel32 range");
+        let mut e9_buf = [0xCCu8; 16];
+        e9_buf[..5].copy_from_slice(&e9);
+        assert_eq!(
+            classify_entry_bytes(&e9_buf, &expected, target),
+            EntryKind::ChainedE9(prev_dest)
+        );
+
+        // Negative displacement (relay allocated below image base)
+        let prev_lo: usize = target - 0x40_0000;
+        let e9_lo = encode_e9(target, prev_lo).expect("negative rel32 in range");
+        e9_buf[..5].copy_from_slice(&e9_lo);
+        assert_eq!(
+            classify_entry_bytes(&e9_buf, &expected, target),
+            EntryKind::ChainedE9(prev_lo)
+        );
+
+        // 3. Existing 14-byte `FF 25 abs64` -> ChainedFf25(prev_dest)
+        let abs_dest: usize = 0x7FF8_1234_5678;
+        let ff25 = encode_ff25(abs_dest);
+        let mut ff_buf = [0x90u8; 16];
+        ff_buf[..14].copy_from_slice(&ff25);
+        assert_eq!(
+            classify_entry_bytes(&ff_buf, &expected, target),
+            EntryKind::ChainedFf25(abs_dest)
+        );
+
+        // 4. Unknown bytes -> Mismatch
+        let garbage = [0x48u8; 16];
+        assert_eq!(
+            classify_entry_bytes(&garbage, &expected, target),
+            EntryKind::Mismatch
+        );
+    }
+
+    #[test]
+    fn label_table_strips_scaleform_tags_and_pending_command_round_trip() {
+        assert_eq!(format_row_label("Hair", "<Body> & Style"), "Hair: Body & Style");
         let entries = vec![
+            NativeEntry::ShaveBodyHair {
+                label: format_row_label("Body Hair", "Shave / Remove All"),
+            },
+            NativeEntry::CycleKind {
+                label: format_row_label("Genital Hair", "Next Style"),
+                kind_hash: 0x8C8F_5410,
+                cycle_variants: false,
+            },
             NativeEntry::Preset {
                 label: format_row_label("Preset", "Beach Look"),
                 path: String::from("Beach Look"),
@@ -923,20 +1339,25 @@ mod tests {
                 item: Item { hash: 0x1234_5678, variant: 0x9ABC_DEF0 },
             },
         ];
+        assert!(!entries[0].preview_on_hover());
+        assert!(!entries[1].preview_on_hover());
+        assert!(entries[2].preview_on_hover());
+        assert!(entries[3].preview_on_hover());
+
         sync_entries(&entries);
 
         let tab_ptr = lookup_local_label(TXT_TAB_AM);
         assert!(!tab_ptr.is_null());
-        let row0_ptr = lookup_local_label(TXT_ITEM_BASE);
-        assert!(!row0_ptr.is_null());
-        let row1_ptr = lookup_local_label(TXT_ITEM_BASE + 1);
-        assert!(!row1_ptr.is_null());
+        for i in 0..entries.len() as u32 {
+            assert!(!lookup_local_label(TXT_ITEM_BASE + i).is_null());
+        }
         assert!(lookup_local_label(0xBEBE_3000).is_null());
+        assert!(lookup_local_label(0xBEBE_6000).is_null());
 
-        post_command(CMD_PREVIEW, 1, 500);
+        post_command(CMD_PREVIEW, 2, 500);
         assert!(has_pending());
         assert_eq!(poll_command(400), None);
-        assert_eq!(poll_command(500), Some(PendingCommand::Preview(1)));
+        assert_eq!(poll_command(500), Some(PendingCommand::Preview(2)));
         assert!(!has_pending());
     }
 }

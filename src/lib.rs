@@ -597,6 +597,9 @@ struct Job {
     what: String,
     /// The preset being put on (its path), noted as the character's current preset once on.
     preset: Option<String>,
+    /// Background auto-reapply jobs (e.g. body/genital hair or anchor maintenance) log cleanly
+    /// without spamming repeated HUD banners.
+    silent: bool,
 }
 
 #[derive(Clone)]
@@ -810,6 +813,15 @@ struct Wardrobe {
     native_preview_base: Option<(ScriptHandle, Vec<Item>)>,
     /// Last active player model hash synced to `wardrobe_native`.
     native_last_model: u64,
+    /// Moved-from-body kind hashes listed on the open `MOVED_FROM_BODY` page.
+    moved_kinds: Vec<u32>,
+    /// Last time a background body/genital hair or anchor toast was shown on the HUD (ms),
+    /// preventing repeated banner spam when external mods / wardrobe touch outfits.
+    last_bg_toast_ms: u64,
+    /// Backoff tracking for `try_restore_body_hair` so a game-refused strip never loops every 5s.
+    hair_retry_sig: u64,
+    hair_retry_count: u8,
+    hair_backoff_until_ms: u64,
 }
 
 /// A section of the lists that is open in the menu.
@@ -876,6 +888,7 @@ const BODY_SLIDERS: u32 = 24;
 const SLIDER_PRESETS: u32 = 25;
 const SLIDER_CAT: u32 = 26;
 const SLIDER_EDIT: u32 = 27;
+const MOVED_FROM_BODY: u32 = 28;
 const TREE_END: u32 = 120;
 
 /// What a row of the menu tree does.
@@ -904,7 +917,9 @@ enum Go {
     BodyAll,
     BodyShape,
     BodySliders,
+    ShaveBodyHair,
     ClearBodyHair,
+    MovedFromBody,
     Random,
     People,
     Animals,
@@ -957,7 +972,9 @@ const BODY_ROWS: Branch = &[
     (Go::BodySliders, "Body sliders (Beta)", "36 real-time continuous native body sliders + CBBE-compatible starter presets. Smooth Left/Right adjustment with zero outfit rebuild; automatically yields if vi_body / CBBE is installed."),
     (Go::OwnBody, "Parts that fit", "Only the kinds of body parts this body has now, and only those made for a man or a woman, whichever you are."),
     (Go::BodyAll, "All body parts", "Every body part in the game (head, hair, skin, makeup, tattoos, marks). Parts made for another body may look wrong or not show."),
+    (Go::ShaveBodyHair, "Shave / remove genital & body hair", "Removes genital & body hair immediately and persists shaved state across clothing edits, native Wardrobe, bbc-mods Naked, saves, and character switches."),
     (Go::ClearBodyHair, "Reset saved body & genital hair", "Clears this character's auto-persisted body/genital hair overrides (re-applied across startup, save loads, and character switches) so game defaults take over again."),
+    (Go::MovedFromBody, "Moved from the body", "View and revert any body parts previously moved to Clothes via 'This is clothes' (stored in custom_names.txt), either one by one or all at once."),
 ];
 const NPC_ROWS: Branch = &[
     (Go::Random, "Random", "Become anyone: a random person, animal or other model."),
@@ -976,10 +993,11 @@ const SETTINGS_ROWS: Branch = &[
     (Go::CyclePresetMode, "Preset & persist mode", "Cycles Full / Clothing Only / Body Only. Full: clothes + body. Clothing Only: clothes/accessories only (keeps hair/skin/body/tattoos). Body Only: persists body parts, morphs & body/genital hair while leaving clothes free for the regular wardrobe."),
     (Go::ToggleKeepLowerDetails, "Keep lower-body details under clothes", "On: stops tights, stockings, underwear, and bottoms from hiding lower-body details (genitals, genital hair, body hair, and female pelvis region 251). Off: game default."),
     (Go::ToggleNoTightsCull, "No body culling under tights & socks", "On: clears lower-body and toenail hide masks on tights, leggings, socks, underwear, and lingerie so bare legs/skin stay full underneath (may clip on thick opaque leggings/socks). Off: game default."),
-    (Go::ToggleNativeWardrobe, "Native Wardrobe integration (Beta)", "On: adds an 'Appearance Menu' tab inside Jason & Lucia's safehouse Wardrobe with your saved presets, Favorites, and NPC outfits. Automatically yields if bbc-mods / Extended Shops is installed."),
+    (Go::ToggleNativeWardrobe, "Native Wardrobe integration (Beta)", "On: adds an 'Appearance Menu' tab inside Jason & Lucia's safehouse Wardrobe with body/genital hair controls, non-conflicting body parts & variants, saved presets, Favorites, and NPC outfits. Chains safely alongside bbc-mods (Body Studio / Mandy & Vicki / Naked)."),
     (Go::CycleCbbeCompat, "CBBE / External Body Mod compat", "Auto: detects vi_body / CBBE / VISF and yields body morphs & base body meshes cleanly with zero hook conflicts. On: always protect external body meshes/morphs. Off: Appearance Menu owns Body Sliders."),
     (Go::ToggleKeepAnchor, "Keep anchor accessory (anti-reset)", "On: whenever an outfit or bbc-mods Naked wardrobe option leaves 0 wearable items, keeps 1 tiny unobtrusive accessory (preferring bbc-mods-safe ear/body studs & anklets when bbc-mods is active) so GTA VI never forces blue jeans + tank top."),
     (Go::TogglePersistBodyHair, "Persist body & genital hair", "On: automatically keeps your chosen body & genital hair (all 10 kinds, including shaved/removed) across startup, save loads, character switches, wardrobe edits, cutscenes, and bbc-mods Naked — without touching clothes or CBBE meshes."),
+    (Go::MovedFromBody, "Revert moved-from-body pieces", "View and move any 'Moved from the body' pieces (from custom_names.txt) back into the Body editor."),
     (Go::Rescan, "Debug: rescan NPC clothes", "Not needed to play. Looks for NPC clothes again after a game update. It explains itself and asks first; choose it again to stop."),
 ];
 
@@ -1475,12 +1493,18 @@ impl Wardrobe {
         for p in self.pieces.iter_mut() {
             let found = kinds::find(p.kind_hash);
             let is_body_shape = found.is_some_and(|(_, at)| under(at, BODY_SHAPE));
-            // Built-in Body shape morph kinds are immune to legacy/stale custom_names.txt
-            // `|clothes` or custom-name overrides so they can never be hidden from Body shape.
+            let is_body_hair = body_hair::is_body_hair_kind(p.kind_hash);
+            // Built-in Body shape morph kinds and all 10 body/genital hair kinds are immune to
+            // legacy/stale custom_names.txt `|clothes` overrides so they can never be hidden from
+            // Body shape or trapped as "Extras / Moved from the body" (`body = false`).
             let label = (!is_body_shape).then(|| self.labels.get(&p.kind_hash)).flatten();
             let custom = label.map(|l| l.0.as_str()).filter(|n| !n.is_empty());
             let mut place = String::new();
             if is_body_shape {
+                p.body = true;
+                p.slot = Slot::Body;
+                place = found.map_or(String::new(), |f| f.1.to_string());
+            } else if is_body_hair {
                 p.body = true;
                 p.slot = Slot::Body;
                 place = found.map_or(String::new(), |f| f.1.to_string());
@@ -1719,8 +1743,12 @@ impl Wardrobe {
                     Go::ToggleNoTightsCull => Row::toggle(label, self.details.no_tights_cull),
                     Go::ToggleNativeWardrobe => {
                         let row = Row::toggle(label, self.sliders.native_wardrobe);
-                        if wardrobe_native::external_wardrobe_detected() {
-                            row.detail("External mod detected")
+                        if wardrobe_native::is_installed() && wardrobe_native::is_chained() {
+                            row.detail("Active (chained)")
+                        } else if wardrobe_native::external_wardrobe_detected()
+                            && !wardrobe_native::is_installed()
+                        {
+                            row.detail("External mod")
                         } else {
                             row
                         }
@@ -1744,10 +1772,20 @@ impl Wardrobe {
                             row
                         }
                     }
-                    Go::Target | Go::Back | Go::OwnSet | Go::Me | Go::Random | Go::Rescan => Row::action(label),
+                    Go::Target | Go::Back | Go::OwnSet | Go::Me | Go::Random | Go::Rescan | Go::ShaveBodyHair => Row::action(label),
                     Go::ClearBodyHair => {
                         let n = self.body_hair.count(self.fav_model);
                         Row::action(label).detail(if n == 0 { String::from("none") } else { format!("{n} saved") })
+                    }
+                    Go::MovedFromBody => {
+                        let n = self.moved_from_body_count();
+                        Row::submenu(label).detail(if n == 0 {
+                            String::from("none")
+                        } else if n == 1 {
+                            String::from("1 kind")
+                        } else {
+                            format!("{n} kinds")
+                        })
                     }
                     Go::Sets => Row::submenu(label).detail(format!("{}", self.sets.len())),
                     _ => Row::submenu(label),
@@ -1831,11 +1869,21 @@ impl Wardrobe {
             Go::BodyAll => menu.push(self.tree_page(g, Group::Body, "", 0, "Body parts")),
             Go::BodyShape => menu.push(self.tree_page(g, Group::BodyShape, BODY_SHAPE, 0, BODY_SHAPE)),
             Go::BodySliders => menu.push(self.body_sliders_page(g)),
+            Go::ShaveBodyHair => {
+                self.shave_body_and_genital_hair(g);
+                if let Some(p) = menu.page_mut() {
+                    p.set_rows(self.branch_page(BODY_MENU, "Body editor").rows);
+                }
+            }
             Go::ClearBodyHair => {
                 self.clear_saved_body_hair(g);
                 if let Some(p) = menu.page_mut() {
                     p.set_rows(self.branch_page(BODY_MENU, "Body editor").rows);
                 }
+            }
+            Go::MovedFromBody => {
+                let p = self.moved_from_body_page();
+                menu.push(p);
             }
             Go::Random => {
                 self.list_npcs(g);
@@ -2369,7 +2417,7 @@ impl Wardrobe {
         self.body_items = worn.iter().copied().filter(|i| !is_clothes(i)).collect();
         worn.retain(is_clothes);
         self.worn = worn;
-        Ok(self
+        let mut rows: Vec<Row> = self
             .worn
             .iter()
             .map(|i| {
@@ -2378,12 +2426,21 @@ impl Wardrobe {
                     .detail(leaf(p.kind))
                     .description(format!("Take it off. ID {:08X} {:08X}", i.hash, i.variant))
             })
-            .chain(core::iter::once(
-                Row::submenu("Body editor")
-                    .detail(format!("{} parts", self.body_items.len()))
-                    .description("Opens the body editor, the same one as in the main menu: hair, skin, shape and the rest."),
-            ))
-            .collect())
+            .collect();
+        rows.push(
+            Row::submenu("Body editor")
+                .detail(format!("{} parts", self.body_items.len()))
+                .description("Opens the body editor, the same one as in the main menu: hair, skin, shape and the rest."),
+        );
+        let moved_n = self.moved_from_body_count();
+        if moved_n > 0 {
+            rows.push(
+                Row::submenu("Revert moved-from-body pieces")
+                    .detail(if moved_n == 1 { String::from("1 kind") } else { format!("{moved_n} kinds") })
+                    .description("Restore pieces previously moved from Body to Clothes (custom_names.txt) back to their original Body categories."),
+            );
+        }
+        Ok(rows)
     }
 
     fn body_label(&self, i: &Item) -> String {
@@ -2421,6 +2478,7 @@ impl Wardrobe {
         let i = self.body_items.get(self.body_open)?;
         let known = self.by_hash.get(&i.hash).map(|&k| &self.pieces[k]);
         let is_shape = known.is_some_and(|p| is_body_shape_kind(p.kind_hash));
+        let is_hair = known.is_some_and(|p| body_hair::is_body_hair_kind(p.kind_hash));
         let fav = self.favorites.is_favorite(self.fav_model, i.hash);
         let others = self.same_kind(i).0.len();
         let styles = known.map_or(0, |p| p.variants.len());
@@ -2434,7 +2492,9 @@ impl Wardrobe {
         ];
         if !is_shape {
             rows.push(Row::action("Set custom name...").description("Your own name for this kind of part, used in all lists. Leave it empty to get the usual name back."));
-            rows.push(Row::action("This is clothes").description("If this is really clothing: moves every piece of this kind from the body to the clothes."));
+            if !is_hair {
+                rows.push(Row::action("This is clothes").description("If this is really clothing: moves every piece of this kind from the body to the clothes."));
+            }
         }
         Some(page(BODY_PIECE, self.body_label(i), rows))
     }
@@ -2447,7 +2507,7 @@ impl Wardrobe {
         let id = self.next_id;
         let items = base.iter().copied().filter(|i| i.hash != item.hash).collect();
         self.preview = Some(Preview { who, base, list: Vec::new(), pos: 0, id });
-        if let Err(e) = self.dress(g, Job { who, items, what: "Hidden for a moment".into(), preset: None }) {
+        if let Err(e) = self.dress(g, Job { who, items, what: "Hidden for a moment".into(), preset: None, silent: false }) {
             self.preview = None;
             return Err(e);
         }
@@ -2544,7 +2604,7 @@ impl Wardrobe {
             }
             (_, Some(k)) => {
                 let kind = self.pieces[k].kind_hash;
-                if is_body_shape_kind(kind) {
+                if is_body_shape_kind(kind) || body_hair::is_body_hair_kind(kind) {
                     return Ok(());
                 }
                 self.labels.entry(kind).or_default().1 = true;
@@ -2741,7 +2801,7 @@ impl Wardrobe {
         if fast::is_loaded(ready.outfit) {
             return self.show(g, job, ready, asked);
         }
-        self.busy = Some(Job { who: job.who, items: ready.items.clone(), what: job.what.clone(), preset: job.preset.clone() });
+        self.busy = Some(Job { who: job.who, items: ready.items.clone(), what: job.what.clone(), preset: job.preset.clone(), silent: job.silent });
         let id = self.job;
         let this = self.this.clone();
         let o = ready.outfit;
@@ -2784,7 +2844,8 @@ impl Wardrobe {
         if let Some(path) = job.preset.as_deref() {
             self.note_applied(g, job.who, path, &ready.items);
         }
-        let sent = Job { who: job.who, items: ready.items.clone(), what: job.what, preset: None };
+        let silent = job.silent;
+        let sent = Job { who: job.who, items: ready.items.clone(), what: job.what, preset: None, silent };
         let early = self.last.as_ref().is_some_and(|(_, until)| g.now_ms() + SETTLE_MS < until + SHOW_MS);
         self.busy = None;
         let id = self.job;
@@ -2796,19 +2857,43 @@ impl Wardrobe {
         let outfit = ready.outfit;
         g.when(SHOW_MS, shown, move |g, ok| {
             let Some(this) = this.upgrade() else { return Ok(()) };
-            let Ok(w) = this.try_borrow() else { return Ok(()) };
+            let Ok(mut w) = this.try_borrow_mut() else { return Ok(()) };
             if w.job != id {
                 return Ok(());
             }
-            if skipped == 0 {
-                say(g, &what);
-            } else {
-                say(g, &format!("{what} ({skipped} pieces don't fit)"));
+            if !silent {
+                if skipped == 0 {
+                    say(g, &what);
+                } else {
+                    say(g, &format!("{what} ({skipped} pieces don't fit)"));
+                }
             }
             if !ok {
                 viper::log!("appearance: {what}: not shown yet");
                 if let Some(p) = g.ped_from_handle(who) {
                     fast::log_difference(g, &p, &check_log);
+                    // Record pieces that `outfit.add` accepted yet GTA VI silently dropped during
+                    // apply so pinned presets never infinite-loop every 6 seconds trying to re-apply them!
+                    if let Ok(live_o) = Outfit::of(g, &p) {
+                        let live_items = live_o.items(g);
+                        live_o.release(g);
+                        let dropped: Vec<Item> = check_log
+                            .iter()
+                            .copied()
+                            .filter(|want| !live_items.contains(want))
+                            .collect();
+                        if !dropped.is_empty() {
+                            if let Some(entry) = w.refused.iter_mut().find(|r| r.0 == who) {
+                                for it in dropped {
+                                    if !entry.1.contains(&it) {
+                                        entry.1.push(it);
+                                    }
+                                }
+                            } else {
+                                w.refused.push((who, dropped));
+                            }
+                        }
+                    }
                 }
                 if early {
                     fast::apply(outfit, who);
@@ -2907,12 +2992,12 @@ impl Wardrobe {
 
     /// Dresses the player for good (ends a preview) after a player edit. Says so if it can't.
     fn change(&mut self, g: &Game<'_>, who: ScriptHandle, old: &[Item], items: Vec<Item>, what: String) -> bool {
-        self.change_to_with_record(g, who, old, items, what, None, true)
+        self.change_to_with_record(g, who, old, items, what, None, true, false)
     }
 
     /// [`Self::change`] that puts on a preset (`path`): noted as the current preset once on.
     fn change_to(&mut self, g: &Game<'_>, who: ScriptHandle, old: &[Item], items: Vec<Item>, what: String, preset: Option<String>) -> bool {
-        self.change_to_with_record(g, who, old, items, what, preset, false)
+        self.change_to_with_record(g, who, old, items, what, preset, false, false)
     }
 
     /// Background/preset restore path: dresses `who` without treating the diff as a manual body-hair edit.
@@ -2925,7 +3010,21 @@ impl Wardrobe {
         what: String,
         preset: Option<String>,
     ) -> bool {
-        self.change_to_with_record(g, who, old, items, what, preset, false)
+        self.change_to_with_record(g, who, old, items, what, preset, false, false)
+    }
+
+    /// Silent background maintenance restore (e.g. body/genital hair or anchor enforcement):
+    /// logs cleanly without spamming repeated HUD banners.
+    pub(crate) fn change_from_restore_silent(
+        &mut self,
+        g: &Game<'_>,
+        who: ScriptHandle,
+        old: &[Item],
+        items: Vec<Item>,
+        what: String,
+        preset: Option<String>,
+    ) -> bool {
+        self.change_to_with_record(g, who, old, items, what, preset, false, true)
     }
 
     fn change_to_with_record(
@@ -2937,6 +3036,7 @@ impl Wardrobe {
         what: String,
         preset: Option<String>,
         record_hair: bool,
+        silent: bool,
     ) -> bool {
         if record_hair {
             self.record_body_hair_edit(g, who, old, &items);
@@ -2948,10 +3048,12 @@ impl Wardrobe {
         self.forget_next(g);
         self.preview = None;
         let preset = preset.filter(|p| !p.is_empty());
-        match self.dress(g, Job { who, items, what, preset }) {
+        match self.dress(g, Job { who, items, what, preset, silent }) {
             Ok(()) => true,
             Err(e) => {
-                say(g, &format!("Can't do this: {e}"));
+                if !silent {
+                    say(g, &format!("Can't do this: {e}"));
+                }
                 false
             }
         }
@@ -3104,7 +3206,7 @@ impl Wardrobe {
         let Some(p) = self.preview.as_mut() else { return false };
         p.id = id;
         let (who, base, c) = (p.who, p.base.clone(), p.list[p.pos]);
-        let job = Job { who, items: self.with(&base, c), what: format!("Preview: {}", self.label(c)), preset: None };
+        let job = Job { who, items: self.with(&base, c), what: format!("Preview: {}", self.label(c)), preset: None, silent: false };
         if let Err(e) = self.dress(g, job) {
             self.preview = None;
             say(g, &format!("Can't do this: {e}"));
@@ -3708,7 +3810,7 @@ impl Wardrobe {
     fn end_preview(&mut self, g: &Game<'_>, why: &str) {
         self.forget_next(g);
         let Some(p) = self.preview.take() else { return };
-        if let Err(e) = self.dress(g, Job { who: p.who, items: p.base, what: why.to_string(), preset: None }) {
+        if let Err(e) = self.dress(g, Job { who: p.who, items: p.base, what: why.to_string(), preset: None, silent: false }) {
             say(g, &format!("{why}, but your clothes can't be put back: {e}"));
         }
     }
@@ -4161,6 +4263,141 @@ impl Wardrobe {
         } else {
             say(g, "No saved body & genital hair for this character");
         }
+    }
+
+    /// Shaves / removes both genital hair (`0x8C8F_5410`) and body hair (`0xA228_CC57`, including
+    /// Lucia's `0x1058_A252` pubic hair) immediately and persists `Removed` in `body_hair.txt`.
+    fn shave_body_and_genital_hair(&mut self, g: &Game<'_>) {
+        let model = self.subject_model(g);
+        if model == 0 {
+            return;
+        }
+        self.read_body_hair(g);
+        if self.body_hair.set_shaved_genital_and_body(model) {
+            self.write_body_hair(g);
+        }
+        self.hair_retry_sig = 0;
+        self.hair_retry_count = 0;
+        self.hair_backoff_until_ms = 0;
+        if let Ok((who, now)) = self.current(g) {
+            let saved = self.body_hair.get(model).cloned().unwrap_or_default();
+            if let Some(target) =
+                body_hair::apply_to_items(&now, &saved, |h| self.piece_kind_of(h), &[])
+            {
+                let _ = self.change_to_with_record(
+                    g,
+                    who,
+                    &now,
+                    target,
+                    String::from("Shaved genital & body hair (persisted)"),
+                    None,
+                    false,
+                    false,
+                );
+                return;
+            }
+        }
+        say(g, "Genital & body hair shaved (persisted)");
+    }
+
+    /// Number of kinds currently marked `|clothes` (`Moved from the body`) in `custom_names.txt`.
+    fn moved_from_body_count(&self) -> usize {
+        self.labels.values().filter(|l| l.1).count()
+    }
+
+    /// Builds the `Moved from the body` management page allowing one-click restore of all moved
+    /// kinds or reverting individual kinds back to their original Body categories.
+    fn moved_from_body_page(&mut self) -> Page {
+        self.moved_kinds = self
+            .labels
+            .iter()
+            .filter(|(_, l)| l.1)
+            .map(|(&k, _)| k)
+            .collect();
+        let mut rows: Vec<Row> = Vec::new();
+        if self.moved_kinds.is_empty() {
+            rows.push(
+                Row::action("No moved-from-body kinds in custom_names.txt")
+                    .description("All body parts are already in their original Body categories."),
+            );
+        } else {
+            let n = self.moved_kinds.len();
+            rows.push(
+                Row::action(format!("Restore ALL ({n}) back to Body"))
+                    .detail("one click")
+                    .description("Clears every '|clothes' override in custom_names.txt and refreshes the catalog so all moved pieces return to Body."),
+            );
+            for &kind in &self.moved_kinds {
+                let orig_name = kinds::find(kind)
+                    .map(|(_, at)| at)
+                    .unwrap_or("Original Body category");
+                let custom = self.labels.get(&kind).map(|l| l.0.as_str()).unwrap_or("");
+                let label = if custom.is_empty() {
+                    format!("Revert {orig_name}")
+                } else {
+                    format!("Revert '{custom}' -> {orig_name}")
+                };
+                rows.push(
+                    Row::action(label)
+                        .detail(format!("{kind:08X}"))
+                        .description("Moves this kind back from Clothes ('Extras / Moved from the body') to Body."),
+                );
+            }
+        }
+        page(MOVED_FROM_BODY, "Moved from the body", rows)
+    }
+
+    /// Clears `|clothes` for `kind` in `self.labels` (removing the entry if its custom name is empty).
+    fn clear_moved_flag_for(&mut self, kind: u32) -> bool {
+        let Some(entry) = self.labels.get_mut(&kind) else { return false };
+        if !entry.1 {
+            return false;
+        }
+        entry.1 = false;
+        if entry.0.is_empty() {
+            self.labels.remove(&kind);
+        }
+        true
+    }
+
+    /// Clears `|clothes` for ALL moved kinds in `self.labels`, returning how many were reverted.
+    fn clear_all_moved_flags(&mut self) -> usize {
+        let kinds: Vec<u32> = self
+            .labels
+            .iter()
+            .filter(|(_, l)| l.1)
+            .map(|(&k, _)| k)
+            .collect();
+        let mut count = 0;
+        for k in kinds {
+            if self.clear_moved_flag_for(k) {
+                count += 1;
+            }
+        }
+        count
+    }
+
+    fn revert_moved_kind(&mut self, g: &Game<'_>, kind: u32) {
+        if !self.clear_moved_flag_for(kind) {
+            return;
+        }
+        let _ = self.write_labels(g);
+        self.refresh(g, true);
+        let orig = kinds::find(kind).map(|(_, at)| at).unwrap_or("Body");
+        viper::log!("appearance: reverted moved-from-body kind {kind:08X} back to {orig}");
+        say(g, &format!("Restored {orig} back to Body"));
+    }
+
+    fn revert_all_moved_kinds(&mut self, g: &Game<'_>) {
+        let count = self.clear_all_moved_flags();
+        if count == 0 {
+            say(g, "No moved-from-body kinds to restore");
+            return;
+        }
+        let _ = self.write_labels(g);
+        self.refresh(g, true);
+        viper::log!("appearance: restored {count} moved-from-body kind(s) back to Body");
+        say(g, &format!("Restored {count} moved kind(s) back to Body"));
     }
 
     // --- Target character (`Current Player` / `Jason` / `Lucia`) & protagonist profiles ------
@@ -5126,7 +5363,8 @@ impl Wardrobe {
     // --- Native Safehouse Wardrobe Integration -----------------------------------------------
 
     /// Rebuilds the dynamic `"Appearance Menu"` tab entries inside GTA VI's native safehouse
-    /// wardrobe from saved file presets, launcher presets, character favorites, NPC sets, and Restore.
+    /// wardrobe: Body & Genital Hair controls, non-conflicting Body Parts & Variants cycling,
+    /// saved presets, CBBE-safe Favorites, curated NPC sets, and Restore Original Outfit.
     pub(crate) fn sync_native_wardrobe(&mut self, g: &Game<'_>) {
         let mut entries: Vec<wardrobe_native::NativeEntry> = Vec::new();
         let active_model = g
@@ -5136,8 +5374,54 @@ impl Wardrobe {
             .map(|m| m.hash())
             .unwrap_or(0);
         self.native_last_model = active_model;
+        let cbbe_yielding = self.sliders.cbbe_yielding();
 
-        // 1. Saved file presets (filtered to this character or universal presets).
+        // 1. Body Hair & Genital Hair controls (always available, even with bbc-mods / CBBE active!).
+        entries.push(wardrobe_native::NativeEntry::ShaveBodyHair {
+            label: wardrobe_native::format_row_label("Body Hair", "Shave / Remove All"),
+        });
+        const HAIR_AND_BODY_CYCLES: &[(u32, &str, &str, bool)] = &[
+            (body_hair::KIND_GENITAL_HAIR, "Genital Hair", "Next Style", true),
+            (body_hair::KIND_GENITAL_HAIR_COLOR, "Genital Hair", "Next Color", true),
+            (body_hair::KIND_BODY_HAIR, "Body Hair", "Next Style", true),
+            (body_hair::KIND_BODY_HAIR_COLOR, "Body Hair", "Next Color", true),
+            (body_hair::KIND_CHEST_HAIR, "Chest Hair", "Next Style", true),
+            (body_hair::KIND_LEG_HAIR, "Leg Hair", "Next Style", true),
+            // Non-conflicting body parts & variants (never touch CBBE body meshes/bones!):
+            (0x864B_03AE, "Head Hair", "Next Hairstyle", false),
+            (0x83BC_550A, "Head Hair", "Next Color", false),
+            (0x7C50_AD43, "Eyebrows", "Next Style", true),
+            (0x83A6_64E7, "Eyelashes", "Next Style", true),
+            (0xEA24_B45E, "Eyes", "Next Style", false),
+            (0x9F7C_E58F, "Makeup Lips", "Next Style", false),
+        ];
+        for &(kind_hash, prefix, action, cycle_variants) in HAIR_AND_BODY_CYCLES {
+            if entries.len() >= wardrobe_native::MAX_ENTRIES - 1 {
+                break;
+            }
+            // Only show Chest/Leg hair if pieces exist or before catalog load (always show core rows).
+            let always = matches!(
+                kind_hash,
+                body_hair::KIND_GENITAL_HAIR
+                    | body_hair::KIND_BODY_HAIR
+                    | 0x864B_03AE
+                    | 0x83BC_550A
+            );
+            let has_kind = self.pieces.is_empty()
+                || self.pieces.iter().any(|p| p.kind_hash == kind_hash);
+            if always || has_kind {
+                entries.push(wardrobe_native::NativeEntry::CycleKind {
+                    label: wardrobe_native::format_row_label(prefix, action),
+                    kind_hash,
+                    cycle_variants,
+                });
+            }
+        }
+        entries.push(wardrobe_native::NativeEntry::CycleWornVariant {
+            label: wardrobe_native::format_row_label("Clothing", "Next Worn Variant"),
+        });
+
+        // 2. Saved file presets (filtered to this character or universal presets).
         for path in presets::all_preset_paths(g) {
             if entries.len() >= wardrobe_native::MAX_ENTRIES - 1 {
                 break;
@@ -5155,7 +5439,7 @@ impl Wardrobe {
             }
         }
 
-        // 2. Launcher presets.
+        // 3. Launcher presets.
         for (idx, p) in self.presets.iter().enumerate() {
             if entries.len() >= wardrobe_native::MAX_ENTRIES - 1 {
                 break;
@@ -5171,12 +5455,22 @@ impl Wardrobe {
             });
         }
 
-        // 3. Favorited NPC & wardrobe clothing items for this character.
+        // 4. Favorited clothing, hair, makeup, tattoos, piercings & non-CBBE body items.
         if active_model != 0 {
             let favs = self.favorites.list(active_model);
             for fav in favs {
                 if entries.len() >= wardrobe_native::MAX_ENTRIES - 1 {
                     break;
+                }
+                // When CBBE / bbc-mods compat is yielding, skip CBBE-protected bodyshape / base
+                // mesh favorites from the native Wardrobe tab while keeping ALL clothing, hair,
+                // body hair, makeup, eyes, nails, piercings, and tattoos!
+                if cbbe_yielding {
+                    if let Some(kh) = self.piece_kind_of(fav.hash) {
+                        if sliders::is_cbbe_protected_kind(kh, is_body_shape_kind(kh)) {
+                            continue;
+                        }
+                    }
                 }
                 let name = self
                     .by_hash
@@ -5200,10 +5494,10 @@ impl Wardrobe {
             }
         }
 
-        // 4. Fill remaining slots (up to 16) with curated NPC outfits from the loaded catalog.
-        if entries.len() < 16 && !self.sets.is_empty() {
+        // 5. Fill remaining slots (up to 32) with curated NPC outfits from the loaded catalog.
+        if entries.len() < 32 && !self.sets.is_empty() {
             for (idx, set) in self.sets.iter().enumerate() {
-                if entries.len() >= 16 || entries.len() >= wardrobe_native::MAX_ENTRIES - 1 {
+                if entries.len() >= 32 || entries.len() >= wardrobe_native::MAX_ENTRIES - 1 {
                     break;
                 }
                 if set.items.is_empty() || set.label.is_empty() {
@@ -5216,7 +5510,7 @@ impl Wardrobe {
             }
         }
 
-        // 5. Always include Restore Original Outfit at the bottom.
+        // 6. Always include Restore Original Outfit at the bottom.
         if !entries.is_empty() || wardrobe_native::is_installed() {
             entries.push(wardrobe_native::NativeEntry::RestoreOriginal {
                 label: String::from("Restore Original Outfit"),
@@ -5242,6 +5536,86 @@ impl Wardrobe {
         }
     }
 
+    /// Cycles the next available piece or style variant of `kind_hash` directly on the active
+    /// player ped (used by native Wardrobe `"Appearance Menu"` tab rows, persisting body/genital
+    /// hair edits to `body_hair.txt` automatically).
+    fn cycle_kind_live(&mut self, g: &Game<'_>, kind_hash: u32, cycle_variants: bool) {
+        let Ok((who, now)) = self.current(g) else { return };
+        let me_who = self.me(g);
+        let candidates: Vec<usize> = (0..self.pieces.len())
+            .filter(|&i| {
+                let p = &self.pieces[i];
+                p.kind_hash == kind_hash && !p.variants.is_empty() && self.mine(p.who, me_who)
+            })
+            .collect();
+        if candidates.is_empty() {
+            say(g, "No options available for this category");
+            return;
+        }
+        let cur_worn = now.iter().find(|it| self.piece_kind_of(it.hash) == Some(kind_hash)).copied();
+        let next_item = if let Some(cur) = cur_worn {
+            let cur_pos = self
+                .by_hash
+                .get(&cur.hash)
+                .and_then(|&pi| candidates.iter().position(|&c| c == pi));
+            if let Some(pos) = cur_pos {
+                let p = &self.pieces[candidates[pos]];
+                if cycle_variants && p.variants.len() > 1 {
+                    let vpos = p.variants.iter().position(|&v| v == cur.variant).unwrap_or(0);
+                    if vpos + 1 < p.variants.len() {
+                        Item { hash: p.hash, variant: p.variants[vpos + 1] }
+                    } else {
+                        let next_p = &self.pieces[candidates[(pos + 1) % candidates.len()]];
+                        Item { hash: next_p.hash, variant: next_p.variants[0] }
+                    }
+                } else {
+                    let next_p = &self.pieces[candidates[(pos + 1) % candidates.len()]];
+                    Item { hash: next_p.hash, variant: next_p.variants[0] }
+                }
+            } else {
+                let next_p = &self.pieces[candidates[0]];
+                Item { hash: next_p.hash, variant: next_p.variants[0] }
+            }
+        } else {
+            let next_p = &self.pieces[candidates[0]];
+            Item { hash: next_p.hash, variant: next_p.variants[0] }
+        };
+
+        let mut items: Vec<Item> = now
+            .iter()
+            .copied()
+            .filter(|it| self.piece_kind_of(it.hash) != Some(kind_hash))
+            .collect();
+        items.push(next_item);
+        let label = self
+            .by_hash
+            .get(&next_item.hash)
+            .map(|&pi| self.pieces[pi].label.clone())
+            .unwrap_or_else(|| format!("{:08X}", next_item.hash));
+        let _ = self.change(g, who, &now, items, format!("Wardrobe: {label}"));
+    }
+
+    /// Cycles the color/style variant of the first multi-variant worn clothing piece (CBBE-safe).
+    fn cycle_worn_clothing_variant(&mut self, g: &Game<'_>) {
+        let Ok((who, now)) = self.current(g) else { return };
+        for (idx, it) in now.iter().enumerate() {
+            let Some(&pi) = self.by_hash.get(&it.hash) else { continue };
+            let p = &self.pieces[pi];
+            if p.body || p.variants.len() < 2 {
+                continue;
+            }
+            let vpos = p.variants.iter().position(|&v| v == it.variant).unwrap_or(0);
+            let next_v = p.variants[(vpos + 1) % p.variants.len()];
+            let mut items = now.clone();
+            items[idx].variant = next_v;
+            let style_nm = self.style_name(g, p, (vpos + 1) % p.variants.len());
+            let what = format!("Wardrobe: {} ({style_nm})", p.label);
+            let _ = self.change_to(g, who, &now, items, what, None);
+            return;
+        }
+        say(g, "No worn clothing piece has alternate variants");
+    }
+
     /// Executes a pending command posted by `wardrobe_native::hook_ui_push_event` safely on VIper's script thread.
     pub(crate) fn tick_native_wardrobe(&mut self, g: &Game<'_>) {
         let Some(cmd) = wardrobe_native::poll_command(g.now_ms()) else { return };
@@ -5260,7 +5634,7 @@ impl Wardrobe {
                             items
                         })
                         .unwrap_or_default();
-                    let _ = self.change_from_restore(
+                    let _ = self.change_from_restore_silent(
                         g,
                         who,
                         &cur,
@@ -5274,6 +5648,9 @@ impl Wardrobe {
             | wardrobe_native::PendingCommand::Commit(idx) => {
                 let commit = matches!(cmd, wardrobe_native::PendingCommand::Commit(_));
                 let Some(entry) = self.native_entries.get(idx).cloned() else { return };
+                if !commit && !entry.preview_on_hover() {
+                    return;
+                }
                 let _ = self.load(g);
                 if !commit && self.native_preview_base.is_none() {
                     if let Ok(me) = g.player() {
@@ -5290,6 +5667,21 @@ impl Wardrobe {
                     self.native_preview_base = None;
                 }
                 match entry {
+                    wardrobe_native::NativeEntry::ShaveBodyHair { .. } => {
+                        if commit {
+                            self.shave_body_and_genital_hair(g);
+                        }
+                    }
+                    wardrobe_native::NativeEntry::CycleKind { kind_hash, cycle_variants, .. } => {
+                        if commit {
+                            self.cycle_kind_live(g, kind_hash, cycle_variants);
+                        }
+                    }
+                    wardrobe_native::NativeEntry::CycleWornVariant { .. } => {
+                        if commit {
+                            self.cycle_worn_clothing_variant(g);
+                        }
+                    }
                     wardrobe_native::NativeEntry::Preset { path, launcher_idx, .. } => {
                         let preset = launcher_idx
                             .and_then(|i| self.presets.get(i).cloned())
@@ -5318,7 +5710,12 @@ impl Wardrobe {
                                 items.retain(|old| old.hash != item.hash);
                             }
                             items.push(item);
-                            let _ = self.change_to(g, who, &now, items, format!("Wardrobe: {label}"), None);
+                            let filtered = self.apply_cbbe_compat_filter(&now, items);
+                            if commit {
+                                let _ = self.change(g, who, &now, filtered, format!("Wardrobe: {label}"));
+                            } else {
+                                let _ = self.change_to(g, who, &now, filtered, format!("Wardrobe: {label}"), None);
+                            }
                         }
                     }
                     wardrobe_native::NativeEntry::NpcSet { label, set_idx } => {
@@ -5550,6 +5947,23 @@ impl MenuHandler for Wardrobe {
             }
             Event::Selected { page: WORN, row } if row == self.worn.len() => {
                 menu.push(self.branch_page(BODY_MENU, "Body editor"));
+            }
+            Event::Selected { page: WORN, row } if row == self.worn.len() + 1 => {
+                let p = self.moved_from_body_page();
+                menu.push(p);
+            }
+            Event::Selected { page: MOVED_FROM_BODY, row } => {
+                if !self.moved_kinds.is_empty() {
+                    if row == 0 {
+                        self.revert_all_moved_kinds(g);
+                    } else if let Some(&kind) = self.moved_kinds.get(row - 1) {
+                        self.revert_moved_kind(g, kind);
+                    }
+                    let updated = self.moved_from_body_page();
+                    if let Some(p) = menu.page_mut() {
+                        p.set_rows(updated.rows);
+                    }
+                }
             }
             Event::Selected { page: BODY_EDITOR, row } => {
                 self.body_open = row;
@@ -6335,5 +6749,47 @@ FC5DB08D||clothes
             !restored.iter().any(|i| i.hash == 0x1058_A252),
             "forced ITEM_FR1_PUBIC_HAIR must be stripped when bodyhair is shaved"
         );
+    }
+
+    #[test]
+    fn moved_from_body_bodyhair_is_immune_and_other_moved_kinds_revert_cleanly() {
+        let mut w = Wardrobe::default();
+        // Exact legacy custom_names.txt scenario:
+        // - `A228CC57||clothes` trapped Lucia's default genital hair (`1058A252`) as "Moved from the body 1"
+        // - `C8BC4E01||clothes` moved genitals to clothes
+        // - `0458B227|My Custom Name|body` is a pure custom rename (NOT moved to clothes)
+        w.labels = parse_labels("A228CC57||clothes\nC8BC4E01||clothes\n0458B227|My Custom Name|body\n");
+
+        w.pieces.push(piece(0x1058_A252, 0xA228_CC57, true, Slot::Body));
+        w.pieces.push(piece(0x5BA5_864B, 0xC8BC_4E01, true, Slot::Body));
+        w.name_unnamed();
+
+        // 1. Body hair (`A228CC57`) is automatically immune to `|clothes` overrides!
+        let hair = w.pieces.iter().find(|p| p.hash == 0x1058_A252).unwrap();
+        assert!(hair.body, "bodyhair 0xA228CC57 must stay body=true even if custom_names.txt had |clothes");
+        assert!(hair.slot == Slot::Body);
+        assert_eq!(hair.kind, "Hair / Body hair / Style");
+
+        // 2. Non-bodyhair kind (`C8BC4E01`) moved to clothes is listed in `moved_from_body_count()`
+        //    alongside the stale `A228CC57` entry so the user can clean custom_names.txt in one click.
+        let gen = w.pieces.iter().find(|p| p.hash == 0x5BA5_864B).unwrap();
+        assert!(!gen.body);
+        assert_eq!(gen.kind, "Extras / Moved from the body");
+        assert_eq!(w.moved_from_body_count(), 2);
+
+        // 3. Reverting one kind clears only that kind and removes empty entry cleanly.
+        assert!(w.clear_moved_flag_for(0xC8BC_4E01));
+        assert!(!w.labels.contains_key(&0xC8BC_4E01));
+        assert_eq!(w.moved_from_body_count(), 1);
+
+        // 4. Reverting ALL clears remaining moved kinds while preserving non-moved custom names.
+        assert_eq!(w.clear_all_moved_flags(), 1);
+        assert_eq!(w.moved_from_body_count(), 0);
+        assert_eq!(w.labels.get(&0x0458_B227), Some(&(String::from("My Custom Name"), false)));
+
+        // 5. Verify Body editor & Settings menu entries exist.
+        assert!(BODY_ROWS.iter().any(|r| r.0 == Go::ShaveBodyHair));
+        assert!(BODY_ROWS.iter().any(|r| r.0 == Go::MovedFromBody));
+        assert!(SETTINGS_ROWS.iter().any(|r| r.0 == Go::MovedFromBody));
     }
 }
