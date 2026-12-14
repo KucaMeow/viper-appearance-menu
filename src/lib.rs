@@ -7,6 +7,7 @@
 extern crate alloc;
 
 mod about;
+mod anchor;
 mod animal;
 mod body_hair;
 mod camera;
@@ -73,7 +74,15 @@ fn register(m: &mut Mod) {
     let cbbe_toml = m.setting("cbbe_compat").and_then(sliders::CbbeCompatMode::parse_key);
     let native_wardrobe_toml = m.setting_bool("native_wardrobe");
     let sliders_uncapped_toml = m.setting_bool("sliders_uncapped");
-    let sliders_store = sliders::SliderStore::new(cbbe_toml, native_wardrobe_toml, sliders_uncapped_toml);
+    let keep_anchor_toml = m.setting_bool("keep_anchor_accessory");
+    let persist_bh_toml = m.setting_bool("persist_body_hair");
+    let sliders_store = sliders::SliderStore::new(
+        cbbe_toml,
+        native_wardrobe_toml,
+        sliders_uncapped_toml,
+        keep_anchor_toml,
+        persist_bh_toml,
+    );
     sliders::install(sliders_store.cbbe_compat);
     wardrobe_native::install(sliders_store.native_wardrobe);
     let wardrobe = Wardrobe {
@@ -793,6 +802,8 @@ struct Wardrobe {
     slider_open_idx: usize,
     /// One-shot log guard per protagonist slot (`[Jason, Lucia]`) once live sliders apply.
     slider_apply_logged: [bool; 2],
+    /// Per-character memory of tiny unobtrusive anchor accessories (anti-outfit-reset guard).
+    anchors: anchor::AnchorMemory,
     /// Dynamic entries published to the native safehouse wardrobe `"Appearance Menu"` tab.
     native_entries: Vec<wardrobe_native::NativeEntry>,
     /// Outfit snapshot taken before hovering uncommitted native wardrobe previews.
@@ -910,6 +921,8 @@ enum Go {
     ToggleNoTightsCull,
     ToggleNativeWardrobe,
     CycleCbbeCompat,
+    ToggleKeepAnchor,
+    TogglePersistBodyHair,
     Test,
 }
 
@@ -965,6 +978,8 @@ const SETTINGS_ROWS: Branch = &[
     (Go::ToggleNoTightsCull, "No body culling under tights & socks", "On: clears lower-body and toenail hide masks on tights, leggings, socks, underwear, and lingerie so bare legs/skin stay full underneath (may clip on thick opaque leggings/socks). Off: game default."),
     (Go::ToggleNativeWardrobe, "Native Wardrobe integration (Beta)", "On: adds an 'Appearance Menu' tab inside Jason & Lucia's safehouse Wardrobe with your saved presets, Favorites, and NPC outfits. Automatically yields if bbc-mods / Extended Shops is installed."),
     (Go::CycleCbbeCompat, "CBBE / External Body Mod compat", "Auto: detects vi_body / CBBE / VISF and yields body morphs & base body meshes cleanly with zero hook conflicts. On: always protect external body meshes/morphs. Off: Appearance Menu owns Body Sliders."),
+    (Go::ToggleKeepAnchor, "Keep anchor accessory (anti-reset)", "On: whenever an outfit or bbc-mods Naked wardrobe option leaves 0 wearable items, keeps 1 tiny unobtrusive accessory (preferring bbc-mods-safe ear/body studs & anklets when bbc-mods is active) so GTA VI never forces blue jeans + tank top."),
+    (Go::TogglePersistBodyHair, "Persist body & genital hair", "On: automatically keeps your chosen body & genital hair (all 10 kinds, including shaved/removed) across startup, save loads, character switches, wardrobe edits, cutscenes, and bbc-mods Naked — without touching clothes or CBBE meshes."),
     (Go::Rescan, "Debug: rescan NPC clothes", "Not needed to play. Looks for NPC clothes again after a game update. It explains itself and asks first; choose it again to stop."),
 ];
 
@@ -1712,6 +1727,23 @@ impl Wardrobe {
                     }
                     Go::CycleCbbeCompat => Row::action(label)
                         .detail(self.sliders.cbbe_compat.label(sliders::external_body_mod_detected())),
+                    Go::ToggleKeepAnchor => {
+                        let row = Row::toggle(label, self.sliders.keep_anchor_accessory);
+                        if self.bbc_safe_anchor_mode() && self.sliders.keep_anchor_accessory {
+                            row.detail("bbc-mods safe")
+                        } else {
+                            row
+                        }
+                    }
+                    Go::TogglePersistBodyHair => {
+                        let row = Row::toggle(label, self.sliders.persist_body_hair);
+                        let total = self.body_hair.count(LEAD_MAN.hash()) + self.body_hair.count(LEAD_WOMAN.hash());
+                        if total > 0 && self.sliders.persist_body_hair {
+                            row.detail(format!("{total} saved"))
+                        } else {
+                            row
+                        }
+                    }
                     Go::Target | Go::Back | Go::OwnSet | Go::Me | Go::Random | Go::Rescan => Row::action(label),
                     Go::ClearBodyHair => {
                         let n = self.body_hair.count(self.fav_model);
@@ -1899,6 +1931,20 @@ impl Wardrobe {
             Go::CycleCbbeCompat => {
                 self.sliders.cbbe_compat = self.sliders.cbbe_compat.next();
                 self.sliders.sync_atomics();
+                self.write_sliders(g);
+                if let Some(p) = menu.page_mut() {
+                    p.set_rows(self.branch_page(SETTINGS, "Settings").rows);
+                }
+            }
+            Go::ToggleKeepAnchor => {
+                self.sliders.keep_anchor_accessory = on;
+                self.write_sliders(g);
+                if let Some(p) = menu.page_mut() {
+                    p.set_rows(self.branch_page(SETTINGS, "Settings").rows);
+                }
+            }
+            Go::TogglePersistBodyHair => {
+                self.sliders.persist_body_hair = on;
                 self.write_sliders(g);
                 if let Some(p) = menu.page_mut() {
                     p.set_rows(self.branch_page(SETTINGS, "Settings").rows);
@@ -2887,7 +2933,7 @@ impl Wardrobe {
         g: &Game<'_>,
         who: ScriptHandle,
         old: &[Item],
-        items: Vec<Item>,
+        mut items: Vec<Item>,
         what: String,
         preset: Option<String>,
         record_hair: bool,
@@ -2897,6 +2943,8 @@ impl Wardrobe {
             self.record_live_profile_edit(g, who, &items);
         }
         self.remember(who, old);
+        self.observe_anchor_for_handle(g, who, old);
+        let _ = self.ensure_anchor_on_target(g, who, old, &mut items);
         self.forget_next(g);
         self.preview = None;
         let preset = preset.filter(|p| !p.is_empty());
@@ -3887,10 +3935,125 @@ impl Wardrobe {
         self.reapply_for_details(g, &msg);
     }
 
-    // --- Persisted body & genital hair -------------------------------------------------------
+    // --- Persisted body & genital hair & anti-outfit-reset anchor accessory ------------------
 
     pub(crate) fn piece_kind_of(&self, hash: u32) -> Option<u32> {
-        self.by_hash.get(&hash).map(|&k| self.pieces[k].kind_hash)
+        self.by_hash
+            .get(&hash)
+            .map(|&k| self.pieces[k].kind_hash)
+            .or_else(|| body_hair::known_piece_kind(hash))
+            .or_else(|| catalog::kind_of_piece_fast(hash))
+    }
+
+    /// True when we should restrict anti-reset anchor accessories to `bbc-mods`-safe kinds
+    /// (earlobe/ear/body piercings, anklets, left bracelets — excluded from `vi_body`'s 42-slot
+    /// `FULL_NAKED_STRIP`) so `wardrobe_naked` never strips the anchor back off.
+    pub(crate) fn bbc_safe_anchor_mode(&self) -> bool {
+        self.sliders.cbbe_yielding()
+            || sliders::external_body_mod_detected()
+            || wardrobe_native::external_wardrobe_detected()
+    }
+
+    /// Observes a ped's live items to remember its smallest tiny unobtrusive anchor accessory.
+    pub(crate) fn observe_anchor_for_model(&mut self, model: u64, items: &[Item]) {
+        if model == 0 || items.is_empty() {
+            return;
+        }
+        let by_hash = &self.by_hash;
+        let pieces = &self.pieces;
+        self.anchors.observe(model, items, |h| {
+            by_hash
+                .get(&h)
+                .map(|&k| pieces[k].kind_hash)
+                .or_else(|| catalog::kind_of_piece_fast(h))
+        });
+    }
+
+    fn observe_anchor_for_handle(&mut self, g: &Game<'_>, who: ScriptHandle, items: &[Item]) {
+        if let Some(model) = g.ped_from_handle(who).and_then(|p| p.model().ok()).map(|m| m.hash()) {
+            self.observe_anchor_for_model(model, items);
+        }
+    }
+
+    /// Picks the smallest gender-compatible tiny anchor accessory from the loaded catalog as a
+    /// last-resort fallback when a fresh save has never worn a piercing/ring/anklet yet.
+    pub(crate) fn catalog_anchor_fallback(
+        &self,
+        model: u64,
+        bbc_safe_only: bool,
+        refused: &[Item],
+    ) -> Option<Item> {
+        if self.pieces.is_empty() {
+            return None;
+        }
+        let want_who = if model == LEAD_MAN.hash() {
+            Some(Who::Man)
+        } else if model == LEAD_WOMAN.hash() {
+            Some(Who::Woman)
+        } else {
+            None
+        };
+        let mut best: Option<(u8, u8, Item)> = None;
+        for p in &self.pieces {
+            let Some(prio) = anchor::anchor_priority(p.kind_hash, bbc_safe_only) else { continue };
+            if prio > 5 {
+                continue;
+            }
+            if let Some(w) = want_who {
+                if p.who != w && p.who != Who::Anyone {
+                    continue;
+                }
+            }
+            let Some(&variant) = p.variants.first() else { continue };
+            let item = Item { hash: p.hash, variant };
+            if refused.contains(&item) {
+                continue;
+            }
+            // Prefer gender-matched pieces over `Who::Anyone` and lower priority first.
+            let who_rank = if want_who.is_some_and(|w| p.who == w) { 0 } else { 1 };
+            let cand = (prio, who_rank, item);
+            if best.is_none_or(|b| (cand.0, cand.1, cand.2.hash) < (b.0, b.1, b.2.hash)) {
+                best = Some(cand);
+            }
+        }
+        best.map(|(_, _, it)| it)
+    }
+
+    /// Ensures `target` carries at least 1 tiny wearable anti-reset accessory when
+    /// `keep_anchor_accessory` is ON and `target` would otherwise have 0 wearable clothing/piercing
+    /// items (preventing GTA VI from forcing default blue jeans + black tank top).
+    pub(crate) fn ensure_anchor_on_target(
+        &self,
+        g: &Game<'_>,
+        who: ScriptHandle,
+        cur_items: &[Item],
+        target: &mut Vec<Item>,
+    ) -> Option<Item> {
+        if !self.sliders.keep_anchor_accessory || self.pieces.is_empty() {
+            return None;
+        }
+        let model = g.ped_from_handle(who).and_then(|p| p.model().ok()).map(|m| m.hash()).unwrap_or(0);
+        // Only enforce anti-reset anchor on protagonist models (Jason / Lucia / redirected lead).
+        let is_lead = model != 0 && self.active_lead_slot(Model::from_hash(model)).is_some();
+        if !is_lead {
+            return None;
+        }
+        let before: &[Item] = self.before.iter().find(|b| b.0 == who).map_or(&[], |b| b.1.as_slice());
+        let refused: &[Item] = self.refused.iter().find(|r| r.0 == who).map_or(&[], |r| r.1.as_slice());
+        let bbc_safe = self.bbc_safe_anchor_mode();
+        anchor::ensure_anchor(
+            true,
+            bbc_safe,
+            model,
+            &self.anchors,
+            cur_items,
+            before,
+            target,
+            |h| self.piece_kind_of(h),
+            |h| self.is_identity_hash(h),
+            |safe| self.catalog_anchor_fallback(model, safe, refused),
+            refused,
+        )
     }
 
     pub(crate) fn read_body_hair(&mut self, g: &Game<'_>) {
@@ -3926,9 +4089,13 @@ impl Wardrobe {
         self.read_body_hair(g);
         let by_hash = &self.by_hash;
         let pieces = &self.pieces;
-        let changed = self
-            .body_hair
-            .record_diff(model, old, new, |h| by_hash.get(&h).map(|&k| pieces[k].kind_hash));
+        let changed = self.body_hair.record_diff(model, old, new, |h| {
+            by_hash
+                .get(&h)
+                .map(|&k| pieces[k].kind_hash)
+                .or_else(|| body_hair::known_piece_kind(h))
+                .or_else(|| catalog::kind_of_piece_fast(h))
+        });
         if changed {
             self.write_body_hair(g);
             viper::log!(
@@ -3952,7 +4119,13 @@ impl Wardrobe {
             model,
             &preset.items,
             &preset.body_hair,
-            |h| by_hash.get(&h).map(|&k| pieces[k].kind_hash),
+            |h| {
+                by_hash
+                    .get(&h)
+                    .map(|&k| pieces[k].kind_hash)
+                    .or_else(|| body_hair::known_piece_kind(h))
+                    .or_else(|| catalog::kind_of_piece_fast(h))
+            },
         );
         if changed {
             self.write_body_hair(g);
@@ -6128,5 +6301,39 @@ FC5DB08D||clothes
         w.sliders.cbbe_compat = sliders::CbbeCompatMode::Off;
         let raw = w.apply_cbbe_compat_filter(&current, target.clone());
         assert_eq!(raw, target);
+    }
+
+    #[test]
+    fn bbc_wardrobe_naked_pubic_hair_override_is_undone_even_without_catalog_entry() {
+        // Simulate Lucia choosing shaved/bare bodyhair (0xA228_CC57 -> Removed) and custom genital
+        // hair (0x8C8F_5410 -> 0x3001:2), then bbc-mods wardrobe_naked forcing ITEM_FR1_PUBIC_HAIR
+        // (0x1058_A252) onto Lucia even when 0x1058_A252 is NOT present in by_hash.
+        let mut store = body_hair::Store::default();
+        let lucia = LEAD_WOMAN.hash();
+        let kind_of = |h: u32| match h {
+            0x3001 => Some(0x8C8F_5410), // genitalhair
+            0x4001 => Some(0xA228_CC57), // bodyhair
+            _ => None, // note: 0x1058_A252 intentionally absent from catalog map!
+        };
+        // User shaves bodyhair (removes 0x4001) and equips genital hair 0x3001:2.
+        assert!(store.record_diff(
+            lucia,
+            &[Item { hash: 0x4001, variant: 1 }],
+            &[Item { hash: 0x3001, variant: 2 }],
+            kind_of,
+        ));
+        // Now bbc-mods wardrobe_naked strips clothes and injects 0x1058_A252 + drops 0x3001.
+        let naked_ped = vec![
+            Item { hash: 0xB001, variant: 1 }, // CBBE body
+            Item { hash: 0x1058_A252, variant: 0x44E2_1C90 }, // forced by wardrobe_naked
+        ];
+        let restored = body_hair::apply_to_items(&naked_ped, store.get(lucia).unwrap(), kind_of, &[])
+            .expect("saved hair must override wardrobe_naked");
+        assert!(restored.contains(&Item { hash: 0xB001, variant: 1 })); // CBBE body untouched!
+        assert!(restored.contains(&Item { hash: 0x3001, variant: 2 })); // custom genital hair restored!
+        assert!(
+            !restored.iter().any(|i| i.hash == 0x1058_A252),
+            "forced ITEM_FR1_PUBIC_HAIR must be stripped when bodyhair is shaved"
+        );
     }
 }

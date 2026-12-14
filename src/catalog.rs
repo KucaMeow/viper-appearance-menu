@@ -541,6 +541,61 @@ fn record(m: &mut Mem, hash: u32) -> Option<usize> {
     None
 }
 
+/// O(1) Swiss-table probe for one piece's `kind_hash` (following up to 8 parent hops) directly
+/// from the live `PIECES` table. Used as a fast fallback when a newly-streamed piece (e.g. from
+/// `bbc-mods` nude pack streaming) is not yet indexed in `Wardrobe::by_hash`.
+#[cfg(all(not(test), target_os = "windows", target_arch = "x86_64"))]
+pub fn kind_of_piece_fast(hash: u32) -> Option<u32> {
+    let table = pieces_table()?;
+    let mask = table.group_count - 1;
+    let mut m = Mem::default();
+    let mut at = hash;
+    for _ in 0..8 {
+        let h2 = (at & 0x7F) as u8;
+        let mut g = ((at >> 7) as usize) & mask;
+        let mut found_rec = None;
+        for _ in 0..table.group_count.min(32) {
+            let base = table.groups + g * 0xD0;
+            let ctrl: [u8; 16] = m.get(base)?;
+            let mut saw_empty = false;
+            for (slot, &c) in ctrl.iter().enumerate() {
+                if c == h2 {
+                    let key: [u8; 12] = m.get(base + 0x10 + slot * 12)?;
+                    if key[..4] == at.to_le_bytes() {
+                        let idx = u32::from_le_bytes([key[4], key[5], key[6], key[7]]) as usize;
+                        if idx < table.group_count * 16 {
+                            let rec = table.records + idx * PIECE_SIZE;
+                            if m.get::<u32>(rec) == Some(at) {
+                                found_rec = Some(rec);
+                                break;
+                            }
+                        }
+                    }
+                } else if c == 0x80 {
+                    saw_empty = true;
+                }
+            }
+            if found_rec.is_some() || saw_empty {
+                break;
+            }
+            g = (g + 1) & mask;
+        }
+        let rec = found_rec?;
+        if let Some(k) = m.get::<u32>(rec + PIECE_KIND) {
+            if k != 0 {
+                return Some(k);
+            }
+        }
+        at = m.get::<u32>(rec + PARENT).filter(|&h| h != 0)?;
+    }
+    None
+}
+
+#[cfg(not(all(not(test), target_os = "windows", target_arch = "x86_64")))]
+pub fn kind_of_piece_fast(_hash: u32) -> Option<u32> {
+    None
+}
+
 /// The kind of a piece: its own, or the one it inherits.
 pub fn kind_of_piece(hash: u32) -> Option<u32> {
     let mut m = Mem::default();

@@ -40,6 +40,16 @@ pub fn is_body_hair_kind(kind_hash: u32) -> bool {
     BODY_HAIR_KINDS.contains(&kind_hash)
 }
 
+/// Built-in fallback for known body/genital hair piece hashes that external mods (such as
+/// `bbc-mods`'s `wardrobe_naked.rs`) may stream and apply mid-session after `Wardrobe::load`.
+pub const fn known_piece_kind(hash: u32) -> Option<u32> {
+    match hash {
+        // `ITEM_FR1_PUBIC_HAIR` forced onto Lucia/Mandy/Vicky by `bbc-mods` `wardrobe_naked.rs`.
+        0x1058_A252 => Some(0xA228_CC57), // bodyhair
+        _ => None,
+    }
+}
+
 /// Persisted user preference for a single body/genital hair kind.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HairSlot {
@@ -183,7 +193,11 @@ pub fn apply_to_items<F: Fn(u32) -> Option<u32>>(
             }
         }
     }
-    let resolve_kind = |hash: u32| kind_of(hash).or_else(|| known_hashes.get(&hash).copied());
+    let resolve_kind = |hash: u32| {
+        kind_of(hash)
+            .or_else(|| known_piece_kind(hash))
+            .or_else(|| known_hashes.get(&hash).copied())
+    };
 
     let mut out: Vec<Item> = base
         .iter()

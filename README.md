@@ -7,7 +7,7 @@
 **Change how your character looks, or become someone else.**<br>
 A mod for the [VIper](https://viper-mods.com/) launcher.
 
-[![Version](https://img.shields.io/badge/version-0.1.22--beta.1-1b4f8a)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.1.22--beta.2-1b4f8a)](CHANGELOG.md)
 [![VIper](https://img.shields.io/badge/VIper-0.2.20-1b4f8a)](https://viper-mods.com/)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-1b4f8a)](LICENSE)
 

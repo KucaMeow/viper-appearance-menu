@@ -884,16 +884,21 @@ impl CharacterSliders {
     }
 }
 
-/// Persistent store for Body Sliders, CBBE compatibility, and Native Wardrobe toggle.
+/// Persistent store for Body Sliders, CBBE compatibility, Native Wardrobe, Anchor Accessory,
+/// and Body & Genital Hair persistence toggles.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SliderStore {
     pub leads: [CharacterSliders; 2],
     pub uncapped: bool,
     pub cbbe_compat: CbbeCompatMode,
     pub native_wardrobe: bool,
+    pub keep_anchor_accessory: bool,
+    pub persist_body_hair: bool,
     pub toml_cbbe: Option<CbbeCompatMode>,
     pub toml_native_wardrobe: Option<bool>,
     pub toml_uncapped: Option<bool>,
+    pub toml_keep_anchor: Option<bool>,
+    pub toml_persist_body_hair: Option<bool>,
     pub loaded: bool,
 }
 
@@ -904,9 +909,13 @@ impl Default for SliderStore {
             uncapped: false,
             cbbe_compat: CbbeCompatMode::Auto,
             native_wardrobe: true,
+            keep_anchor_accessory: true,
+            persist_body_hair: true,
             toml_cbbe: None,
             toml_native_wardrobe: None,
             toml_uncapped: None,
+            toml_keep_anchor: None,
+            toml_persist_body_hair: None,
             loaded: false,
         }
     }
@@ -917,15 +926,21 @@ impl SliderStore {
         toml_cbbe: Option<CbbeCompatMode>,
         toml_native_wardrobe: Option<bool>,
         toml_uncapped: Option<bool>,
+        toml_keep_anchor: Option<bool>,
+        toml_persist_body_hair: Option<bool>,
     ) -> Self {
         Self {
             leads: [CharacterSliders::default(), CharacterSliders::default()],
             uncapped: toml_uncapped.unwrap_or(false),
             cbbe_compat: toml_cbbe.unwrap_or(CbbeCompatMode::Auto),
             native_wardrobe: toml_native_wardrobe.unwrap_or(true),
+            keep_anchor_accessory: toml_keep_anchor.unwrap_or(true),
+            persist_body_hair: toml_persist_body_hair.unwrap_or(true),
             toml_cbbe,
             toml_native_wardrobe,
             toml_uncapped,
+            toml_keep_anchor,
+            toml_persist_body_hair,
             loaded: false,
         }
     }
@@ -948,6 +963,10 @@ impl SliderStore {
         let mut seen_toml_nw: Option<Option<bool>> = None;
         let mut stored_uncapped: Option<bool> = None;
         let mut seen_toml_uncapped: Option<Option<bool>> = None;
+        let mut stored_anchor: Option<bool> = None;
+        let mut seen_toml_anchor: Option<Option<bool>> = None;
+        let mut stored_bh: Option<bool> = None;
+        let mut seen_toml_bh: Option<Option<bool>> = None;
         let mut section: Option<usize> = None;
         self.leads = [CharacterSliders::default(), CharacterSliders::default()];
 
@@ -991,6 +1010,22 @@ impl SliderStore {
                     "uncapped" => stored_uncapped = parse_bool(v),
                     "toml_uncapped" => {
                         seen_toml_uncapped = Some(if v.eq_ignore_ascii_case("none") {
+                            None
+                        } else {
+                            parse_bool(v)
+                        });
+                    }
+                    "keep_anchor_accessory" => stored_anchor = parse_bool(v),
+                    "toml_keep_anchor" => {
+                        seen_toml_anchor = Some(if v.eq_ignore_ascii_case("none") {
+                            None
+                        } else {
+                            parse_bool(v)
+                        });
+                    }
+                    "persist_body_hair" => stored_bh = parse_bool(v),
+                    "toml_persist_body_hair" => {
+                        seen_toml_bh = Some(if v.eq_ignore_ascii_case("none") {
                             None
                         } else {
                             parse_bool(v)
@@ -1046,6 +1081,28 @@ impl SliderStore {
             self.uncapped = s;
         }
 
+        if let Some(prev) = seen_toml_anchor {
+            if prev != self.toml_keep_anchor {
+                self.keep_anchor_accessory = self.toml_keep_anchor.unwrap_or(true);
+                rewrite = true;
+            } else if let Some(s) = stored_anchor {
+                self.keep_anchor_accessory = s;
+            }
+        } else if let Some(s) = stored_anchor {
+            self.keep_anchor_accessory = s;
+        }
+
+        if let Some(prev) = seen_toml_bh {
+            if prev != self.toml_persist_body_hair {
+                self.persist_body_hair = self.toml_persist_body_hair.unwrap_or(true);
+                rewrite = true;
+            } else if let Some(s) = stored_bh {
+                self.persist_body_hair = s;
+            }
+        } else if let Some(s) = stored_bh {
+            self.persist_body_hair = s;
+        }
+
         self.sync_atomics();
         rewrite
     }
@@ -1071,6 +1128,24 @@ impl SliderStore {
         out.push_str(&format!(
             "toml_uncapped={}\n",
             match self.toml_uncapped {
+                Some(true) => "true",
+                Some(false) => "false",
+                None => "none",
+            }
+        ));
+        out.push_str(&format!("keep_anchor_accessory={}\n", self.keep_anchor_accessory));
+        out.push_str(&format!(
+            "toml_keep_anchor={}\n",
+            match self.toml_keep_anchor {
+                Some(true) => "true",
+                Some(false) => "false",
+                None => "none",
+            }
+        ));
+        out.push_str(&format!("persist_body_hair={}\n", self.persist_body_hair));
+        out.push_str(&format!(
+            "toml_persist_body_hair={}\n",
+            match self.toml_persist_body_hair {
                 Some(true) => "true",
                 Some(false) => "false",
                 None => "none",
@@ -1505,35 +1580,47 @@ mod tests {
 
     #[test]
     fn slider_store_round_trip_and_toml_reconcile() {
-        let mut s = SliderStore::new(None, None, None);
+        let mut s = SliderStore::new(None, None, None, None, None);
         s.cbbe_compat = CbbeCompatMode::On;
         s.native_wardrobe = false;
         s.uncapped = true;
+        s.keep_anchor_accessory = false;
+        s.persist_body_hair = false;
         s.leads[1].apply_starter(&STARTER_PRESETS[0]);
         s.leads[0].set("gcmusclechest", 0.75);
 
         let text = s.format_text();
-        let mut loaded = SliderStore::new(None, None, None);
+        let mut loaded = SliderStore::new(None, None, None, None, None);
         assert!(!loaded.load_text(&text));
         assert_eq!(loaded.cbbe_compat, CbbeCompatMode::On);
         assert!(!loaded.native_wardrobe);
         assert!(loaded.uncapped);
+        assert!(!loaded.keep_anchor_accessory);
+        assert!(!loaded.persist_body_hair);
         assert_eq!(loaded.leads[1].active_preset, "CBBE Curvy Hourglass");
         assert!((loaded.leads[1].get("gcbreasts") - 0.85).abs() < 0.01);
         assert!((loaded.leads[0].get("gcmusclechest") - 0.75).abs() < 0.01);
 
         // Changing launcher TOML overrides stored file option cleanly.
-        let mut from_toml = SliderStore::new(Some(CbbeCompatMode::Off), Some(true), Some(false));
+        let mut from_toml = SliderStore::new(
+            Some(CbbeCompatMode::Off),
+            Some(true),
+            Some(false),
+            Some(true),
+            Some(true),
+        );
         assert!(from_toml.load_text(&text));
         assert_eq!(from_toml.cbbe_compat, CbbeCompatMode::Off);
         assert!(from_toml.native_wardrobe);
         assert!(!from_toml.uncapped);
+        assert!(from_toml.keep_anchor_accessory);
+        assert!(from_toml.persist_body_hair);
     }
 
     #[test]
     fn cbbe_compat_auto_detects_and_protects_body_kinds() {
         set_external_body_mod_for_test(false);
-        let mut s = SliderStore::new(None, None, None);
+        let mut s = SliderStore::new(None, None, None, None, None);
         assert!(!s.cbbe_yielding());
 
         set_external_body_mod_for_test(true);
@@ -1546,10 +1633,13 @@ mod tests {
         set_external_body_mod_for_test(false);
         assert!(s.cbbe_yielding());
 
-        // Body upper/lower/genitals/nipples + BodyShape morphs are protected; clothing is NOT.
+        // Body upper/lower/genitals/nipples + BodyShape morphs are protected; clothing & body hair are NOT.
         assert!(is_cbbe_protected_kind(0xC8F7_2E9C, false));
         assert!(is_cbbe_protected_kind(0x70E7_77E7, false));
         assert!(is_cbbe_protected_kind(0x1234_5678, true));
         assert!(!is_cbbe_protected_kind(0x1D4C_528A, false)); // pants
+        for bh in crate::body_hair::BODY_HAIR_KINDS {
+            assert!(!is_cbbe_protected_kind(bh, false), "CBBE compat must NEVER block body hair kind {bh:#010x}");
+        }
     }
 }

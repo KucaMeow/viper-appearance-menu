@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.1.22-beta.2
+
+- **Anti-outfit-reset anchor accessory protection (`Settings > Keep anchor accessory (anti-reset)`, default On, persisted & in launcher UI)**:
+  - Whenever an outfit, bare preset, or `bbc-mods`'s `Naked` safehouse wardrobe option would leave **0 wearable clothing or piercing items** on Jason or Lucia (or the spawned companion), Appearance Menu keeps or attaches **1 tiny unobtrusive accessory** so GTA VI never forces its default blue-jeans + tank-top fallback.
+  - **`bbc-mods` (`vi_body` / `wardrobe_naked`) aware**: automatically prefers tiny anchors outside `vi_body`'s 42-slot `FULL_NAKED_STRIP` list (`piercinginvearlobes`, upper ear studs, `bodypiercings`, `anklets`, `braceletleft`, face piercings) — avoiding rings and generic `0x1B2A_E76C` piercings that `wardrobe_naked` strips, so both mods cooperate with zero fighting! Complete no-op whenever any clothing or piercing is already worn.
+- **Unbreakable Body Hair & Genital Hair persistence (`Settings > Persist body & genital hair`, default On, persisted & in launcher UI)**:
+  - Enforces all 10 customized body & genital hair kinds (style + color + explicitly shaved/removed) unconditionally for both the active protagonist and companion across startup, save loads, character switches, cutscenes, native wardrobe edits, pinned presets, and `bbc-mods`'s `Naked` wardrobe option (which otherwise stamps `ITEM_FR1_PUBIC_HAIR` `0x1058_A252` onto `bodyhair`).
+  - Added an O(1) live Swiss-table `kind_of_piece_fast` fallback + built-in recognition of `0x1058_A252` so even body/genital hair pieces streamed mid-session by external mods are immediately classified and respected, while strictly leaving clothes, naked state, and CBBE/`vi_body` meshes untouched.
+
 ## v0.1.22-beta.1
 
 - **Native Safehouse Wardrobe integration (Beta, default On; toggle in `Settings` and launcher UI)**:

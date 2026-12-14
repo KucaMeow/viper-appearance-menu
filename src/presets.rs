@@ -1384,11 +1384,14 @@ impl Wardrobe {
         self.change_from_restore(g, who, &current_items, target, msg, None)
     }
 
-    /// Re-applies this character's persisted body/genital hair choices (`body_hair.txt`) if the
-    /// game reverted them on startup, save load, or character switch. Touches ONLY customized
-    /// body/genital hair kinds, leaving all clothing and other slots intact so it coexists cleanly
-    /// with `Outfit Tools`.
+    /// Re-applies this character's persisted body/genital hair choices (`body_hair.txt`) whenever
+    /// GTA VI, the native wardrobe, cutscenes, character switches, or external mods (`bbc-mods`
+    /// `wardrobe_naked`) revert or overwrite them. Touches ONLY customized body/genital hair kinds,
+    /// leaving all clothing, naked state, and CBBE/vi_body meshes 100% untouched.
     fn try_restore_body_hair(&mut self, g: &Game<'_>, ped: &viper::Ped<'_>, model: Model, is_partner: bool) -> bool {
+        if !self.sliders.persist_body_hair {
+            return false;
+        }
         let Some(saved_hair) = self.body_hair.get(model.hash()).cloned() else {
             return false;
         };
@@ -1406,11 +1409,12 @@ impl Wardrobe {
         if self.load(g).is_err() {
             return false;
         }
+        self.observe_anchor_for_model(model.hash(), &current_items);
         let refused: &[viper::appearance::Item] = self.refused.iter().find(|r| r.0 == who).map_or(&[], |r| r.1.as_slice());
         let Some(target) = body_hair::apply_to_items(&current_items, &saved_hair, |h| self.piece_kind_of(h), refused) else {
             return false;
         };
-        self.last_pin_apply = 3; // 3 * 1.5s = 4.5s cooldown
+        self.last_pin_apply = 2; // 2 * 1.5s = 3.0s cooldown
         viper::log!(
             "appearance: restoring {} body/genital hair for {:016X} ({} kind(s))",
             if is_partner { "partner" } else { "player" },
@@ -1421,6 +1425,58 @@ impl Wardrobe {
             String::from("Restored partner body/genital hair")
         } else {
             String::from("Restored body/genital hair")
+        };
+        self.change_from_restore(g, who, &current_items, target, msg, None)
+    }
+
+    /// Passive anti-outfit-reset guard: observes tiny anchor accessories on `ped`, and if
+    /// `keep_anchor_accessory` is ON while `ped` currently wears **0 wearable clothing/piercing
+    /// items** (e.g. after `bbc-mods`'s `Naked` wardrobe option or external undress stripped all
+    /// clothes), attaches 1 tiny unobtrusive anchor accessory (preferring `bbc-mods`-safe ear/body
+    /// studs & anklets when `bbc-mods` is active) without touching clothes or CBBE body meshes.
+    fn try_protect_anchor_accessory(&mut self, g: &Game<'_>, ped: &viper::Ped<'_>, model: Model, is_partner: bool) -> bool {
+        if !self.sliders.keep_anchor_accessory {
+            return false;
+        }
+        let Ok(who) = ped.entity().handle() else { return false };
+        if self.last.as_ref().is_some_and(|(j, until)| j.who == who && g.now_ms() < *until) {
+            return false;
+        }
+        let Ok(o) = viper::appearance::Outfit::of(g, ped) else { return false };
+        let current_items = o.items(g);
+        o.release(g);
+        // Never touch an empty/uninitialized ped while streaming in.
+        if current_items.len() <= 1 {
+            return false;
+        }
+        if self.pieces.is_empty() && self.load(g).is_err() {
+            return false;
+        }
+        self.observe_anchor_for_model(model.hash(), &current_items);
+        if crate::anchor::has_anti_reset_item(
+            &current_items,
+            |h| self.piece_kind_of(h),
+            |h| self.is_identity_hash(h),
+        ) {
+            return false;
+        }
+        let mut target = current_items.clone();
+        let Some(anchor) = self.ensure_anchor_on_target(g, who, &current_items, &mut target) else {
+            return false;
+        };
+        self.last_pin_apply = 3; // 3 * 1.5s = 4.5s cooldown
+        viper::log!(
+            "appearance: anti-reset anchor {:08X}:{:08X} kept on {} ({:016X}, bbc_safe={})",
+            anchor.hash,
+            anchor.variant,
+            if is_partner { "partner" } else { "player" },
+            model.hash(),
+            self.bbc_safe_anchor_mode(),
+        );
+        let msg = if is_partner {
+            String::from("Kept partner anti-reset anchor accessory")
+        } else {
+            String::from("Kept anti-reset anchor accessory")
         };
         self.change_from_restore(g, who, &current_items, target, msg, None)
     }
@@ -1493,11 +1549,14 @@ impl Wardrobe {
         self.reapply_live_sliders(g);
         self.sync_pin_redirects(g);
         let need_any_body_only = self.preset_mode == PresetMode::BodyOnly && self.profiles.has_any_saved_body();
+        let need_any_hair = self.sliders.persist_body_hair && !self.body_hair.is_empty();
+        let need_any_anchor = self.sliders.keep_anchor_accessory;
         if self.preset_pins[0].is_empty()
             && self.preset_pins[1].is_empty()
-            && self.body_hair.is_empty()
+            && !need_any_hair
             && !self.profiles.has_any_pending()
             && !need_any_body_only
+            && !need_any_anchor
         {
             return;
         }
@@ -1531,14 +1590,20 @@ impl Wardrobe {
             if self.try_restore_saved_body(g, &me, model, slot, false) {
                 return;
             }
-            // 4. Standalone 10-kind body/genital hair persistence.
-            if self.try_restore_body_hair(g, &me, model, false) {
-                return;
-            }
+        }
+        // 4. Unconditional 10-kind body/genital hair persistence (active even with pinned presets,
+        //    native wardrobe edits, or bbc-mods Naked — touches ONLY saved hair slots).
+        if self.try_restore_body_hair(g, &me, model, false) {
+            return;
+        }
+        // 5. Passive anti-outfit-reset anchor accessory guard (protects 0-clothing outfits
+        //    including bbc-mods's Naked wardrobe option from GTA VI's blue-jeans fallback).
+        if self.try_protect_anchor_accessory(g, &me, model, false) {
+            return;
         }
         // Also keep the non-played partner protagonist (e.g. when called while solo or after edits)
-        // in their staged edits, pinned preset, Body Only profile, or saved body/genital hair
-        // without waiting for a character switch.
+        // in their staged edits, pinned preset, Body Only profile, saved body/genital hair, or
+        // anti-reset anchor accessory without waiting for a character switch.
         let other_slot = 1 - slot;
         let other_lead = if other_slot == 0 { LEAD_MAN } else { LEAD_WOMAN };
         let other_model = self.lead_redirects[other_slot].unwrap_or(other_lead);
@@ -1546,8 +1611,10 @@ impl Wardrobe {
         let need_other_pin = !self.preset_pins[other_slot].is_empty();
         let need_other_body =
             self.preset_mode == PresetMode::BodyOnly && !self.profiles.leads[other_slot].saved_body.is_empty();
-        let need_other_hair = self.body_hair.get(other_model.hash()).is_some();
-        if !need_other_staged && !need_other_pin && !need_other_body && !need_other_hair {
+        let need_other_hair =
+            self.sliders.persist_body_hair && self.body_hair.get(other_model.hash()).is_some();
+        let need_other_anchor = self.sliders.keep_anchor_accessory;
+        if !need_other_staged && !need_other_pin && !need_other_body && !need_other_hair && !need_other_anchor {
             return;
         }
         let me_handle = Some(who);
@@ -1570,13 +1637,14 @@ impl Wardrobe {
                     need_other_pin && self.preset(g, &self.preset_pins[other_slot]).is_none();
                 let other_pin_inactive =
                     !need_other_pin || self.pin_paused_for[other_slot] == other_who || other_pin_missing;
-                if other_pin_inactive {
-                    if need_other_body && self.try_restore_saved_body(g, &ped, other_model, other_slot, true) {
-                        break;
-                    }
-                    if need_other_hair {
-                        let _ = self.try_restore_body_hair(g, &ped, other_model, true);
-                    }
+                if other_pin_inactive && need_other_body && self.try_restore_saved_body(g, &ped, other_model, other_slot, true) {
+                    break;
+                }
+                if need_other_hair && self.try_restore_body_hair(g, &ped, other_model, true) {
+                    break;
+                }
+                if need_other_anchor {
+                    let _ = self.try_protect_anchor_accessory(g, &ped, other_model, true);
                 }
                 break;
             }

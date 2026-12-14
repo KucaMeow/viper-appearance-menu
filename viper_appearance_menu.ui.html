@@ -172,8 +172,8 @@
 <body>
   <div class="stack">
     <div class="card">
-      <div class="section-title">Appearance Menu v0.1.22-beta.1 (Beta Channel)</div>
-      <div class="status">Beta build with Native Safehouse Wardrobe integration, 36 real-time continuous Body Sliders + CBBE starter presets, and automatic bbc-mods / vi_body / CBBE / Extended Shops compatibility.</div>
+      <div class="section-title">Appearance Menu v0.1.22-beta.2 (Beta Channel)</div>
+      <div class="status">Beta build with Native Safehouse Wardrobe integration, 36 real-time continuous Body Sliders + CBBE starter presets, automatic bbc-mods / vi_body / CBBE / Extended Shops compatibility, bbc-mods-safe Anti-Outfit-Reset Anchor Accessory protection, and unbreakable Body &amp; Genital Hair persistence.</div>
     </div>
     <div class="card">
       <div class="section-title">Outfit Editor</div>
@@ -256,6 +256,14 @@
         <label class="switch"><input id="sliders_uncapped" type="checkbox" /><span class="track"><span class="thumb"></span></span></label>
       </div>
       <div class="toggle-row">
+        <div class="toggle-copy"><strong>Keep anchor accessory (anti-outfit-reset)</strong><span>Whenever an outfit or bbc-mods's Naked wardrobe option leaves 0 wearable items, keeps 1 tiny unobtrusive accessory (preferring bbc-mods-safe ear/body studs &amp; anklets when bbc-mods is active) so GTA VI never forces blue jeans + tank top</span></div>
+        <label class="switch"><input id="keep_anchor_accessory" type="checkbox" /><span class="track"><span class="thumb"></span></span></label>
+      </div>
+      <div class="toggle-row">
+        <div class="toggle-copy"><strong>Persist body &amp; genital hair</strong><span>Automatically preserves all 10 body &amp; genital hair choices (including shaved/removed) across startup, save loads, character switches, wardrobe edits, cutscenes, and bbc-mods Naked — without touching clothes or CBBE body meshes</span></div>
+        <label class="switch"><input id="persist_body_hair" type="checkbox" /><span class="track"><span class="thumb"></span></span></label>
+      </div>
+      <div class="toggle-row">
         <div class="toggle-copy"><strong>Leg holster takes the pistol</strong><span>With a leg holster on, a holstered pistol goes into it, whatever belt you wear</span></div>
         <label class="switch"><input id="leg_holster_first" type="checkbox" /><span class="track"><span class="thumb"></span></span></label>
       </div>
@@ -302,7 +310,7 @@
   </div>
 <script>
   const KEYS = { menu: "F8", restore: "none", rescan: "none", animal_attack: "none", preset_1: "none", preset_2: "none", preset_3: "none", preset_4: "none", preset_5: "none" };
-  const FLAGS = { preview: true, wardrobe_screen: true, menu_camera: true, only_my_character: true, replace_same_place: true, keep_lower_details: false, no_tights_cull: false, native_wardrobe: true, sliders_uncapped: false, leg_holster_first: true, animals_attack: true, show_unsorted: true, show_codes: true, notifications: false };
+  const FLAGS = { preview: true, wardrobe_screen: true, menu_camera: true, only_my_character: true, replace_same_place: true, keep_lower_details: false, no_tights_cull: false, native_wardrobe: true, sliders_uncapped: false, keep_anchor_accessory: true, persist_body_hair: true, leg_holster_first: true, animals_attack: true, show_unsorted: true, show_codes: true, notifications: false };
   const SECONDS = 20, MAX_PRESETS = 20, MAX_BYTES = 3900, MAX_RESULTS = 60;
   const IDLE = "Changes apply the next time you start the game";
   const $ = (id) => document.getElementById(id);
