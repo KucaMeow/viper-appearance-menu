@@ -4241,6 +4241,14 @@ impl Wardrobe {
         self.body_hair_read = true;
         let Ok(text) = g.read_mod_text(body_hair::FILE) else { return };
         self.body_hair = body_hair::Store::parse(&text);
+        let cleaned = self.body_hair.sanitize();
+        if cleaned > 0 {
+            self.write_body_hair(g);
+            viper::log!(
+                "appearance: auto-cleaned {cleaned} orphan hair-color override(s) in {}",
+                body_hair::FILE
+            );
+        }
         if !self.body_hair.is_empty() {
             viper::log!(
                 "appearance: loaded saved body/genital hair (Jason: {} kind(s), Lucia: {} kind(s))",

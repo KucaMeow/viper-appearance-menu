@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.22-beta.7
+
+- **Auto-Healed Orphan Hair-Color Overrides in `body_hair.txt` + Bulletproof Tug-of-War Circuit Breaker**:
+  - Fixed `Shave / Remove All` leaving older `Genital Hair Color` (`0xCEAA_17C8`) / `Body Hair Color` (`0x1A6F_9D53`) overrides in `body_hair.txt`, which caused GTA VI to repeatedly try streaming/equipping hair colors onto an already shaved character (`the clothes didn't load in time` + repeated `Restored body/genital hair` calls).
+  - `read_body_hair()` now auto-cleans any orphaned hair-color overrides whose parent hair style is `Removed` right on startup (auto-healing existing `body_hair.txt` files automatically — no save restart or manual file deletion needed!).
+  - Hardened `RestoreGuard` so brief 1.5s clean ticks between external-mod flips no longer reset the rolling tug-of-war counter back to `retry=0` (widened window to 45s and required 15s of continuous stability before resetting).
+- Includes all `v0.1.22-beta.6` upgrades: live Wardrobe mirror/clone ped updates + post-exit stickiness, 11 browsable category submenus inside the native Safehouse Wardrobe `"Appearance Menu"` tab, one-shot Wardrobe-open shaved hair sync, auto-cleaned `custom_names.txt`, and full `bbc-mods v0.7.28` compatibility.
+
 ## v0.1.22-beta.6
 
 - **Live On-Screen Visual Updates Inside GTA VI's Native Safehouse Wardrobe (Mirror/Clone Ped + Exit Stickiness)**:

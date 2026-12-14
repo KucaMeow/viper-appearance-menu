@@ -1412,7 +1412,7 @@ impl Wardrobe {
         let refused: &[viper::appearance::Item] = self.refused.iter().find(|r| r.0 == who).map_or(&[], |r| r.1.as_slice());
         let Some(target) = body_hair::apply_to_items(&current_items, &saved_hair, |h| self.piece_kind_of(h), refused) else {
             if !is_partner {
-                self.hair_guard.note_clean();
+                self.hair_guard.note_clean(g.now_ms());
             }
             return false;
         };

@@ -43,6 +43,17 @@ pub const BODY_HAIR_KINDS: [u32; 10] = [
     0x926F_8865,             // leghaircolor      ("Hair / Leg hair / Color")
 ];
 
+/// Pairs of `(hair_style_kind, hair_color_kind)` — when a style is explicitly `Removed` (shaved),
+/// any orphaned color override for that same hair region must be cleared so the game never tries
+/// to stream/equip a color piece onto a shaved slot.
+const HAIR_STYLE_COLOR_PAIRS: &[(u32, u32)] = &[
+    (KIND_GENITAL_HAIR, KIND_GENITAL_HAIR_COLOR),
+    (KIND_BODY_HAIR, KIND_BODY_HAIR_COLOR),
+    (KIND_CHEST_HAIR, 0xC551_E613),
+    (0x13CF_4B00, 0x6F31_50CE),
+    (KIND_LEG_HAIR, 0x926F_8865),
+];
+
 /// Returns `true` if `kind_hash` is one of the 10 body/genital hair MetaPed kinds.
 pub fn is_body_hair_kind(kind_hash: u32) -> bool {
     BODY_HAIR_KINDS.contains(&kind_hash)
@@ -167,10 +178,17 @@ pub fn apply_to_items<F: Fn(u32) -> Option<u32>>(
         return None;
     }
 
-    // Build effective per-kind actions, skipping Items slots whose pieces were all refused.
+    // Build effective per-kind actions, skipping Items slots whose pieces were all refused
+    // and skipping orphaned color overrides whose parent style kind is explicitly `Removed`.
     let mut active: BTreeMap<u32, HairSlot> = BTreeMap::new();
     for (&kind, slot) in hair {
         if !is_body_hair_kind(kind) {
+            continue;
+        }
+        if HAIR_STYLE_COLOR_PAIRS
+            .iter()
+            .any(|&(style_k, color_k)| color_k == kind && hair.get(&style_k) == Some(&HairSlot::Removed))
+        {
             continue;
         }
         match slot {
@@ -295,7 +313,9 @@ impl Store {
     }
 
     /// Marks both genital hair (`0x8C8F_5410`) and body hair (`0xA228_CC57`, which includes
-    /// Lucia's `0x1058_A252` pubic hair) as explicitly shaved/removed for `model`.
+    /// Lucia's `0x1058_A252` pubic hair) as explicitly shaved/removed for `model`, clearing any
+    /// leftover color or secondary body-hair overrides so shaved peds never try to stream/equip
+    /// orphaned hair colors.
     /// Returns `true` if persisted state changed.
     pub fn set_shaved_genital_and_body(&mut self, model: u64) -> bool {
         if model == 0 {
@@ -304,15 +324,27 @@ impl Store {
         if !self.by_model.contains_key(&model) && self.by_model.len() >= MAX_MODELS {
             return false;
         }
-        let entry = self.by_model.entry(model).or_default();
-        let mut changed = false;
-        for kind in [KIND_GENITAL_HAIR, KIND_BODY_HAIR] {
-            if entry.get(&kind) != Some(&HairSlot::Removed) {
-                entry.insert(kind, HairSlot::Removed);
-                changed = true;
+        let mut next = BodyHairMap::new();
+        next.insert(KIND_GENITAL_HAIR, HairSlot::Removed);
+        next.insert(KIND_BODY_HAIR, HairSlot::Removed);
+        let prev = self.by_model.insert(model, next.clone());
+        prev.as_ref() != Some(&next)
+    }
+
+    /// Removes orphaned hair-color overrides whose parent style kind is explicitly `Removed`
+    /// (e.g. stale `CEAA17C8` / `1A6F9D53` entries left in `body_hair.txt` before shaving).
+    /// Returns how many stale entries were cleaned.
+    pub fn sanitize(&mut self) -> usize {
+        let mut removed = 0usize;
+        for map in self.by_model.values_mut() {
+            for &(style_k, color_k) in HAIR_STYLE_COLOR_PAIRS {
+                if map.get(&style_k) == Some(&HairSlot::Removed) && map.remove(&color_k).is_some() {
+                    removed += 1;
+                }
             }
         }
-        changed
+        self.by_model.retain(|_, m| !m.is_empty());
+        removed
     }
 
     /// Compares `old` and `new` outfits for `model` and persists any body/genital hair kind that
@@ -498,8 +530,11 @@ impl Store {
 /// Prevents a tug-of-war loop (and repeated outfit rebuild morph flashes!) if an external mod
 /// (such as `bbc-mods` `wardrobe_naked` or `undress-wardrobe`) keeps re-adding `0x1058_A252`
 /// right after Appearance Menu strips it:
-/// - Tracks both identical-outfit stuck retries (`3s -> 8s -> 20s -> 45s`) AND a rolling window
-///   (if >= 3 background restores fire within 20 seconds, pauses background hair restores for 60s).
+/// - Tracks both identical-outfit stuck retries (`3s -> 8s -> 20s -> 45s`) AND a 45-second rolling
+///   window (if >= 3 background restores fire within 45 seconds, pauses background hair restores
+///   for 60s — even if brief clean ticks or outfit changes happen in between!).
+/// - `note_clean(now_ms)` only clears stuck/window counters after 15 seconds of continuous clean
+///   ticks so a single 1.5s clean gap during tug-of-war never defeats the circuit breaker.
 /// - Resets immediately on manual hair edits, character switches, save reloads, or wardrobe exit.
 #[derive(Clone, Debug, Default)]
 pub struct RestoreGuard {
@@ -509,6 +544,7 @@ pub struct RestoreGuard {
     window_start_ms: u64,
     window_hits: u8,
     tripped_until_ms: u64,
+    clean_since_ms: u64,
 }
 
 impl RestoreGuard {
@@ -516,24 +552,35 @@ impl RestoreGuard {
         *self = Self::default();
     }
 
-    /// Call when the ped's hair already matches saved preferences (clears stuck-outfit retries).
-    pub fn note_clean(&mut self) {
-        self.last_sig = 0;
-        self.same_sig_retries = 0;
-        self.backoff_until_ms = 0;
+    /// Call when the ped's hair matches saved preferences. Only resets stuck/window counters after
+    /// 15 seconds of continuous stability so brief 1.5s gaps during external-mod tug-of-war never
+    /// reset the rolling circuit breaker back to `retry=0`.
+    pub fn note_clean(&mut self, now_ms: u64) {
+        if self.clean_since_ms == 0 {
+            self.clean_since_ms = now_ms.max(1);
+            return;
+        }
+        if now_ms.saturating_sub(self.clean_since_ms) >= 15_000 {
+            self.last_sig = 0;
+            self.same_sig_retries = 0;
+            self.backoff_until_ms = 0;
+            self.window_start_ms = 0;
+            self.window_hits = 0;
+        }
     }
 
     /// Decides whether a background hair restore may run at `now_ms` for outfit signature `sig`.
-    /// Returns `Ok(retry_count)` if allowed, or `Err(just_tripped)` if blocked (`just_tripped == true`
+    /// Returns `Ok(hit_count)` if allowed, or `Err(just_tripped)` if blocked (`just_tripped == true`
     /// the single time the 60s tug-of-war breaker engages so callers can log once).
     pub fn allow(&mut self, now_ms: u64, sig: u64) -> Result<u8, bool> {
+        self.clean_since_ms = 0;
         if now_ms < self.tripped_until_ms {
             return Err(false);
         }
         if sig == self.last_sig && now_ms < self.backoff_until_ms {
             return Err(false);
         }
-        if self.window_start_ms == 0 || now_ms.saturating_sub(self.window_start_ms) > 20_000 {
+        if self.window_start_ms == 0 || now_ms.saturating_sub(self.window_start_ms) > 45_000 {
             self.window_start_ms = now_ms;
             self.window_hits = 0;
         }
@@ -542,6 +589,7 @@ impl RestoreGuard {
             self.window_hits = 0;
             return Err(true);
         }
+        let prior_hits = self.window_hits;
         self.window_hits = self.window_hits.saturating_add(1);
         if sig == self.last_sig {
             self.same_sig_retries = self.same_sig_retries.saturating_add(1);
@@ -556,7 +604,7 @@ impl RestoreGuard {
             self.same_sig_retries = 0;
             self.backoff_until_ms = now_ms.saturating_add(3_000);
         }
-        Ok(self.same_sig_retries)
+        Ok(self.same_sig_retries.max(prior_hits))
     }
 }
 
@@ -763,20 +811,52 @@ mod tests {
     #[test]
     fn restore_guard_prevents_external_mod_tug_of_war_loops() {
         let mut g = RestoreGuard::default();
-        // 3 rapid restores within 20s (even with changing outfit signatures from another mod) are allowed,
-        // then the 4th trips the 60-second tug-of-war circuit breaker!
-        assert_eq!(g.allow(10_000, 101), Ok(0));
-        assert_eq!(g.allow(14_000, 102), Ok(0));
-        assert_eq!(g.allow(18_000, 103), Ok(0));
-        assert_eq!(g.allow(22_000, 104), Err(true)); // breaker tripped!
-        assert_eq!(g.allow(50_000, 105), Err(false)); // stays quiet during 60s pause
+        // 3 restores within 45s (even with changing outfit signatures AND brief clean ticks in
+        // between, matching bobinson's 233s -> 250s -> 255s log!) escalate hit counts and trip
+        // the 60-second tug-of-war circuit breaker!
+        assert_eq!(g.allow(233_000, 101), Ok(0));
+        g.note_clean(235_000); // brief 2s clean gap must NOT reset tug-of-war counter!
+        assert_eq!(g.allow(250_000, 102), Ok(1));
+        g.note_clean(252_000);
+        assert_eq!(g.allow(255_000, 103), Ok(2));
+        assert_eq!(g.allow(260_000, 104), Err(true)); // breaker tripped!
+        assert_eq!(g.allow(290_000, 105), Err(false)); // stays quiet during 60s pause
         // After 60s cooldown expires, allows again cleanly.
-        assert_eq!(g.allow(83_000, 106), Ok(0));
+        assert_eq!(g.allow(321_000, 106), Ok(0));
+        // Continuous 15s clean period resets counters cleanly.
+        g.note_clean(322_000);
+        g.note_clean(338_000);
+        assert_eq!(g.allow(340_000, 107), Ok(0));
         // Reset (character switch / manual edit / wardrobe exit) clears breaker immediately.
-        assert_eq!(g.allow(85_000, 107), Ok(0));
-        assert_eq!(g.allow(87_000, 108), Ok(0));
-        assert_eq!(g.allow(89_000, 109), Err(true));
+        assert_eq!(g.allow(342_000, 108), Ok(1));
+        assert_eq!(g.allow(344_000, 109), Ok(2));
+        assert_eq!(g.allow(346_000, 110), Err(true));
         g.reset();
-        assert_eq!(g.allow(90_000, 110), Ok(0));
+        assert_eq!(g.allow(347_000, 111), Ok(0));
+    }
+
+    #[test]
+    fn shave_and_sanitize_strip_orphan_hair_color_overrides() {
+        // Exact state from bobinson_am_beta5_2.log: Lucia shaved genital + body hair, yet old
+        // genitalhaircolor (CEAA17C8) & bodyhaircolor (1A6F9D53) lingered in body_hair.txt.
+        let raw = "6B13B6B43F959856\t8C8F5410=NONE;A228CC57=NONE;CEAA17C8=11110001:1;1A6F9D53=22220002:1\n";
+        let mut s = Store::parse(raw);
+        let lucia = 0x6B13_B6B4_3F95_9856u64;
+        assert_eq!(s.count(lucia), 4);
+        // Even before sanitize, apply_to_items ignores orphan colors whose parent hair is Removed!
+        let shaved_ped = vec![it(0xAAAA_0001, 0)];
+        assert_eq!(apply_to_items(&shaved_ped, s.get(lucia).unwrap(), test_kind, &[]), None);
+
+        // Sanitize strips both orphan colors permanently so body_hair.txt drops from 4 -> 2 kinds.
+        assert_eq!(s.sanitize(), 2);
+        assert_eq!(s.count(lucia), 2);
+        assert_eq!(s.get(lucia).unwrap().get(&KIND_GENITAL_HAIR), Some(&HairSlot::Removed));
+        assert_eq!(s.get(lucia).unwrap().get(&KIND_BODY_HAIR), Some(&HairSlot::Removed));
+
+        // Shaving from scratch after picking colors also wipes orphan color overrides immediately.
+        s.record_diff(lucia, &[], &[it(0x1111_0001, 1), it(0x2222_0002, 1)], test_kind);
+        assert_eq!(s.count(lucia), 4);
+        assert!(s.set_shaved_genital_and_body(lucia));
+        assert_eq!(s.count(lucia), 2);
     }
 }
