@@ -1,0 +1,1555 @@
+//! Native GTA VI (1.0.2.1) continuous Body Sliders (`0x833288fb` expression store + `0x2deefadd`
+//! rig inputs) and CBBE / `bbc-mods` (`vi_body.dll`) compatibility layer.
+//!
+//! - Drives all 36 verified native `GC*` body-shape channels directly at 60 FPS with zero outfit
+//!   rebuild via `RVA_GET_ENT_TBL` (`0x04D9_FA40`), `RVA_SET_EXPR_FLOAT` (`0x04F8_2240`), and
+//!   `RVA_SET_RIG_FLOAT` (`0x04F9_5310`).
+//! - Ships CBBE-compatible starter presets (tuned inside GTA VI's clean rig envelope) and persists
+//!   per-character slider sets independently for Jason (`slot 0`) and Lucia (`slot 1`) in
+//!   `mods/viper_appearance_menu/body_sliders.txt`.
+//! - Automatically detects external body/CBBE mods (`vi_body.dll`, VISF, etc.) by inspecting the
+//!   prologues of `RVA_APPLY_BODYSHAPE` (`0x0118_2D30`), `RVA_CR_SKELETON_POSE_UPDATE`
+//!   (`0x04DA_5740`), and `RVA_LOOKUP_FLEX31266` (`0x03E4_95E0`). When active (`Auto` + detected,
+//!   or explicitly `On`), Appearance Menu yields `RVA_APPLY_BODYSHAPE` and protects CBBE/external
+//!   body-mesh slots during preset/Body-Only/Full applies so there are zero hook conflicts and zero
+//!   morph fighting.
+
+use alloc::collections::BTreeMap;
+use alloc::format;
+use alloc::string::{String, ToString};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+
+/// Persisted slider & compatibility settings file under `mods/viper_appearance_menu/`.
+pub const FILE: &str = "body_sliders.txt";
+
+/// Slider category grouping for the in-game `Body sliders` menu.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SliderCategory {
+    #[default]
+    BreastsChest,
+    ButtHips,
+    WaistAbs,
+    LegsArms,
+    TorsoProportions,
+}
+
+impl SliderCategory {
+    pub const ALL: [SliderCategory; 5] = [
+        Self::BreastsChest,
+        Self::ButtHips,
+        Self::WaistAbs,
+        Self::LegsArms,
+        Self::TorsoProportions,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::BreastsChest => "Breasts & Chest",
+            Self::ButtHips => "Butt & Hips",
+            Self::WaistAbs => "Waist, Belly & Abs",
+            Self::LegsArms => "Legs & Arms",
+            Self::TorsoProportions => "Torso & Proportions",
+        }
+    }
+
+    pub const fn description(self) -> &'static str {
+        match self {
+            Self::BreastsChest => "Continuous bust size, height, spacing, cleavage, roundness, and chest fullness/muscle.",
+            Self::ButtHips => "Continuous butt projection, fullness, glute lift, hip width, height, and curves.",
+            Self::WaistAbs => "Continuous waist snatch, belly flatness/fullness, abs sculpt, and obliques.",
+            Self::LegsArms => "Continuous thigh, calf, upper arm, biceps, triceps, and forearm fullness/muscle.",
+            Self::TorsoProportions => "Continuous shoulders, back/lats, neck thickness/traps, and head scale.",
+        }
+    }
+}
+
+/// One verified native GTA VI `0x833288fb` expression -> `0x2deefadd` rig morph channel.
+#[derive(Clone, Copy, Debug)]
+pub struct MorphChannel {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub category: SliderCategory,
+    pub female: bool,
+    pub male: bool,
+    pub expr_hash: u32,
+    pub pos_rig_hash: u32,
+    pub neg_rig_hash: Option<u32>,
+    pub std_min: f32,
+    pub std_max: f32,
+    pub ext_min: f32,
+    pub ext_max: f32,
+}
+
+impl MorphChannel {
+    pub fn range(&self, uncapped: bool) -> (f32, f32) {
+        if uncapped {
+            (self.ext_min, self.ext_max)
+        } else {
+            (self.std_min, self.std_max)
+        }
+    }
+}
+
+/// All 36 verified native GTA VI 1.0.2.1 `Body_Shapes` expression/rig channels.
+pub const CHANNELS: &[MorphChannel] = &[
+    // --- Breasts & Chest (8) ---
+    MorphChannel {
+        id: "gcbreasts",
+        label: "Breast Size",
+        category: SliderCategory::BreastsChest,
+        female: true,
+        male: true,
+        expr_hash: 0x70B0_D600,
+        pos_rig_hash: 0x377B_0101,
+        neg_rig_hash: Some(0x48F9_0678),
+        std_min: -1.0,
+        std_max: 1.0,
+        ext_min: -1.2,
+        ext_max: 2.2,
+    },
+    MorphChannel {
+        id: "gcbreastheight",
+        label: "Breast Height (Perk / Sag)",
+        category: SliderCategory::BreastsChest,
+        female: true,
+        male: true,
+        expr_hash: 0xB51B_08C2,
+        pos_rig_hash: 0xF9BC_636E,
+        neg_rig_hash: Some(0x12B6_DD5F),
+        std_min: -1.0,
+        std_max: 1.0,
+        ext_min: -1.5,
+        ext_max: 1.5,
+    },
+    MorphChannel {
+        id: "gcbreastspacing",
+        label: "Breast Spacing (Close / Wide)",
+        category: SliderCategory::BreastsChest,
+        female: true,
+        male: true,
+        expr_hash: 0x2651_EB30,
+        pos_rig_hash: 0xB3E7_142F,
+        neg_rig_hash: Some(0x36C8_00C8),
+        std_min: -1.0,
+        std_max: 1.0,
+        ext_min: -1.5,
+        ext_max: 1.5,
+    },
+    MorphChannel {
+        id: "gccleavage",
+        label: "Cleavage / Push-Up",
+        category: SliderCategory::BreastsChest,
+        female: true,
+        male: false,
+        expr_hash: 0x046F_C973,
+        pos_rig_hash: 0xF9DC_7B4C,
+        neg_rig_hash: Some(0xC771_7EDF),
+        std_min: -1.0,
+        std_max: 1.0,
+        ext_min: -1.2,
+        ext_max: 1.8,
+    },
+    MorphChannel {
+        id: "gcplasticbreasts",
+        label: "Breast Roundness",
+        category: SliderCategory::BreastsChest,
+        female: true,
+        male: false,
+        expr_hash: 0xB0EA_E798,
+        pos_rig_hash: 0x8A7D_0C78,
+        neg_rig_hash: Some(0xB2EF_CB7F),
+        std_min: -1.0,
+        std_max: 1.0,
+        ext_min: -1.2,
+        ext_max: 1.8,
+    },
+    MorphChannel {
+        id: "gcchestheight",
+        label: "Chest Height",
+        category: SliderCategory::BreastsChest,
+        female: true,
+        male: true,
+        expr_hash: 0xBD1A_803C,
+        pos_rig_hash: 0xA064_C82B,
+        neg_rig_hash: Some(0x9B89_A2B0),
+        std_min: -1.0,
+        std_max: 1.0,
+        ext_min: -1.4,
+        ext_max: 1.4,
+    },
+    MorphChannel {
+        id: "gcweightchest",
+        label: "Chest Fullness / Volume",
+        category: SliderCategory::BreastsChest,
+        female: true,
+        male: true,
+        expr_hash: 0x4C36_E931,
+        pos_rig_hash: 0xFBC1_8785,
+        neg_rig_hash: Some(0x4716_4EB7),
+        std_min: -1.0,
+        std_max: 1.0,
+        ext_min: -1.2,
+        ext_max: 2.0,
+    },
+    MorphChannel {
+        id: "gcmusclechest",
+        label: "Chest / Pecs Muscle",
+        category: SliderCategory::BreastsChest,
+        female: true,
+        male: true,
+        expr_hash: 0xACC9_E540,
+        pos_rig_hash: 0xF8CA_1901,
+        neg_rig_hash: Some(0xDBA5_F186),
+        std_min: 0.0,
+        std_max: 1.0,
+        ext_min: 0.0,
+        ext_max: 1.8,
+    },
+    // --- Butt & Hips (7) ---
+    MorphChannel {
+        id: "gcbutt",
+        label: "Butt Shape / Projection",
+        category: SliderCategory::ButtHips,
+        female: true,
+        male: true,
+        expr_hash: 0x6771_D74B,
+        pos_rig_hash: 0x5A50_2AE2,
+        neg_rig_hash: Some(0xCCD0_4271),
+        std_min: -1.0,
+        std_max: 1.0,
+        ext_min: -1.2,
+        ext_max: 2.2,
+    },
+    MorphChannel {
+        id: "gcweightbutt",
+        label: "Butt Size / Fullness",
+        category: SliderCategory::ButtHips,
+        female: true,
+        male: true,
+        expr_hash: 0x7D60_5FDC,
+        pos_rig_hash: 0xB65F_7951,
+        neg_rig_hash: Some(0x1D70_BFC2),
+        std_min: -1.0,
+        std_max: 1.0,
+        ext_min: -1.2,
+        ext_max: 2.2,
+    },
+    MorphChannel {
+        id: "gcmusclebutt",
+        label: "Glute Muscle / Lift",
+        category: SliderCategory::ButtHips,
+        female: true,
+        male: true,
+        expr_hash: 0x1342_F586,
+        pos_rig_hash: 0x2267_FEEB,
+        neg_rig_hash: Some(0xC9A0_21C1),
+        std_min: 0.0,
+        std_max: 1.0,
+        ext_min: 0.0,
+        ext_max: 1.8,
+    },
+    MorphChannel {
+        id: "gchipwidth",
+        label: "Hip Width",
+        category: SliderCategory::ButtHips,
+        female: true,
+        male: true,
+        expr_hash: 0x7081_0061,
+        pos_rig_hash: 0x6C83_D62B,
+        neg_rig_hash: Some(0x5FEE_9DBE),
+        std_min: -0.5,
+        std_max: 1.0,
+        ext_min: -1.0,
+        ext_max: 2.0,
+    },
+    MorphChannel {
+        id: "gchipheight",
+        label: "Hip Height",
+        category: SliderCategory::ButtHips,
+        female: true,
+        male: true,
+        expr_hash: 0x6D8A_C802,
+        pos_rig_hash: 0xA64A_2B22,
+        neg_rig_hash: Some(0xEE16_A69C),
+        std_min: -1.0,
+        std_max: 1.0,
+        ext_min: -1.4,
+        ext_max: 1.4,
+    },
+    MorphChannel {
+        id: "gcweighthip",
+        label: "Hip Curves / Volume",
+        category: SliderCategory::ButtHips,
+        female: true,
+        male: true,
+        expr_hash: 0x15D0_A4A8,
+        pos_rig_hash: 0x0978_BF99,
+        neg_rig_hash: Some(0x596B_89F1),
+        std_min: -1.0,
+        std_max: 1.0,
+        ext_min: -1.2,
+        ext_max: 2.2,
+    },
+    MorphChannel {
+        id: "gcmusclehip",
+        label: "Hip Muscle",
+        category: SliderCategory::ButtHips,
+        female: true,
+        male: true,
+        expr_hash: 0x2BAE_83F2,
+        pos_rig_hash: 0xFC1A_AED3,
+        neg_rig_hash: Some(0xD480_A9EE),
+        std_min: 0.0,
+        std_max: 1.0,
+        ext_min: 0.0,
+        ext_max: 1.6,
+    },
+    // --- Waist, Belly & Abs (4) ---
+    MorphChannel {
+        id: "gcweightmuffin",
+        label: "Waist Width (Neg=Snatched)",
+        category: SliderCategory::WaistAbs,
+        female: true,
+        male: true,
+        expr_hash: 0xDE96_EAB6,
+        pos_rig_hash: 0xB0C8_1E7F,
+        neg_rig_hash: Some(0x9FFE_C641),
+        std_min: -1.0,
+        std_max: 1.0,
+        ext_min: -1.6,
+        ext_max: 1.8,
+    },
+    MorphChannel {
+        id: "gcweightbelly",
+        label: "Belly (Neg=Flat, Pos=Full)",
+        category: SliderCategory::WaistAbs,
+        female: true,
+        male: true,
+        expr_hash: 0x3CE4_43F0,
+        pos_rig_hash: 0xEFC8_58C0,
+        neg_rig_hash: Some(0x74A5_940E),
+        std_min: -1.0,
+        std_max: 1.0,
+        ext_min: -1.4,
+        ext_max: 2.0,
+    },
+    MorphChannel {
+        id: "gcmusclebelly",
+        label: "Abs / Core Sculpt",
+        category: SliderCategory::WaistAbs,
+        female: true,
+        male: true,
+        expr_hash: 0x9E38_A73E,
+        pos_rig_hash: 0x860A_629A,
+        neg_rig_hash: Some(0x561A_14CC),
+        std_min: 0.0,
+        std_max: 1.0,
+        ext_min: 0.0,
+        ext_max: 1.8,
+    },
+    MorphChannel {
+        id: "gcmusclemuffin",
+        label: "Obliques / Side Abs",
+        category: SliderCategory::WaistAbs,
+        female: true,
+        male: true,
+        expr_hash: 0x020F_BAE0,
+        pos_rig_hash: 0x3F08_8CD7,
+        neg_rig_hash: Some(0x0CCC_E700),
+        std_min: 0.0,
+        std_max: 1.0,
+        ext_min: 0.0,
+        ext_max: 1.8,
+    },
+    // --- Legs & Arms (10) ---
+    MorphChannel {
+        id: "gcweightthigh",
+        label: "Thigh Thickness / Curves",
+        category: SliderCategory::LegsArms,
+        female: true,
+        male: true,
+        expr_hash: 0x8AB1_6CDE,
+        pos_rig_hash: 0x525A_6395,
+        neg_rig_hash: Some(0x7636_CA63),
+        std_min: -1.0,
+        std_max: 1.0,
+        ext_min: -1.2,
+        ext_max: 2.0,
+    },
+    MorphChannel {
+        id: "gcmusclethigh",
+        label: "Thigh / Quad Muscle",
+        category: SliderCategory::LegsArms,
+        female: true,
+        male: true,
+        expr_hash: 0x5E04_6BF7,
+        pos_rig_hash: 0x9E37_DC2E,
+        neg_rig_hash: Some(0xEE5E_FE7C),
+        std_min: 0.0,
+        std_max: 1.0,
+        ext_min: 0.0,
+        ext_max: 1.8,
+    },
+    MorphChannel {
+        id: "gcweightcalf",
+        label: "Calf Volume",
+        category: SliderCategory::LegsArms,
+        female: true,
+        male: true,
+        expr_hash: 0x04C1_466F,
+        pos_rig_hash: 0x4C92_B04A,
+        neg_rig_hash: Some(0xB392_5C52),
+        std_min: -1.0,
+        std_max: 1.0,
+        ext_min: -1.2,
+        ext_max: 1.8,
+    },
+    MorphChannel {
+        id: "gcmusclecalf",
+        label: "Calf Muscle",
+        category: SliderCategory::LegsArms,
+        female: true,
+        male: true,
+        expr_hash: 0x38E8_3680,
+        pos_rig_hash: 0x798A_A11F,
+        neg_rig_hash: Some(0xE678_1BB4),
+        std_min: 0.0,
+        std_max: 1.0,
+        ext_min: 0.0,
+        ext_max: 1.8,
+    },
+    MorphChannel {
+        id: "gcweightupperarm",
+        label: "Upper Arm Fullness",
+        category: SliderCategory::LegsArms,
+        female: true,
+        male: true,
+        expr_hash: 0x488A_AFC9,
+        pos_rig_hash: 0xC8A4_1369,
+        neg_rig_hash: Some(0x5A70_29E5),
+        std_min: -1.0,
+        std_max: 1.0,
+        ext_min: -1.2,
+        ext_max: 1.8,
+    },
+    MorphChannel {
+        id: "gcmuscleupperarm",
+        label: "Upper Arm Muscle",
+        category: SliderCategory::LegsArms,
+        female: true,
+        male: true,
+        expr_hash: 0x7F76_781D,
+        pos_rig_hash: 0x3765_7A6B,
+        neg_rig_hash: Some(0x7C25_E2B8),
+        std_min: 0.0,
+        std_max: 1.0,
+        ext_min: 0.0,
+        ext_max: 1.8,
+    },
+    MorphChannel {
+        id: "gcmusclebiceps",
+        label: "Biceps Peak",
+        category: SliderCategory::LegsArms,
+        female: true,
+        male: true,
+        expr_hash: 0xC88F_0058,
+        pos_rig_hash: 0xC0FD_5915,
+        neg_rig_hash: Some(0x6DB5_E9A1),
+        std_min: 0.0,
+        std_max: 1.0,
+        ext_min: 0.0,
+        ext_max: 1.8,
+    },
+    MorphChannel {
+        id: "gcmuscletriceps",
+        label: "Triceps Definition",
+        category: SliderCategory::LegsArms,
+        female: true,
+        male: true,
+        expr_hash: 0x0C63_8D39,
+        pos_rig_hash: 0xA981_E727,
+        neg_rig_hash: Some(0x0D3E_1127),
+        std_min: 0.0,
+        std_max: 1.0,
+        ext_min: 0.0,
+        ext_max: 1.8,
+    },
+    MorphChannel {
+        id: "gcweightforearm",
+        label: "Forearm Fullness",
+        category: SliderCategory::LegsArms,
+        female: true,
+        male: true,
+        expr_hash: 0xD58E_F471,
+        pos_rig_hash: 0x7E5F_130B,
+        neg_rig_hash: Some(0x49C5_AC98),
+        std_min: -1.0,
+        std_max: 1.0,
+        ext_min: -1.2,
+        ext_max: 1.8,
+    },
+    MorphChannel {
+        id: "gcmuscleforearm",
+        label: "Forearm Muscle",
+        category: SliderCategory::LegsArms,
+        female: true,
+        male: true,
+        expr_hash: 0x10E5_DBA7,
+        pos_rig_hash: 0x33C4_E1EA,
+        neg_rig_hash: Some(0xA4B7_8DE6),
+        std_min: 0.0,
+        std_max: 1.0,
+        ext_min: 0.0,
+        ext_max: 1.8,
+    },
+    // --- Torso & Proportions (7) ---
+    MorphChannel {
+        id: "gcweightshoulder",
+        label: "Shoulder Width / Mass",
+        category: SliderCategory::TorsoProportions,
+        female: true,
+        male: true,
+        expr_hash: 0x4FA3_7EEA,
+        pos_rig_hash: 0x6D82_64CA,
+        neg_rig_hash: Some(0xFB03_9566),
+        std_min: -1.0,
+        std_max: 1.0,
+        ext_min: -1.2,
+        ext_max: 1.8,
+    },
+    MorphChannel {
+        id: "gcmuscleshoulder",
+        label: "Shoulder / Deltoid Muscle",
+        category: SliderCategory::TorsoProportions,
+        female: true,
+        male: true,
+        expr_hash: 0xF499_2B1F,
+        pos_rig_hash: 0xAB82_DA7B,
+        neg_rig_hash: Some(0xD986_861D),
+        std_min: 0.0,
+        std_max: 1.0,
+        ext_min: 0.0,
+        ext_max: 1.8,
+    },
+    MorphChannel {
+        id: "gcweightback",
+        label: "Back Fullness",
+        category: SliderCategory::TorsoProportions,
+        female: true,
+        male: true,
+        expr_hash: 0x8D9F_6ACF,
+        pos_rig_hash: 0x722B_3991,
+        neg_rig_hash: Some(0xE794_22CF),
+        std_min: -1.0,
+        std_max: 1.0,
+        ext_min: -1.2,
+        ext_max: 1.8,
+    },
+    MorphChannel {
+        id: "gcmuscleback",
+        label: "Back / Lats Muscle",
+        category: SliderCategory::TorsoProportions,
+        female: true,
+        male: true,
+        expr_hash: 0x9CE1_3CA4,
+        pos_rig_hash: 0x083E_8443,
+        neg_rig_hash: Some(0x54E5_2E85),
+        std_min: 0.0,
+        std_max: 1.0,
+        ext_min: 0.0,
+        ext_max: 1.8,
+    },
+    MorphChannel {
+        id: "gcweightneck",
+        label: "Neck Thickness",
+        category: SliderCategory::TorsoProportions,
+        female: true,
+        male: true,
+        expr_hash: 0x9CED_FC34,
+        pos_rig_hash: 0x3346_33C1,
+        neg_rig_hash: Some(0xEFC4_DBFF),
+        std_min: -1.0,
+        std_max: 1.0,
+        ext_min: -1.2,
+        ext_max: 1.6,
+    },
+    MorphChannel {
+        id: "gcmuscleneck",
+        label: "Neck / Traps Muscle",
+        category: SliderCategory::TorsoProportions,
+        female: true,
+        male: true,
+        expr_hash: 0xAF12_3D68,
+        pos_rig_hash: 0x97D1_11CF,
+        neg_rig_hash: Some(0x260C_5EFD),
+        std_min: 0.0,
+        std_max: 1.0,
+        ext_min: 0.0,
+        ext_max: 1.8,
+    },
+    MorphChannel {
+        id: "gcheadscale",
+        label: "Head Scale",
+        category: SliderCategory::TorsoProportions,
+        female: true,
+        male: false,
+        expr_hash: 0xE7B0_939B,
+        pos_rig_hash: 0x9C97_8205,
+        neg_rig_hash: None,
+        std_min: -0.5,
+        std_max: 0.5,
+        ext_min: -0.8,
+        ext_max: 0.8,
+    },
+];
+
+pub const NUM_CHANNELS: usize = 36;
+const _: () = assert!(CHANNELS.len() == NUM_CHANNELS);
+
+/// Finds the channel index for a string channel id (`"gcbreasts"`, etc.).
+pub fn channel_index(id: &str) -> Option<usize> {
+    CHANNELS.iter().position(|c| c.id.eq_ignore_ascii_case(id))
+}
+
+/// Built-in CBBE-compatible Body Slider starter preset.
+#[derive(Clone, Copy, Debug)]
+pub struct StarterPreset {
+    #[allow(dead_code)]
+    pub id: &'static str,
+    pub name: &'static str,
+    pub description: &'static str,
+    pub uncapped: bool,
+    pub values: &'static [(&'static str, f32)],
+}
+
+pub const STARTER_PRESETS: &[StarterPreset] = &[
+    StarterPreset {
+        id: "cbbe_curvy_hourglass",
+        name: "CBBE Curvy Hourglass",
+        description: "Classic CBBE silhouette: fuller bust, snatched waist, wide hips & lifted glutes inside GTA VI's clean rig envelope.",
+        uncapped: false,
+        values: &[
+            ("gcbreasts", 0.85),
+            ("gcplasticbreasts", 0.25),
+            ("gcbreastheight", 0.20),
+            ("gcbreastspacing", -0.20),
+            ("gccleavage", 0.45),
+            ("gcbutt", 0.05),
+            ("gcweightbutt", 0.40),
+            ("gcmusclebutt", 0.85),
+            ("gchipwidth", 0.80),
+            ("gcweighthip", 0.65),
+            ("gcweightthigh", 0.60),
+            ("gcweightmuffin", -0.20),
+            ("gcweightbelly", -0.45),
+            ("gcmusclebelly", 0.25),
+        ],
+    },
+    StarterPreset {
+        id: "fit_athletic_sixpack",
+        name: "Fit Athletic Six-Pack",
+        description: "Toned athletic physique with defined abs, lifted glutes, lean waist, and sculpted arms/legs.",
+        uncapped: false,
+        values: &[
+            ("gcbreasts", 0.45),
+            ("gcbreastheight", 0.40),
+            ("gcbutt", 0.25),
+            ("gcmusclebutt", 0.90),
+            ("gchipwidth", 0.35),
+            ("gcweightmuffin", -0.50),
+            ("gcweightbelly", -0.70),
+            ("gcmusclebelly", 0.95),
+            ("gcmusclemuffin", 0.85),
+            ("gcmusclethigh", 0.75),
+            ("gcmusclecalf", 0.65),
+            ("gcmuscleupperarm", 0.55),
+            ("gcmusclebiceps", 0.60),
+            ("gcmuscleshoulder", 0.55),
+            ("gcmuscleback", 0.65),
+        ],
+    },
+    StarterPreset {
+        id: "bombshell_voluptuous",
+        name: "Bombshell Voluptuous (Uncapped)",
+        description: "Ultra-curvy bombshell proportions pushing GTA VI's extended rig range cleanly without pelvis-shelf distortion.",
+        uncapped: true,
+        values: &[
+            ("gcbreasts", 1.10),
+            ("gcplasticbreasts", 0.40),
+            ("gcbreastheight", 0.25),
+            ("gcbreastspacing", -0.25),
+            ("gccleavage", 0.70),
+            ("gcbutt", 0.10),
+            ("gcweightbutt", 0.50),
+            ("gcmusclebutt", 1.00),
+            ("gchipwidth", 1.00),
+            ("gcweighthip", 0.90),
+            ("gcweightthigh", 0.85),
+            ("gcweightmuffin", -0.15),
+            ("gcweightbelly", -0.40),
+        ],
+    },
+    StarterPreset {
+        id: "slim_petite",
+        name: "Slim Petite",
+        description: "Slender, petite frame with light curves and a narrow waist.",
+        uncapped: false,
+        values: &[
+            ("gcbreasts", 0.15),
+            ("gcbreastheight", 0.35),
+            ("gcweightbutt", -0.20),
+            ("gcweighthip", -0.25),
+            ("gcweightthigh", -0.35),
+            ("gcweightmuffin", -0.60),
+            ("gcweightbelly", -0.65),
+            ("gcweightupperarm", -0.35),
+            ("gcweightshoulder", -0.30),
+        ],
+    },
+    StarterPreset {
+        id: "thick_soft_curves",
+        name: "Thick & Soft Curves (Uncapped)",
+        description: "Full-figured curvy preset using GTA VI's heavy body channels cleanly.",
+        uncapped: true,
+        values: &[
+            ("gcbreasts", 1.05),
+            ("gcweightchest", 0.80),
+            ("gcbutt", 0.25),
+            ("gcweightbutt", 0.90),
+            ("gchipwidth", 0.90),
+            ("gcweighthip", 1.05),
+            ("gcweightthigh", 1.05),
+            ("gcweightcalf", 0.80),
+            ("gcweightbelly", 0.75),
+            ("gcweightmuffin", 0.75),
+            ("gcweightupperarm", 0.65),
+            ("gcweightback", 0.80),
+        ],
+    },
+    StarterPreset {
+        id: "fit_fantasy_v3",
+        name: "Fit Fantasy Body v3 (CBBE 3BBB)",
+        description: "Calibrated from the CBBE 3BBB Fit Fantasy Body v3 curve envelope.",
+        uncapped: false,
+        values: &[
+            ("gcbreastheight", 0.20),
+            ("gcbreasts", 0.75),
+            ("gcbreastspacing", 0.05),
+            ("gcchestheight", -0.05),
+            ("gchipheight", -0.05),
+            ("gcmusclebiceps", 0.15),
+            ("gcmusclebutt", 0.65),
+            ("gcmuscletriceps", 0.10),
+            ("gcmuscleupperarm", 0.15),
+            ("gcplasticbreasts", 0.40),
+            ("gcweightback", 0.05),
+            ("gcweightbelly", 0.05),
+            ("gcweightbutt", 0.30),
+            ("gcweightcalf", 0.35),
+            ("gcweightchest", 0.20),
+            ("gcweighthip", 0.40),
+            ("gcweightmuffin", -0.45),
+            ("gcweightshoulder", 0.35),
+            ("gcweightthigh", 0.25),
+            ("gcweightupperarm", 0.15),
+        ],
+    },
+    StarterPreset {
+        id: "athletic_male",
+        name: "Athletic Muscular (Jason)",
+        description: "Broad-shouldered athletic build with defined chest, abs, arms, and back.",
+        uncapped: false,
+        values: &[
+            ("gcmusclechest", 0.85),
+            ("gcmusclebelly", 0.85),
+            ("gcmusclemuffin", 0.75),
+            ("gcmuscleshoulder", 0.85),
+            ("gcmuscleback", 0.80),
+            ("gcmuscleupperarm", 0.80),
+            ("gcmusclebiceps", 0.85),
+            ("gcmuscletriceps", 0.80),
+            ("gcmuscleforearm", 0.65),
+            ("gcmusclethigh", 0.70),
+            ("gcmusclecalf", 0.60),
+            ("gcmuscleneck", 0.55),
+            ("gcweightshoulder", 0.35),
+            ("gcweightbelly", -0.45),
+            ("gcweightmuffin", -0.40),
+        ],
+    },
+];
+
+/// Compatibility mode for CBBE / `bbc-mods` (`vi_body.dll`) / external body mods.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CbbeCompatMode {
+    /// Automatically detect `vi_body.dll` / VISF / CBBE hooks and yield body morphs & body meshes cleanly.
+    #[default]
+    Auto,
+    /// Always protect external CBBE/body meshes & yield continuous `GC*` morphs.
+    On,
+    /// Always allow Appearance Menu to control Body Sliders and body-mesh slots directly.
+    Off,
+}
+
+impl CbbeCompatMode {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Auto => Self::On,
+            Self::On => Self::Off,
+            Self::Off => Self::Auto,
+        }
+    }
+
+    pub fn as_key(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::On => "on",
+            Self::Off => "off",
+        }
+    }
+
+    pub fn parse_key(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "auto" => Some(Self::Auto),
+            "on" | "true" | "1" | "yes" => Some(Self::On),
+            "off" | "false" | "0" | "no" => Some(Self::Off),
+            _ => None,
+        }
+    }
+
+    pub fn label(self, detected: bool) -> &'static str {
+        match self {
+            Self::Auto if detected => "Auto (CBBE/vi_body detected)",
+            Self::Auto => "Auto (standalone)",
+            Self::On => "On (always yield body/morphs)",
+            Self::Off => "Off (AM owns sliders)",
+        }
+    }
+}
+
+/// Core body-mesh kind hashes protected when CBBE / external body mod compatibility is active
+/// so Appearance Menu presets never overwrite `vi_body` / CBBE / Mandy / Vicky base bodies.
+pub const CBBE_PROTECTED_KINDS: &[u32] = &[
+    0xC8F7_2E9C, // bodyuppers
+    0x70E7_77E7, // bodylowers
+    0x2A7A_13A4, // bodygenitals
+    0xC8BC_4E01, // bodygenitals2
+    0x560B_FB65, // bodynipples
+    0xDC6B_933B, // bodynipples2
+    0x0458_B227, // bodynippleareolas / skin of nipples
+];
+
+/// Returns `true` if `kind_hash` is a body-mesh or body-shape morph slot that should be left
+/// untouched when CBBE / `vi_body` compatibility is yielding.
+pub fn is_cbbe_protected_kind(kind_hash: u32, is_body_shape: bool) -> bool {
+    is_body_shape || CBBE_PROTECTED_KINDS.contains(&kind_hash)
+}
+
+/// Per-character continuous slider state (`[0] = Jason`, `[1] = Lucia`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CharacterSliders {
+    pub active_preset: String,
+    pub values: BTreeMap<String, f32>,
+}
+
+impl CharacterSliders {
+    pub fn get(&self, id: &str) -> f32 {
+        self.values.get(id).copied().unwrap_or(0.0)
+    }
+
+    pub fn set(&mut self, id: &str, value: f32) {
+        if !value.is_finite() || value.abs() < 0.001 {
+            self.values.remove(id);
+        } else {
+            let rounded = ((value * 100.0) as i32) as f32 / 100.0;
+            self.values.insert(id.to_string(), rounded);
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.active_preset.clear();
+        self.values.clear();
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.values.is_empty()
+    }
+
+    pub fn apply_starter(&mut self, preset: &StarterPreset) {
+        self.values.clear();
+        self.active_preset = preset.name.to_string();
+        for &(k, v) in preset.values {
+            self.set(k, v);
+        }
+    }
+}
+
+/// Persistent store for Body Sliders, CBBE compatibility, and Native Wardrobe toggle.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SliderStore {
+    pub leads: [CharacterSliders; 2],
+    pub uncapped: bool,
+    pub cbbe_compat: CbbeCompatMode,
+    pub native_wardrobe: bool,
+    pub toml_cbbe: Option<CbbeCompatMode>,
+    pub toml_native_wardrobe: Option<bool>,
+    pub toml_uncapped: Option<bool>,
+    pub loaded: bool,
+}
+
+impl Default for SliderStore {
+    fn default() -> Self {
+        Self {
+            leads: [CharacterSliders::default(), CharacterSliders::default()],
+            uncapped: false,
+            cbbe_compat: CbbeCompatMode::Auto,
+            native_wardrobe: true,
+            toml_cbbe: None,
+            toml_native_wardrobe: None,
+            toml_uncapped: None,
+            loaded: false,
+        }
+    }
+}
+
+impl SliderStore {
+    pub fn new(
+        toml_cbbe: Option<CbbeCompatMode>,
+        toml_native_wardrobe: Option<bool>,
+        toml_uncapped: Option<bool>,
+    ) -> Self {
+        Self {
+            leads: [CharacterSliders::default(), CharacterSliders::default()],
+            uncapped: toml_uncapped.unwrap_or(false),
+            cbbe_compat: toml_cbbe.unwrap_or(CbbeCompatMode::Auto),
+            native_wardrobe: toml_native_wardrobe.unwrap_or(true),
+            toml_cbbe,
+            toml_native_wardrobe,
+            toml_uncapped,
+            loaded: false,
+        }
+    }
+
+    /// True if Appearance Menu should yield body morphs & CBBE base meshes to an external mod.
+    pub fn cbbe_yielding(&self) -> bool {
+        match self.cbbe_compat {
+            CbbeCompatMode::On => true,
+            CbbeCompatMode::Off => false,
+            CbbeCompatMode::Auto => external_body_mod_detected(),
+        }
+    }
+
+    /// Parses `body_sliders.txt`, reconciling any launcher TOML changes cleanly.
+    /// Returns `true` if the file should be rewritten.
+    pub fn load_text(&mut self, text: &str) -> bool {
+        let mut stored_cbbe: Option<CbbeCompatMode> = None;
+        let mut seen_toml_cbbe: Option<Option<CbbeCompatMode>> = None;
+        let mut stored_nw: Option<bool> = None;
+        let mut seen_toml_nw: Option<Option<bool>> = None;
+        let mut stored_uncapped: Option<bool> = None;
+        let mut seen_toml_uncapped: Option<Option<bool>> = None;
+        let mut section: Option<usize> = None;
+        self.leads = [CharacterSliders::default(), CharacterSliders::default()];
+
+        for raw in text.trim_start_matches('\u{FEFF}').lines() {
+            let line = raw.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if line == "[jason]" {
+                section = Some(0);
+                continue;
+            }
+            if line == "[lucia]" {
+                section = Some(1);
+                continue;
+            }
+            if line == "[options]" {
+                section = None;
+                continue;
+            }
+            let Some((k, v)) = line.split_once('=') else { continue };
+            let (k, v) = (k.trim(), v.trim());
+            match section {
+                None => match k {
+                    "cbbe_compat" => stored_cbbe = CbbeCompatMode::parse_key(v),
+                    "toml_cbbe" => {
+                        seen_toml_cbbe = Some(if v.eq_ignore_ascii_case("none") {
+                            None
+                        } else {
+                            CbbeCompatMode::parse_key(v)
+                        });
+                    }
+                    "native_wardrobe" => stored_nw = parse_bool(v),
+                    "toml_native_wardrobe" => {
+                        seen_toml_nw = Some(if v.eq_ignore_ascii_case("none") {
+                            None
+                        } else {
+                            parse_bool(v)
+                        });
+                    }
+                    "uncapped" => stored_uncapped = parse_bool(v),
+                    "toml_uncapped" => {
+                        seen_toml_uncapped = Some(if v.eq_ignore_ascii_case("none") {
+                            None
+                        } else {
+                            parse_bool(v)
+                        });
+                    }
+                    _ => {}
+                },
+                Some(slot) => {
+                    if k == "preset" {
+                        self.leads[slot].active_preset = v.to_string();
+                    } else if channel_index(k).is_some() {
+                        if let Ok(val) = v.parse::<f32>() {
+                            if val.is_finite() {
+                                self.leads[slot].set(k, val.clamp(-3.0, 3.0));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut rewrite = false;
+        if let Some(prev) = seen_toml_cbbe {
+            if prev != self.toml_cbbe {
+                self.cbbe_compat = self.toml_cbbe.unwrap_or(CbbeCompatMode::Auto);
+                rewrite = true;
+            } else if let Some(s) = stored_cbbe {
+                self.cbbe_compat = s;
+            }
+        } else if let Some(s) = stored_cbbe {
+            self.cbbe_compat = s;
+        }
+
+        if let Some(prev) = seen_toml_nw {
+            if prev != self.toml_native_wardrobe {
+                self.native_wardrobe = self.toml_native_wardrobe.unwrap_or(true);
+                rewrite = true;
+            } else if let Some(s) = stored_nw {
+                self.native_wardrobe = s;
+            }
+        } else if let Some(s) = stored_nw {
+            self.native_wardrobe = s;
+        }
+
+        if let Some(prev) = seen_toml_uncapped {
+            if prev != self.toml_uncapped {
+                self.uncapped = self.toml_uncapped.unwrap_or(false);
+                rewrite = true;
+            } else if let Some(s) = stored_uncapped {
+                self.uncapped = s;
+            }
+        } else if let Some(s) = stored_uncapped {
+            self.uncapped = s;
+        }
+
+        self.sync_atomics();
+        rewrite
+    }
+
+    pub fn format_text(&self) -> String {
+        let mut out = String::new();
+        out.push_str("[options]\n");
+        out.push_str(&format!("cbbe_compat={}\n", self.cbbe_compat.as_key()));
+        out.push_str(&format!(
+            "toml_cbbe={}\n",
+            self.toml_cbbe.map_or("none", CbbeCompatMode::as_key)
+        ));
+        out.push_str(&format!("native_wardrobe={}\n", self.native_wardrobe));
+        out.push_str(&format!(
+            "toml_native_wardrobe={}\n",
+            match self.toml_native_wardrobe {
+                Some(true) => "true",
+                Some(false) => "false",
+                None => "none",
+            }
+        ));
+        out.push_str(&format!("uncapped={}\n", self.uncapped));
+        out.push_str(&format!(
+            "toml_uncapped={}\n",
+            match self.toml_uncapped {
+                Some(true) => "true",
+                Some(false) => "false",
+                None => "none",
+            }
+        ));
+        for (slot, header) in [(0usize, "[jason]"), (1usize, "[lucia]")] {
+            out.push('\n');
+            out.push_str(header);
+            out.push('\n');
+            let lead = &self.leads[slot];
+            if !lead.active_preset.is_empty() {
+                out.push_str(&format!("preset={}\n", lead.active_preset));
+            }
+            for (k, v) in &lead.values {
+                if v.is_finite() && v.abs() >= 0.001 {
+                    out.push_str(&format!("{k}={v:.2}\n"));
+                }
+            }
+        }
+        out
+    }
+
+    /// Publishes lock-free atomic slider snapshots for `hook_apply_bodyshape`.
+    pub fn sync_atomics(&self) {
+        SLIDERS_YIELDING.store(self.cbbe_yielding(), Ordering::Release);
+        SLIDERS_UNCAPPED.store(self.uncapped, Ordering::Release);
+        for slot in 0..2 {
+            let lead = &self.leads[slot];
+            let active = !lead.is_empty();
+            for (i, ch) in CHANNELS.iter().enumerate() {
+                let v = lead.get(ch.id);
+                SLOT_VALUES[slot][i].store(v.to_bits(), Ordering::Relaxed);
+            }
+            SLOT_ACTIVE[slot].store(active, Ordering::Release);
+        }
+    }
+}
+
+fn parse_bool(s: &str) -> Option<bool> {
+    match s.trim().to_ascii_lowercase().as_str() {
+        "true" | "1" | "yes" | "on" => Some(true),
+        "false" | "0" | "no" | "off" => Some(false),
+        _ => None,
+    }
+}
+
+// --- Lock-free atomic state shared with `hook_apply_bodyshape` ---
+
+static EXTERNAL_BODY_MOD: AtomicBool = AtomicBool::new(false);
+static BODYSHAPE_HOOK_INSTALLED: AtomicBool = AtomicBool::new(false);
+static SLIDERS_YIELDING: AtomicBool = AtomicBool::new(false);
+static SLIDERS_UNCAPPED: AtomicBool = AtomicBool::new(false);
+static SLOT_ACTIVE: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+static SLOT_VALUES: [[AtomicU32; NUM_CHANNELS]; 2] =
+    [const { [const { AtomicU32::new(0) }; NUM_CHANNELS] }; 2];
+static ORIG_APPLY_BODYSHAPE: AtomicUsize = AtomicUsize::new(0);
+static HOOK_APPLIES: AtomicU32 = AtomicU32::new(0);
+
+/// Returns `true` if an external CBBE / `vi_body` / VISF body hook was detected in the game image.
+pub fn external_body_mod_detected() -> bool {
+    EXTERNAL_BODY_MOD.load(Ordering::Acquire)
+}
+
+/// Returns `true` if Appearance Menu installed its own `RVA_APPLY_BODYSHAPE` post-hook.
+#[allow(dead_code)]
+pub fn hook_installed() -> bool {
+    BODYSHAPE_HOOK_INSTALLED.load(Ordering::Acquire)
+}
+
+/// Number of outfit rebuilds where our `RVA_APPLY_BODYSHAPE` hook re-applied live sliders.
+#[allow(dead_code)]
+pub fn hook_apply_count() -> u32 {
+    HOOK_APPLIES.load(Ordering::Relaxed)
+}
+
+/// Test-only helper to simulate detection of an external body mod (`vi_body.dll` / CBBE).
+#[cfg(test)]
+pub fn set_external_body_mod_for_test(detected: bool) {
+    EXTERNAL_BODY_MOD.store(detected, Ordering::Release);
+}
+
+// --- Verified GTA VI 1.0.2.1 RVAs & Prologues ---
+
+#[cfg(all(not(test), target_os = "windows", target_arch = "x86_64"))]
+mod runtime {
+    use super::*;
+    use core::ffi::c_void;
+    use viper_rt::hooks;
+
+    const RVA_APPLY_BODYSHAPE: u32 = 0x0118_2D30;
+    const PROLOGUE_APPLY_BODYSHAPE: &[u8] = &[
+        0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x83, 0xB9, 0x60, 0x01, 0x00, 0x00,
+        0x00,
+    ];
+    const RVA_CR_SKELETON_POSE_UPDATE: u32 = 0x04DA_5740;
+    const PROLOGUE_SKELETON_POSE: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54];
+    const RVA_LOOKUP_FLEX31266: u32 = 0x03E4_95E0;
+    const PROLOGUE_FLEX31266: &[u8] = &[0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x28];
+
+    const RVA_GET_ENT_TBL: usize = 0x04D9_FA40;
+    const RVA_EXPR_COMP_IDX: usize = 0x0ABC_3B18;
+    const RVA_RIG_PARENT_IDX: usize = 0x099A_9FE8;
+    const RVA_RIG_COMP_IDX: usize = 0x0A95_DF30;
+    const RVA_SET_EXPR_FLOAT: usize = 0x04F8_2240;
+    const RVA_SET_RIG_FLOAT: usize = 0x04F9_5310;
+
+    const ENT_HANDLE_OFF: usize = 0x9C;
+    const NS_BODY_EXPR: u64 = 0x8332_88FB;
+    const JASON_MODEL: u64 = 0xFBF1_DAE4_1545_B75D;
+    const LUCIA_MODEL: u64 = 0x6B13_B6B4_3F95_9856;
+
+    #[inline]
+    fn valid_ptr(p: usize) -> bool {
+        (0x1_0000..=0x7FFF_FFFF_FFFF).contains(&p)
+    }
+
+    #[inline]
+    fn rd<T: Copy>(addr: usize) -> Option<T> {
+        if !valid_ptr(addr) {
+            return None;
+        }
+        // SAFETY: `addr` is a canonical user-mode pointer inside a live GTA VI 1.0.2.1 struct.
+        Some(unsafe { viper_rt::engine::rd::<T>(addr) })
+    }
+
+    fn lookup_ent_component(ent_tbl: usize, comp_idx_byte: u8) -> Option<usize> {
+        let base_off = 0x18 + (comp_idx_byte as usize) * 6;
+        for k in 0..6 {
+            let slot = rd::<u8>(ent_tbl + base_off + k)?;
+            if slot != 0x1E {
+                return rd::<usize>(ent_tbl + 0xA0 + (slot as usize) * 8).filter(|&p| valid_ptr(p));
+            }
+        }
+        None
+    }
+
+    /// Reads the ped's model key (`[ped + 0x20] -> +0x60`) and maps Jason -> 0, Lucia -> 1.
+    fn lead_slot_of_ped(ped: usize) -> Option<usize> {
+        let arch = rd::<usize>(ped + 0x20).filter(|&p| valid_ptr(p))?;
+        let key = rd::<u64>(arch + 0x60)?;
+        match key {
+            JASON_MODEL => Some(0),
+            LUCIA_MODEL => Some(1),
+            _ => None,
+        }
+    }
+
+    /// Applies an array of 36 continuous channel floats directly to a live ped pointer.
+    /// Returns `(expr_ok, rig_ok)`.
+    pub fn apply_values_to_ped(
+        ped_addr: usize,
+        is_male: bool,
+        uncapped: bool,
+        values: &[f32; NUM_CHANNELS],
+    ) -> (bool, bool) {
+        let base = hooks::game_base();
+        if base == 0 || !valid_ptr(ped_addr) {
+            return (false, false);
+        }
+        let Some(ped_handle) = rd::<u32>(ped_addr + ENT_HANDLE_OFF) else {
+            return (false, false);
+        };
+        // SAFETY: verified GTA VI 1.0.2.1 `RVA_GET_ENT_TBL` read-only handle->component table lookup.
+        let get_ent_tbl: unsafe extern "system" fn(u32) -> usize =
+            unsafe { core::mem::transmute(base + RVA_GET_ENT_TBL) };
+        let ent_tbl = unsafe { get_ent_tbl(ped_handle) };
+        if !valid_ptr(ent_tbl) {
+            return (false, false);
+        }
+
+        let mut expr_ok = false;
+        let mut rig_ok = false;
+
+        // 1. Expression store (`expr_comp + 0xA8`).
+        if let Some(idx) = rd::<u8>(base + RVA_EXPR_COMP_IDX) {
+            if let Some(expr_comp) = lookup_ent_component(ent_tbl, idx) {
+                let set_expr: unsafe extern "system" fn(usize, u64, f32, u32) =
+                    unsafe { core::mem::transmute(base + RVA_SET_EXPR_FLOAT) };
+                let store = expr_comp + 0xA8;
+                for (i, ch) in CHANNELS.iter().enumerate() {
+                    if (is_male && !ch.male) || (!is_male && !ch.female) {
+                        continue;
+                    }
+                    let (lo, hi) = ch.range(uncapped);
+                    let val = values[i].clamp(lo, hi);
+                    let key64 = (NS_BODY_EXPR << 32) | u64::from(ch.expr_hash);
+                    // SAFETY: verified `RVA_SET_EXPR_FLOAT(store, key64, val, 2)` on live ped.
+                    unsafe { set_expr(store, key64, val, 2) };
+                }
+                expr_ok = true;
+            }
+        }
+
+        // 2. Rig float inputs (`RVA_SET_RIG_FLOAT`).
+        if let (Some(p_idx), Some(r_idx)) = (
+            rd::<u8>(base + RVA_RIG_PARENT_IDX),
+            rd::<u8>(base + RVA_RIG_COMP_IDX),
+        ) {
+            if let Some(parent_comp) = lookup_ent_component(ent_tbl, p_idx) {
+                if let Some(rig_holder) =
+                    rd::<usize>(parent_comp + 0x18).filter(|&p| valid_ptr(p))
+                {
+                    if let Some(u) = rd::<u8>(rig_holder + 0xC0 + r_idx as usize)
+                        .filter(|&u| u != 0xFF)
+                    {
+                        if let Some(rig_comp) = rd::<usize>(rig_holder + 0x10 + (u as usize) * 8)
+                            .filter(|&p| valid_ptr(p))
+                        {
+                            let set_rig: unsafe extern "system" fn(usize, u32, f32) =
+                                unsafe { core::mem::transmute(base + RVA_SET_RIG_FLOAT) };
+                            for (i, ch) in CHANNELS.iter().enumerate() {
+                                if (is_male && !ch.male) || (!is_male && !ch.female) {
+                                    continue;
+                                }
+                                let (lo, hi) = ch.range(uncapped);
+                                let val = values[i].clamp(lo, hi);
+                                if val >= 0.0 {
+                                    unsafe { set_rig(rig_comp, ch.pos_rig_hash, val) };
+                                    if let Some(neg) = ch.neg_rig_hash {
+                                        unsafe { set_rig(rig_comp, neg, 0.0) };
+                                    }
+                                } else {
+                                    unsafe { set_rig(rig_comp, ch.pos_rig_hash, 0.0) };
+                                    if let Some(neg) = ch.neg_rig_hash {
+                                        unsafe { set_rig(rig_comp, neg, -val) };
+                                    }
+                                }
+                            }
+                            rig_ok = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        (expr_ok, rig_ok)
+    }
+
+    unsafe extern "system" fn hook_apply_bodyshape(ped_cloth_comp: usize, apply_shapes: u32) {
+        let orig_addr = ORIG_APPLY_BODYSHAPE.load(Ordering::Acquire);
+        if orig_addr != 0 {
+            let orig: unsafe extern "system" fn(usize, u32) = core::mem::transmute(orig_addr);
+            orig(ped_cloth_comp, apply_shapes);
+        }
+        if SLIDERS_YIELDING.load(Ordering::Acquire)
+            || (apply_shapes & 0xFF) == 0
+            || !valid_ptr(ped_cloth_comp)
+        {
+            return;
+        }
+        if rd::<u32>(ped_cloth_comp + 0x160).unwrap_or(0) == 0 {
+            return;
+        }
+        let Some(raw_ped) = rd::<u64>(ped_cloth_comp + 8) else {
+            return;
+        };
+        let ped = (raw_ped & !0xF) as usize;
+        if !valid_ptr(ped) {
+            return;
+        }
+        let Some(slot) = lead_slot_of_ped(ped) else {
+            return;
+        };
+        if !SLOT_ACTIVE[slot].load(Ordering::Acquire) {
+            return;
+        }
+        let mut vals = [0.0f32; NUM_CHANNELS];
+        for i in 0..NUM_CHANNELS {
+            vals[i] = f32::from_bits(SLOT_VALUES[slot][i].load(Ordering::Relaxed));
+        }
+        let uncapped = SLIDERS_UNCAPPED.load(Ordering::Acquire);
+        let (e_ok, r_ok) = apply_values_to_ped(ped, slot == 0, uncapped, &vals);
+        if e_ok || r_ok {
+            HOOK_APPLIES.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// Probes for external CBBE / `vi_body` / VISF hooks and installs our `RVA_APPLY_BODYSHAPE`
+    /// post-hook only when safe (pristine stock prologue & not yielding).
+    pub fn install(mode: CbbeCompatMode) {
+        let base = hooks::game_base();
+        let size = hooks::game_size();
+        if base == 0 {
+            return;
+        }
+        // SAFETY: `base..base+size` is the mapped game image.
+        let bodyshape_patched = unsafe {
+            hooks::is_prologue_patched(base, size, RVA_APPLY_BODYSHAPE, PROLOGUE_APPLY_BODYSHAPE)
+        };
+        let skel_patched = unsafe {
+            hooks::is_prologue_patched(base, size, RVA_CR_SKELETON_POSE_UPDATE, PROLOGUE_SKELETON_POSE)
+        };
+        let flex_patched = unsafe {
+            hooks::is_prologue_patched(base, size, RVA_LOOKUP_FLEX31266, PROLOGUE_FLEX31266)
+        };
+        let ext = bodyshape_patched || skel_patched || flex_patched;
+        EXTERNAL_BODY_MOD.store(ext, Ordering::Release);
+
+        let yielding = match mode {
+            CbbeCompatMode::On => true,
+            CbbeCompatMode::Off => false,
+            CbbeCompatMode::Auto => ext,
+        };
+        SLIDERS_YIELDING.store(yielding, Ordering::Release);
+
+        if ext {
+            viper::log!(
+                "sliders: external CBBE/body mod detected (bodyshape={bodyshape_patched}, skel={skel_patched}, flex={flex_patched}); compat={} yielding={yielding}",
+                mode.as_key()
+            );
+        }
+
+        if bodyshape_patched || yielding {
+            return;
+        }
+
+        // SAFETY: exact 16-byte position-independent prologue verified against 1.0.2.1.
+        match unsafe {
+            hooks::detour_prologue(
+                base,
+                size,
+                RVA_APPLY_BODYSHAPE,
+                PROLOGUE_APPLY_BODYSHAPE,
+                hook_apply_bodyshape as *const c_void,
+                Some(&ORIG_APPLY_BODYSHAPE),
+            )
+        } {
+            Ok(Some(_)) => {
+                BODYSHAPE_HOOK_INSTALLED.store(true, Ordering::Release);
+                viper::log!("sliders: installed ApplyBodyshape hook ({NUM_CHANNELS} native GC* channels ready)");
+            }
+            Ok(None) => {
+                EXTERNAL_BODY_MOD.store(true, Ordering::Release);
+                if mode == CbbeCompatMode::Auto {
+                    SLIDERS_YIELDING.store(true, Ordering::Release);
+                }
+                viper::log!("sliders: ApplyBodyshape already hooked externally; yielding safely");
+            }
+            Err(e) => {
+                viper::log!("sliders: ApplyBodyshape hook skipped: {e}");
+            }
+        }
+    }
+}
+
+#[cfg(not(all(not(test), target_os = "windows", target_arch = "x86_64")))]
+mod runtime {
+    use super::*;
+
+    pub fn apply_values_to_ped(
+        _ped_addr: usize,
+        _is_male: bool,
+        _uncapped: bool,
+        _values: &[f32; NUM_CHANNELS],
+    ) -> (bool, bool) {
+        (false, false)
+    }
+
+    pub fn install(mode: CbbeCompatMode) {
+        let yielding = match mode {
+            CbbeCompatMode::On => true,
+            CbbeCompatMode::Off => false,
+            CbbeCompatMode::Auto => external_body_mod_detected(),
+        };
+        SLIDERS_YIELDING.store(yielding, Ordering::Release);
+    }
+}
+
+/// Probes external body mods and installs the `ApplyBodyshape` hook when safe.
+pub fn install(mode: CbbeCompatMode) {
+    runtime::install(mode);
+}
+
+/// Disables slider re-application cleanly on mod unload.
+pub fn shutdown() {
+    SLIDERS_YIELDING.store(true, Ordering::Release);
+    SLOT_ACTIVE[0].store(false, Ordering::Release);
+    SLOT_ACTIVE[1].store(false, Ordering::Release);
+}
+
+/// Applies `sliders` immediately onto a live ped address (60 FPS, zero outfit rebuild).
+pub fn apply_to_ped(
+    ped_addr: usize,
+    is_male: bool,
+    uncapped: bool,
+    sliders: &CharacterSliders,
+) -> (bool, bool) {
+    let mut vals = [0.0f32; NUM_CHANNELS];
+    for (i, ch) in CHANNELS.iter().enumerate() {
+        vals[i] = sliders.get(ch.id);
+    }
+    runtime::apply_values_to_ped(ped_addr, is_male, uncapped, &vals)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::collections::BTreeSet;
+
+    #[test]
+    fn all_36_channels_have_unique_ids_and_valid_ranges() {
+        let mut ids = BTreeSet::new();
+        let mut exprs = BTreeSet::new();
+        let mut pos_rigs = BTreeSet::new();
+        for ch in CHANNELS {
+            assert!(ids.insert(ch.id), "duplicate id {}", ch.id);
+            assert!(exprs.insert(ch.expr_hash), "duplicate expr {:#x}", ch.expr_hash);
+            assert!(pos_rigs.insert(ch.pos_rig_hash), "duplicate pos_rig {:#x}", ch.pos_rig_hash);
+            assert!(ch.std_min <= ch.std_max, "bad std range on {}", ch.id);
+            assert!(ch.ext_min <= ch.std_min && ch.ext_max >= ch.std_max, "bad ext range on {}", ch.id);
+        }
+        assert_eq!(CHANNELS.len(), 36);
+    }
+
+    #[test]
+    fn all_starter_presets_reference_valid_channels() {
+        assert!(STARTER_PRESETS.len() >= 7);
+        for p in STARTER_PRESETS {
+            assert!(!p.values.is_empty(), "empty preset {}", p.id);
+            for &(k, v) in p.values {
+                let idx = channel_index(k).unwrap_or_else(|| panic!("unknown channel {k} in {}", p.id));
+                let ch = &CHANNELS[idx];
+                let (lo, hi) = ch.range(p.uncapped);
+                assert!(
+                    v >= lo - 1e-4 && v <= hi + 1e-4,
+                    "preset {} channel {k}={v} outside [{lo}, {hi}]",
+                    p.id
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn slider_store_round_trip_and_toml_reconcile() {
+        let mut s = SliderStore::new(None, None, None);
+        s.cbbe_compat = CbbeCompatMode::On;
+        s.native_wardrobe = false;
+        s.uncapped = true;
+        s.leads[1].apply_starter(&STARTER_PRESETS[0]);
+        s.leads[0].set("gcmusclechest", 0.75);
+
+        let text = s.format_text();
+        let mut loaded = SliderStore::new(None, None, None);
+        assert!(!loaded.load_text(&text));
+        assert_eq!(loaded.cbbe_compat, CbbeCompatMode::On);
+        assert!(!loaded.native_wardrobe);
+        assert!(loaded.uncapped);
+        assert_eq!(loaded.leads[1].active_preset, "CBBE Curvy Hourglass");
+        assert!((loaded.leads[1].get("gcbreasts") - 0.85).abs() < 0.01);
+        assert!((loaded.leads[0].get("gcmusclechest") - 0.75).abs() < 0.01);
+
+        // Changing launcher TOML overrides stored file option cleanly.
+        let mut from_toml = SliderStore::new(Some(CbbeCompatMode::Off), Some(true), Some(false));
+        assert!(from_toml.load_text(&text));
+        assert_eq!(from_toml.cbbe_compat, CbbeCompatMode::Off);
+        assert!(from_toml.native_wardrobe);
+        assert!(!from_toml.uncapped);
+    }
+
+    #[test]
+    fn cbbe_compat_auto_detects_and_protects_body_kinds() {
+        set_external_body_mod_for_test(false);
+        let mut s = SliderStore::new(None, None, None);
+        assert!(!s.cbbe_yielding());
+
+        set_external_body_mod_for_test(true);
+        assert!(s.cbbe_yielding());
+
+        s.cbbe_compat = CbbeCompatMode::Off;
+        assert!(!s.cbbe_yielding());
+
+        s.cbbe_compat = CbbeCompatMode::On;
+        set_external_body_mod_for_test(false);
+        assert!(s.cbbe_yielding());
+
+        // Body upper/lower/genitals/nipples + BodyShape morphs are protected; clothing is NOT.
+        assert!(is_cbbe_protected_kind(0xC8F7_2E9C, false));
+        assert!(is_cbbe_protected_kind(0x70E7_77E7, false));
+        assert!(is_cbbe_protected_kind(0x1234_5678, true));
+        assert!(!is_cbbe_protected_kind(0x1D4C_528A, false)); // pants
+    }
+}

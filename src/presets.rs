@@ -183,6 +183,14 @@ fn walk(g: &Game<'_>, path: &str, depth: usize, folders: &mut Vec<String>, prese
     }
 }
 
+/// Returns all saved preset paths (sorted across all folders) for native wardrobe integration.
+pub(crate) fn all_preset_paths(g: &Game<'_>) -> Vec<String> {
+    let mut folders = Vec::new();
+    let mut presets = Vec::new();
+    walk(g, "", 0, &mut folders, &mut presets);
+    presets
+}
+
 fn file(path: &str) -> String {
     format!("{}{EXT}", full(path))
 }
@@ -404,7 +412,7 @@ impl Wardrobe {
         }
     }
 
-    fn preset(&self, g: &Game<'_>, path: &str) -> Option<Preset> {
+    pub(crate) fn preset(&self, g: &Game<'_>, path: &str) -> Option<Preset> {
         let mut p = match path.strip_prefix(LAUNCHER).and_then(|p| p.strip_prefix('/')) {
             Some(n) => self.presets.iter().find(|p| p.name == n).cloned(),
             None => read(g, path),
@@ -960,7 +968,7 @@ impl Wardrobe {
 
     /// Loads everything in a preset onto the active player, live companion, or offline target
     /// protagonist (`Jason` / `Lucia`). Respects `Full`, `Clothing Only`, and `Body Only` modes.
-    fn wear(&mut self, g: &Game<'_>, p: Preset) -> Result<()> {
+    pub(crate) fn wear(&mut self, g: &Game<'_>, p: Preset) -> Result<()> {
         self.redirects_suppressed = false;
         let _ = self.load(g);
         self.read_body_hair(g);
@@ -984,6 +992,7 @@ impl Wardrobe {
                     items = updated;
                 }
             }
+            let items = self.apply_cbbe_compat_filter(&now, items);
             self.change_to(g, who, &now, items, format!("Wearing preset: {}", p.name), Some(p.path.clone()));
             return Ok(());
         }
@@ -1023,6 +1032,7 @@ impl Wardrobe {
                     (target, format!("Wearing preset: {}", p.name))
                 }
             };
+            let items = self.apply_cbbe_compat_filter(&now, items);
             self.change_to(g, who, &now, items, msg, Some(p.path.clone()));
             return Ok(());
         }
@@ -1175,6 +1185,7 @@ impl Wardrobe {
         if !self.preset_pins[slot].is_empty() && staged_preset.as_deref() != Some(self.preset_pins[slot].as_str()) {
             self.pin_paused_for[slot] = Some(who);
         }
+        let target = self.apply_cbbe_compat_filter(&current_items, target);
         let want: Vec<viper::appearance::Item> = target.iter().copied().filter(|t| !refused.contains(t)).collect();
         let same = current_items.len() == want.len()
             && want.iter().all(|t| current_items.iter().any(|c| c.hash == t.hash && c.variant == t.variant));
@@ -1292,12 +1303,14 @@ impl Wardrobe {
             body_hair::apply_to_items(&p.items, &p.body_hair, |h| self.piece_kind_of(h), refused)
                 .unwrap_or_else(|| p.items.clone())
         };
+        let target = self.apply_cbbe_compat_filter(&current_items, target);
         if target.is_empty() {
             return false;
         }
         // Pieces the game refused when this ped was last dressed can't be put on: a ped wearing
         // all the rest already wears the preset. (Counting them made the restore run again and
         // again, every few seconds, over anything else put on.)
+        let target = self.apply_cbbe_compat_filter(&current_items, target);
         let want: Vec<viper::appearance::Item> = target.iter().copied().filter(|t| !refused.contains(t)).collect();
         let same = current_items.len() == want.len()
             && want.iter().all(|t| current_items.iter().any(|c| c.hash == t.hash && c.variant == t.variant));
@@ -1348,6 +1361,7 @@ impl Wardrobe {
                 target = updated;
             }
         }
+        let target = self.apply_cbbe_compat_filter(&current_items, target);
         let want: Vec<viper::appearance::Item> = target.iter().copied().filter(|t| !refused.contains(t)).collect();
         let same = current_items.len() == want.len()
             && want.iter().all(|t| current_items.iter().any(|c| c.hash == t.hash && c.variant == t.variant));
@@ -1475,6 +1489,8 @@ impl Wardrobe {
         self.read_presets(g);
         self.read_body_hair(g);
         self.read_profiles(g);
+        self.read_sliders(g);
+        self.reapply_live_sliders(g);
         self.sync_pin_redirects(g);
         let need_any_body_only = self.preset_mode == PresetMode::BodyOnly && self.profiles.has_any_saved_body();
         if self.preset_pins[0].is_empty()

@@ -7,7 +7,7 @@
 **Change how your character looks, or become someone else.**<br>
 A mod for the [VIper](https://viper-mods.com/) launcher.
 
-[![Version](https://img.shields.io/badge/version-0.1.21-1b4f8a)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.1.22--beta.1-1b4f8a)](CHANGELOG.md)
 [![VIper](https://img.shields.io/badge/VIper-0.2.20-1b4f8a)](https://viper-mods.com/)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-1b4f8a)](LICENSE)
 
@@ -20,8 +20,8 @@ A mod for the [VIper](https://viper-mods.com/) launcher.
 | | |
 | --- | --- |
 | 👕 **Clothes** | Any clothes and accessories the mod can list, sorted by kind. Search by name, color or ID. Ready-made outfits too. |
-| 🧍 **Body editor** | Hair, face, skin, makeup, tattoos, body shape and more. The shape and color of one part are side by side. **Body shape** has all 539 game morph presets across 13 regions and 40 categories (breast & chest, butt, hips, belly, obliques, back, shoulders, neck, arms, thighs, calves, overall). |
-| 🪞 **Wardrobe screen** | Pick a piece, then its style, with a camera on the part you change. Turn your character and zoom in. |
+| 🧍 **Body editor** | Hair, face, skin, makeup, tattoos, body shape, and continuous sliders. **Body shape** has all 539 game morph presets across 13 regions and 40 categories; **Body sliders (Beta)** drives all 36 continuous native `GC*` morph channels live with CBBE-compatible starter presets and automatic `vi_body` / CBBE compatibility. |
+| 🪞 **Wardrobe screen & Native Wardrobe (Beta)** | Pick a piece on a wardrobe screen with a camera, OR browse your saved presets, Favorites, and NPC outfits directly inside Jason & Lucia's native safehouse Wardrobe tab (cooperates safely with `bbc-mods` / Extended Shops). |
 | 🎭 **Become someone else** | Play as people and animals, or let the mod pick a random one. As an animal, the attack button bites or mauls whoever is in front of you. |
 | ⭐ **Favorites** | Star any clothing, accessory, hair, makeup, tattoo or body morph part with <kbd>Tab</kbd> (KB) or <kbd>Y</kbd>/<kbd>Triangle</kbd> (controller) while browsing, and jump straight to per-character categorized Favorites from the top menu. |
 | 💾 **Presets** | Save your whole look under a name: character, clothes and body. Sort presets into folders and bind up to five to keys. |

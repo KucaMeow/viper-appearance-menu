@@ -172,6 +172,10 @@
 <body>
   <div class="stack">
     <div class="card">
+      <div class="section-title">Appearance Menu v0.1.22-beta.1 (Beta Channel)</div>
+      <div class="status">Beta build with Native Safehouse Wardrobe integration, 36 real-time continuous Body Sliders + CBBE starter presets, and automatic bbc-mods / vi_body / CBBE / Extended Shops compatibility.</div>
+    </div>
+    <div class="card">
       <div class="section-title">Outfit Editor</div>
       <div class="row">
         <select id="presetList" aria-label="Preset"></select>
@@ -236,6 +240,22 @@
         <label class="switch"><input id="no_tights_cull" type="checkbox" /><span class="track"><span class="thumb"></span></span></label>
       </div>
       <div class="toggle-row">
+        <div class="toggle-copy"><strong>Native Wardrobe integration (Beta)</strong><span>Adds an 'Appearance Menu' tab inside Jason &amp; Lucia's safehouse Wardrobe with your saved presets, Favorites, and NPC outfits (automatically yields if bbc-mods / Extended Shops is installed)</span></div>
+        <label class="switch"><input id="native_wardrobe" type="checkbox" /><span class="track"><span class="thumb"></span></span></label>
+      </div>
+      <div class="field gap">
+        <label for="cbbe_compat">CBBE / External Body Mod compatibility</label>
+        <select id="cbbe_compat">
+          <option value="auto">Auto (detect vi_body / CBBE / VISF and yield body morphs &amp; base meshes)</option>
+          <option value="on">On (always protect external CBBE / body meshes &amp; yield morphs)</option>
+          <option value="off">Off (Appearance Menu drives all 36 continuous Body Sliders)</option>
+        </select>
+      </div>
+      <div class="toggle-row">
+        <div class="toggle-copy"><strong>Uncapped Body Sliders range</strong><span>Allows extended BodySlide slider range (-1.5 to +2.2) in Body editor &gt; Body sliders</span></div>
+        <label class="switch"><input id="sliders_uncapped" type="checkbox" /><span class="track"><span class="thumb"></span></span></label>
+      </div>
+      <div class="toggle-row">
         <div class="toggle-copy"><strong>Leg holster takes the pistol</strong><span>With a leg holster on, a holstered pistol goes into it, whatever belt you wear</span></div>
         <label class="switch"><input id="leg_holster_first" type="checkbox" /><span class="track"><span class="thumb"></span></span></label>
       </div>
@@ -282,7 +302,7 @@
   </div>
 <script>
   const KEYS = { menu: "F8", restore: "none", rescan: "none", animal_attack: "none", preset_1: "none", preset_2: "none", preset_3: "none", preset_4: "none", preset_5: "none" };
-  const FLAGS = { preview: true, wardrobe_screen: true, menu_camera: true, only_my_character: true, replace_same_place: true, keep_lower_details: false, no_tights_cull: false, leg_holster_first: true, animals_attack: true, show_unsorted: true, show_codes: true, notifications: false };
+  const FLAGS = { preview: true, wardrobe_screen: true, menu_camera: true, only_my_character: true, replace_same_place: true, keep_lower_details: false, no_tights_cull: false, native_wardrobe: true, sliders_uncapped: false, leg_holster_first: true, animals_attack: true, show_unsorted: true, show_codes: true, notifications: false };
   const SECONDS = 20, MAX_PRESETS = 20, MAX_BYTES = 3900, MAX_RESULTS = 60;
   const IDLE = "Changes apply the next time you start the game";
   const $ = (id) => document.getElementById(id);
@@ -452,6 +472,7 @@
       ? mod.preset_mode
       : (mod.preset_clothing_only === true || mod.preset_clothing_only === "true" ? "clothing_only" : "full");
     $("preset_mode").value = mode;
+    $("cbbe_compat").value = ["auto", "on", "off"].includes(mod.cbbe_compat) ? mod.cbbe_compat : "auto";
     $("preview_seconds").value = mod.preview_seconds ?? SECONDS;
   }
   function collect() {
@@ -460,6 +481,7 @@
     for (const k in FLAGS) mod[k] = $(k).checked;
     mod.preset_mode = $("preset_mode").value || "full";
     mod.preset_clothing_only = mod.preset_mode === "clothing_only";
+    mod.cbbe_compat = $("cbbe_compat").value || "auto";
     mod.preview_seconds = Math.min(120, Math.max(5, parseInt($("preview_seconds").value, 10) || SECONDS));
     for (let i = 1; i <= MAX_PRESETS; i++) delete mod["preset_" + i];
     presets.forEach((p, i) => { mod["preset_" + (i + 1)] = formatPreset(p); });

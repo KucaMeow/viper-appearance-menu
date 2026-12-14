@@ -29,6 +29,8 @@ mod presets;
 mod profile;
 mod screen;
 mod sets;
+mod sliders;
+mod wardrobe_native;
 mod window;
 mod words;
 
@@ -68,6 +70,12 @@ fn register(m: &mut Mod) {
     let keep_lower_toml = m.setting_bool("keep_lower_details");
     let no_tights_cull_toml = m.setting_bool("no_tights_cull");
     let details_state = details::State::new(keep_lower_toml, no_tights_cull_toml);
+    let cbbe_toml = m.setting("cbbe_compat").and_then(sliders::CbbeCompatMode::parse_key);
+    let native_wardrobe_toml = m.setting_bool("native_wardrobe");
+    let sliders_uncapped_toml = m.setting_bool("sliders_uncapped");
+    let sliders_store = sliders::SliderStore::new(cbbe_toml, native_wardrobe_toml, sliders_uncapped_toml);
+    sliders::install(sliders_store.cbbe_compat);
+    wardrobe_native::install(sliders_store.native_wardrobe);
     let wardrobe = Wardrobe {
         mine_only: m.setting_bool("only_my_character").unwrap_or(true),
         replace: m.setting_bool("replace_same_place").unwrap_or(true),
@@ -79,6 +87,8 @@ fn register(m: &mut Mod) {
         preset_mode: preset_mode_toml.unwrap_or(PresetMode::Full),
         preset_mode_toml,
         details: details_state,
+        sliders: sliders_store,
+        slider_cat: sliders::SliderCategory::BreastsChest,
         preview_ms: seconds * 1000,
         presets,
         ..Wardrobe::default()
@@ -154,8 +164,19 @@ fn register(m: &mut Mod) {
             w.read_body_details(g);
             w.read_body_hair(g);
             w.read_profiles(g);
+            w.read_sliders(g);
             w.sync_pin_redirects(g);
+            w.sync_native_wardrobe(g);
         }
+        let w_nw = w_pin.clone();
+        g.every(100, move |g| {
+            if wardrobe_native::has_pending() {
+                if let Ok(mut w) = w_nw.try_borrow_mut() {
+                    w.tick_native_wardrobe(g);
+                }
+            }
+            Ok(Flow::Continue)
+        });
         let w = w_pin.clone();
         g.every(1500, move |g| {
             if let Ok(mut w) = w.try_borrow_mut() {
@@ -163,6 +184,7 @@ fn register(m: &mut Mod) {
                     w.step_details_sweep(g, &[]);
                 }
                 w.persist_tick(g);
+                w.sync_native_wardrobe_if_model_changed(g);
             }
             Ok(Flow::Continue)
         });
@@ -171,6 +193,8 @@ fn register(m: &mut Mod) {
     let w = wardrobe.clone();
     m.on_unload(move |g| {
         let mut w = w.borrow_mut();
+        sliders::shutdown();
+        wardrobe_native::shutdown();
         w.details.restore_all();
         w.clear_lead_redirects(g);
         w.screen.hide(g);
@@ -759,6 +783,22 @@ struct Wardrobe {
     /// edits + `Body Only` saved body/morph/hair profiles for Jason & Lucia.
     profiles: ProfileStore,
     profiles_read: bool,
+    /// Continuous 36-channel native Body Sliders + CBBE compatibility + Native Wardrobe setting.
+    sliders: sliders::SliderStore,
+    /// Open category inside `Body sliders`.
+    slider_cat: sliders::SliderCategory,
+    /// Channel indices shown on the open `SLIDER_CAT` page.
+    slider_channels: Vec<usize>,
+    /// Channel index currently open in `SLIDER_EDIT`.
+    slider_open_idx: usize,
+    /// One-shot log guard per protagonist slot (`[Jason, Lucia]`) once live sliders apply.
+    slider_apply_logged: [bool; 2],
+    /// Dynamic entries published to the native safehouse wardrobe `"Appearance Menu"` tab.
+    native_entries: Vec<wardrobe_native::NativeEntry>,
+    /// Outfit snapshot taken before hovering uncommitted native wardrobe previews.
+    native_preview_base: Option<(ScriptHandle, Vec<Item>)>,
+    /// Last active player model hash synced to `wardrobe_native`.
+    native_last_model: u64,
 }
 
 /// A section of the lists that is open in the menu.
@@ -821,6 +861,10 @@ const SHOP: u32 = 20;
 const FAVORITES: u32 = 21;
 const FAV_WORN: u32 = 22;
 const FAV_REMOVE: u32 = 23;
+const BODY_SLIDERS: u32 = 24;
+const SLIDER_PRESETS: u32 = 25;
+const SLIDER_CAT: u32 = 26;
+const SLIDER_EDIT: u32 = 27;
 const TREE_END: u32 = 120;
 
 /// What a row of the menu tree does.
@@ -848,6 +892,7 @@ enum Go {
     OwnBody,
     BodyAll,
     BodyShape,
+    BodySliders,
     ClearBodyHair,
     Random,
     People,
@@ -863,6 +908,8 @@ enum Go {
     CyclePresetMode,
     ToggleKeepLowerDetails,
     ToggleNoTightsCull,
+    ToggleNativeWardrobe,
+    CycleCbbeCompat,
     Test,
 }
 
@@ -894,6 +941,7 @@ const CLOTHES_ROWS: Branch = &[
 const BODY_ROWS: Branch = &[
     (Go::BodyWorn, "On this body now", "Every part this body is made of. Choose one to swap, restyle, hide or name it."),
     (Go::BodyShape, "Body shape", "All 13 body regions and 539 game morph presets. Camera: Right Stick turns & moves up/down, LT/RT (L2/R2) zooms (KB: Ins/Del, Home/End, Num9/Num3)."),
+    (Go::BodySliders, "Body sliders (Beta)", "36 real-time continuous native body sliders + CBBE-compatible starter presets. Smooth Left/Right adjustment with zero outfit rebuild; automatically yields if vi_body / CBBE is installed."),
     (Go::OwnBody, "Parts that fit", "Only the kinds of body parts this body has now, and only those made for a man or a woman, whichever you are."),
     (Go::BodyAll, "All body parts", "Every body part in the game (head, hair, skin, makeup, tattoos, marks). Parts made for another body may look wrong or not show."),
     (Go::ClearBodyHair, "Reset saved body & genital hair", "Clears this character's auto-persisted body/genital hair overrides (re-applied across startup, save loads, and character switches) so game defaults take over again."),
@@ -915,6 +963,8 @@ const SETTINGS_ROWS: Branch = &[
     (Go::CyclePresetMode, "Preset & persist mode", "Cycles Full / Clothing Only / Body Only. Full: clothes + body. Clothing Only: clothes/accessories only (keeps hair/skin/body/tattoos). Body Only: persists body parts, morphs & body/genital hair while leaving clothes free for the regular wardrobe."),
     (Go::ToggleKeepLowerDetails, "Keep lower-body details under clothes", "On: stops tights, stockings, underwear, and bottoms from hiding lower-body details (genitals, genital hair, body hair, and female pelvis region 251). Off: game default."),
     (Go::ToggleNoTightsCull, "No body culling under tights & socks", "On: clears lower-body and toenail hide masks on tights, leggings, socks, underwear, and lingerie so bare legs/skin stay full underneath (may clip on thick opaque leggings/socks). Off: game default."),
+    (Go::ToggleNativeWardrobe, "Native Wardrobe integration (Beta)", "On: adds an 'Appearance Menu' tab inside Jason & Lucia's safehouse Wardrobe with your saved presets, Favorites, and NPC outfits. Automatically yields if bbc-mods / Extended Shops is installed."),
+    (Go::CycleCbbeCompat, "CBBE / External Body Mod compat", "Auto: detects vi_body / CBBE / VISF and yields body morphs & base body meshes cleanly with zero hook conflicts. On: always protect external body meshes/morphs. Off: Appearance Menu owns Body Sliders."),
     (Go::Rescan, "Debug: rescan NPC clothes", "Not needed to play. Looks for NPC clothes again after a game update. It explains itself and asks first; choose it again to stop."),
 ];
 
@@ -1145,6 +1195,25 @@ fn merge_body_only<F: Fn(u32) -> bool>(current: &[Item], preset: &[Item], is_ide
     let mut out: Vec<Item> = current.iter().copied().filter(|i| !is_identity(i.hash)).collect();
     for &item in preset {
         if is_identity(item.hash) && !out.iter().any(|existing| existing.hash == item.hash) {
+            out.push(item);
+        }
+    }
+    out
+}
+
+/// Preserves `current`'s CBBE-protected body-mesh and body-shape morph pieces while taking all
+/// other items from `target`. Used when CBBE / `vi_body.dll` compatibility is yielding.
+fn merge_cbbe_compat<K: Fn(u32) -> Option<u32>>(
+    current: &[Item],
+    target: &[Item],
+    kind_of: K,
+) -> Vec<Item> {
+    let is_protected = |hash: u32| {
+        kind_of(hash).is_some_and(|k| sliders::is_cbbe_protected_kind(k, is_body_shape_kind(k)))
+    };
+    let mut out: Vec<Item> = current.iter().copied().filter(|i| is_protected(i.hash)).collect();
+    for &item in target {
+        if !is_protected(item.hash) && !out.iter().any(|existing| existing.hash == item.hash) {
             out.push(item);
         }
     }
@@ -1633,6 +1702,16 @@ impl Wardrobe {
                     Go::CyclePresetMode => Row::action(label).detail(self.preset_mode.label()),
                     Go::ToggleKeepLowerDetails => Row::toggle(label, self.details.keep_lower_details),
                     Go::ToggleNoTightsCull => Row::toggle(label, self.details.no_tights_cull),
+                    Go::ToggleNativeWardrobe => {
+                        let row = Row::toggle(label, self.sliders.native_wardrobe);
+                        if wardrobe_native::external_wardrobe_detected() {
+                            row.detail("External mod detected")
+                        } else {
+                            row
+                        }
+                    }
+                    Go::CycleCbbeCompat => Row::action(label)
+                        .detail(self.sliders.cbbe_compat.label(sliders::external_body_mod_detected())),
                     Go::Target | Go::Back | Go::OwnSet | Go::Me | Go::Random | Go::Rescan => Row::action(label),
                     Go::ClearBodyHair => {
                         let n = self.body_hair.count(self.fav_model);
@@ -1719,6 +1798,7 @@ impl Wardrobe {
             }
             Go::BodyAll => menu.push(self.tree_page(g, Group::Body, "", 0, "Body parts")),
             Go::BodyShape => menu.push(self.tree_page(g, Group::BodyShape, BODY_SHAPE, 0, BODY_SHAPE)),
+            Go::BodySliders => menu.push(self.body_sliders_page(g)),
             Go::ClearBodyHair => {
                 self.clear_saved_body_hair(g);
                 if let Some(p) = menu.page_mut() {
@@ -1805,6 +1885,25 @@ impl Wardrobe {
             }
             Go::ToggleKeepLowerDetails => self.set_keep_lower_details(g, on),
             Go::ToggleNoTightsCull => self.set_no_tights_cull(g, on),
+            Go::ToggleNativeWardrobe => {
+                self.sliders.native_wardrobe = on;
+                wardrobe_native::set_enabled(on);
+                self.write_sliders(g);
+                if on {
+                    self.sync_native_wardrobe(g);
+                }
+                if let Some(p) = menu.page_mut() {
+                    p.set_rows(self.branch_page(SETTINGS, "Settings").rows);
+                }
+            }
+            Go::CycleCbbeCompat => {
+                self.sliders.cbbe_compat = self.sliders.cbbe_compat.next();
+                self.sliders.sync_atomics();
+                self.write_sliders(g);
+                if let Some(p) = menu.page_mut() {
+                    p.set_rows(self.branch_page(SETTINGS, "Settings").rows);
+                }
+            }
         }
         Ok(())
     }
@@ -2860,6 +2959,17 @@ impl Wardrobe {
     /// `current`, preserving all current wearable clothing & accessory items.
     fn merge_preset_body_only(&self, current: &[Item], preset: &[Item]) -> Vec<Item> {
         merge_body_only(current, preset, |h| self.is_identity_hash(h))
+    }
+
+    /// When CBBE / external body mod compatibility (`vi_body.dll` / CBBE / VISF) is active,
+    /// preserves the live ped's CBBE-protected body-mesh and body-shape slots (`bodyuppers`,
+    /// `bodylowers`, `bodygenitals`, `bodynipples`, and `Body shape` morphs) so applying presets
+    /// never fights or overwrites external CBBE meshes or sliders.
+    pub(crate) fn apply_cbbe_compat_filter(&self, current: &[Item], target: Vec<Item>) -> Vec<Item> {
+        if !self.sliders.cbbe_yielding() {
+            return target;
+        }
+        merge_cbbe_compat(current, &target, |h| self.piece_kind_of(h))
     }
 
     /// `base` with clothes taken off and `extra` put on.
@@ -4559,6 +4669,508 @@ impl Wardrobe {
         }
         page
     }
+
+    // --- Continuous Native Body Sliders & CBBE Compatibility ---------------------------------
+
+    pub(crate) fn read_sliders(&mut self, g: &Game<'_>) {
+        if self.sliders.loaded {
+            return;
+        }
+        self.sliders.loaded = true;
+        if let Ok(text) = g.read_mod_text(sliders::FILE) {
+            if self.sliders.load_text(&text) {
+                self.write_sliders(g);
+            }
+        } else {
+            self.sliders.sync_atomics();
+        }
+        wardrobe_native::set_enabled(self.sliders.native_wardrobe);
+    }
+
+    fn write_sliders(&self, g: &Game<'_>) {
+        let _ = g.write_mod_file(sliders::FILE, self.sliders.format_text().as_bytes());
+    }
+
+    /// Resolves which protagonist slider slot (`0 = Jason`, `1 = Lucia`) is being edited.
+    fn slider_slot(&self, g: &Game<'_>) -> usize {
+        if let Some(slot) = self.offline_slot.or_else(|| self.target.lead_slot()) {
+            return slot;
+        }
+        if let Ok(me) = self.subject(g) {
+            if let Ok(m) = me.model() {
+                if let Some(slot) = self.active_lead_slot(m) {
+                    return slot;
+                }
+            }
+        }
+        self.last_lead_slot.min(1)
+    }
+
+    /// Applies the active continuous sliders for `slot` (`0 = Jason`, `1 = Lucia`) directly onto
+    /// any matching live ped (active player or spawned companion) at 60 FPS with zero outfit rebuild.
+    pub(crate) fn apply_sliders_now(&self, g: &Game<'_>, slot: usize) -> (bool, bool) {
+        if self.sliders.cbbe_yielding() {
+            return (false, false);
+        }
+        let lead_model = if slot == 0 { LEAD_MAN } else { LEAD_WOMAN };
+        let target_model = self.lead_redirects[slot].unwrap_or(lead_model);
+        let is_male = slot == 0;
+        let profile = &self.sliders.leads[slot];
+        let mut applied = (false, false);
+        if let Ok(me) = g.player() {
+            if me.is_alive() && me.model().ok().is_some_and(|m| m == lead_model || m == target_model) {
+                let res = sliders::apply_to_ped(me.entity().address(), is_male, self.sliders.uncapped, profile);
+                applied.0 |= res.0;
+                applied.1 |= res.1;
+            }
+        }
+        for ped in g.peds() {
+            if !ped.is_alive() {
+                continue;
+            }
+            if ped.model().ok().is_some_and(|m| m == lead_model || m == target_model) {
+                let res = sliders::apply_to_ped(ped.entity().address(), is_male, self.sliders.uncapped, profile);
+                applied.0 |= res.0;
+                applied.1 |= res.1;
+            }
+        }
+        applied
+    }
+
+    /// Periodic slider re-apply for live leads (covers transitions where `ApplyBodyshape` didn't fire).
+    pub(crate) fn reapply_live_sliders(&mut self, g: &Game<'_>) {
+        if self.sliders.cbbe_yielding() {
+            return;
+        }
+        for slot in 0..2 {
+            if !self.sliders.leads[slot].is_empty() {
+                let (e_ok, r_ok) = self.apply_sliders_now(g, slot);
+                if (e_ok || r_ok) && !self.slider_apply_logged[slot] {
+                    self.slider_apply_logged[slot] = true;
+                    let who = if slot == 0 { "Jason" } else { "Lucia" };
+                    viper::log!(
+                        "sliders: live apply on {who} (expr={e_ok}, rig={r_ok}, channels={}, hook_applies={})",
+                        self.sliders.leads[slot].values.len(),
+                        sliders::hook_apply_count()
+                    );
+                }
+            }
+        }
+    }
+
+    fn body_sliders_page(&self, g: &Game<'_>) -> Page {
+        let slot = self.slider_slot(g);
+        let who = if slot == 0 { "Jason" } else { "Lucia" };
+        let lead = &self.sliders.leads[slot];
+        let yielding = self.sliders.cbbe_yielding();
+        let active_n = lead.values.len();
+        let status_detail = if yielding {
+            String::from("Yielding to CBBE/vi_body")
+        } else if !lead.active_preset.is_empty() {
+            lead.active_preset.clone()
+        } else if active_n > 0 {
+            format!("{active_n} active")
+        } else {
+            String::from("Vanilla stock")
+        };
+        let mut rows = alloc::vec![
+            Row::submenu("Starter presets (CBBE-compatible)")
+                .detail(status_detail)
+                .description(if yielding {
+                    "CBBE / External Body Mod compatibility is yielding body morphs. Switch compat to Off in Settings to drive sliders from Appearance Menu."
+                } else {
+                    "One-click CBBE-compatible body presets for Jason & Lucia, tuned cleanly inside GTA VI's native rig envelope."
+                }),
+            Row::toggle("Uncapped slider range", self.sliders.uncapped)
+                .description("Off: safe standard range (-1.0 to +1.0). On: extended BodySlide range (-1.5 to +2.2)."),
+        ];
+        for cat in sliders::SliderCategory::ALL {
+            let count = sliders::CHANNELS
+                .iter()
+                .filter(|c| c.category == cat && if slot == 0 { c.male } else { c.female })
+                .count();
+            let modified = sliders::CHANNELS
+                .iter()
+                .filter(|c| c.category == cat && lead.get(c.id).abs() >= 0.005)
+                .count();
+            let detail = if modified > 0 {
+                format!("{modified}/{count} edited")
+            } else {
+                format!("{count}")
+            };
+            rows.push(Row::submenu(cat.label()).detail(detail).description(cat.description()));
+        }
+        rows.push(
+            Row::action("Reset all sliders to Stock")
+                .detail(who)
+                .description("Clears all continuous body slider overrides for this character and restores vanilla stock shape."),
+        );
+        page(BODY_SLIDERS, &format!("Body sliders: {who}"), rows)
+    }
+
+    fn slider_presets_page(&self, g: &Game<'_>) -> Page {
+        let slot = self.slider_slot(g);
+        let active = &self.sliders.leads[slot].active_preset;
+        let rows: Vec<Row> = sliders::STARTER_PRESETS
+            .iter()
+            .map(|p| {
+                let mut r = Row::action(p.name).description(p.description);
+                if active == p.name {
+                    r = r.detail("Active");
+                }
+                r
+            })
+            .collect();
+        page(SLIDER_PRESETS, "Body slider presets", rows)
+    }
+
+    fn slider_cat_page(&mut self, g: &Game<'_>, cat: sliders::SliderCategory) -> Page {
+        self.slider_cat = cat;
+        let slot = self.slider_slot(g);
+        let is_male = slot == 0;
+        let lead = &self.sliders.leads[slot];
+        let uncapped = self.sliders.uncapped;
+        self.slider_channels = sliders::CHANNELS
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.category == cat && if is_male { c.male } else { c.female })
+            .map(|(i, _)| i)
+            .collect();
+        let rows: Vec<Row> = self
+            .slider_channels
+            .iter()
+            .map(|&idx| {
+                let ch = &sliders::CHANNELS[idx];
+                let (lo, hi) = ch.range(uncapped);
+                let val = lead.get(ch.id).clamp(lo, hi);
+                Row::submenu(ch.label)
+                    .detail(format!("{val:+.2}"))
+                    .description(format!("Range {lo:+.1} to {hi:+.1}. Select to adjust live in real time."))
+            })
+            .collect();
+        page(SLIDER_CAT, cat.label(), rows)
+    }
+
+    fn slider_edit_page(&self, g: &Game<'_>, idx: usize) -> Page {
+        let ch = &sliders::CHANNELS[idx];
+        let slot = self.slider_slot(g);
+        let (lo, hi) = ch.range(self.sliders.uncapped);
+        let val = self.sliders.leads[slot].get(ch.id).clamp(lo, hi);
+        let val_text = format!("{val:+.2}");
+        let range_desc = format!("Current: {val:+.2} (range {lo:+.1}..{hi:+.1}). Applies live at 60 FPS with zero outfit rebuild.");
+        let rows = alloc::vec![
+            Row::action("Increase +0.10").detail(val_text.clone()).description(range_desc.clone()),
+            Row::action("Decrease -0.10").detail(val_text.clone()).description(range_desc.clone()),
+            Row::action("Increase +0.05 (fine)").detail(val_text.clone()).description(range_desc.clone()),
+            Row::action("Decrease -0.05 (fine)").detail(val_text.clone()).description(range_desc.clone()),
+            Row::action("Increase +0.25 (fast)").detail(val_text.clone()).description(range_desc.clone()),
+            Row::action("Decrease -0.25 (fast)").detail(val_text.clone()).description(range_desc.clone()),
+            Row::action("Reset to 0.00").detail(val_text).description("Returns this single channel to vanilla stock (0.00)."),
+        ];
+        page(SLIDER_EDIT, ch.label, rows)
+    }
+
+    fn body_sliders_event(&mut self, g: &Game<'_>, menu: &mut Menu, row: usize) -> Result<()> {
+        match row {
+            0 => menu.push(self.slider_presets_page(g)),
+            1 => {} // toggle handled in Event::Toggled
+            r if r >= 2 && r < 2 + sliders::SliderCategory::ALL.len() => {
+                let cat = sliders::SliderCategory::ALL[r - 2];
+                let p = self.slider_cat_page(g, cat);
+                menu.push(p);
+            }
+            _ => {
+                let slot = self.slider_slot(g);
+                self.sliders.leads[slot].clear();
+                self.sliders.sync_atomics();
+                self.write_sliders(g);
+                let _ = self.apply_sliders_now(g, slot);
+                let who = if slot == 0 { "Jason" } else { "Lucia" };
+                say(g, &format!("Reset {who}'s body sliders to Stock"));
+                let updated = self.body_sliders_page(g);
+                if let Some(p) = menu.page_mut() {
+                    p.set_rows(updated.rows);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn slider_presets_event(&mut self, g: &Game<'_>, menu: &mut Menu, row: usize) -> Result<()> {
+        let Some(preset) = sliders::STARTER_PRESETS.get(row) else { return Ok(()) };
+        let slot = self.slider_slot(g);
+        if preset.uncapped {
+            self.sliders.uncapped = true;
+        }
+        self.sliders.leads[slot].apply_starter(preset);
+        self.sliders.sync_atomics();
+        self.write_sliders(g);
+        let (e_ok, r_ok) = self.apply_sliders_now(g, slot);
+        if self.sliders.cbbe_yielding() {
+            say(g, "Saved preset (CBBE compat is yielding — switch to Off to apply via AM)");
+        } else if e_ok || r_ok {
+            say(g, &format!("Applied body preset: {}", preset.name));
+        } else {
+            let who = if slot == 0 { "Jason" } else { "Lucia" };
+            say(g, &format!("Saved body preset for {who}: {}", preset.name));
+        }
+        let updated = self.slider_presets_page(g);
+        if let Some(p) = menu.page_mut() {
+            p.set_rows(updated.rows);
+        }
+        Ok(())
+    }
+
+    fn slider_edit_event(&mut self, g: &Game<'_>, menu: &mut Menu, row: usize) {
+        let idx = self.slider_open_idx;
+        if idx >= sliders::CHANNELS.len() {
+            return;
+        }
+        let ch = &sliders::CHANNELS[idx];
+        let slot = self.slider_slot(g);
+        let (lo, hi) = ch.range(self.sliders.uncapped);
+        let cur = self.sliders.leads[slot].get(ch.id);
+        let next = match row {
+            0 => (cur + 0.10).clamp(lo, hi),
+            1 => (cur - 0.10).clamp(lo, hi),
+            2 => (cur + 0.05).clamp(lo, hi),
+            3 => (cur - 0.05).clamp(lo, hi),
+            4 => (cur + 0.25).clamp(lo, hi),
+            5 => (cur - 0.25).clamp(lo, hi),
+            _ => 0.0,
+        };
+        self.sliders.leads[slot].active_preset.clear();
+        self.sliders.leads[slot].set(ch.id, next);
+        self.sliders.sync_atomics();
+        self.write_sliders(g);
+        let _ = self.apply_sliders_now(g, slot);
+        let updated = self.slider_edit_page(g, idx);
+        if let Some(p) = menu.page_mut() {
+            p.set_rows(updated.rows);
+        }
+    }
+
+    // --- Native Safehouse Wardrobe Integration -----------------------------------------------
+
+    /// Rebuilds the dynamic `"Appearance Menu"` tab entries inside GTA VI's native safehouse
+    /// wardrobe from saved file presets, launcher presets, character favorites, NPC sets, and Restore.
+    pub(crate) fn sync_native_wardrobe(&mut self, g: &Game<'_>) {
+        let mut entries: Vec<wardrobe_native::NativeEntry> = Vec::new();
+        let active_model = g
+            .player()
+            .ok()
+            .and_then(|p| p.model().ok())
+            .map(|m| m.hash())
+            .unwrap_or(0);
+        self.native_last_model = active_model;
+
+        // 1. Saved file presets (filtered to this character or universal presets).
+        for path in presets::all_preset_paths(g) {
+            if entries.len() >= wardrobe_native::MAX_ENTRIES - 1 {
+                break;
+            }
+            if let Some(p) = self.preset(g, &path) {
+                if active_model != 0 && p.model != 0 && p.model != active_model {
+                    continue;
+                }
+                let label = wardrobe_native::format_row_label("Preset", &p.name);
+                entries.push(wardrobe_native::NativeEntry::Preset {
+                    label,
+                    path,
+                    launcher_idx: None,
+                });
+            }
+        }
+
+        // 2. Launcher presets.
+        for (idx, p) in self.presets.iter().enumerate() {
+            if entries.len() >= wardrobe_native::MAX_ENTRIES - 1 {
+                break;
+            }
+            if active_model != 0 && p.model != 0 && p.model != active_model {
+                continue;
+            }
+            let label = wardrobe_native::format_row_label("Preset", &p.name);
+            entries.push(wardrobe_native::NativeEntry::Preset {
+                label,
+                path: p.path.clone(),
+                launcher_idx: Some(idx),
+            });
+        }
+
+        // 3. Favorited NPC & wardrobe clothing items for this character.
+        if active_model != 0 {
+            let favs = self.favorites.list(active_model);
+            for fav in favs {
+                if entries.len() >= wardrobe_native::MAX_ENTRIES - 1 {
+                    break;
+                }
+                let name = self
+                    .by_hash
+                    .get(&fav.hash)
+                    .map(|&i| self.pieces[i].label.clone())
+                    .unwrap_or_else(|| format!("{:08X}", fav.hash));
+                let variant = if fav.variant != 0 {
+                    fav.variant
+                } else {
+                    self.by_hash
+                        .get(&fav.hash)
+                        .and_then(|&i| self.pieces[i].variants.first().copied())
+                        .unwrap_or(0)
+                };
+                if variant != 0 {
+                    entries.push(wardrobe_native::NativeEntry::FavoriteItem {
+                        label: wardrobe_native::format_row_label("Fav", &name),
+                        item: Item { hash: fav.hash, variant },
+                    });
+                }
+            }
+        }
+
+        // 4. Fill remaining slots (up to 16) with curated NPC outfits from the loaded catalog.
+        if entries.len() < 16 && !self.sets.is_empty() {
+            for (idx, set) in self.sets.iter().enumerate() {
+                if entries.len() >= 16 || entries.len() >= wardrobe_native::MAX_ENTRIES - 1 {
+                    break;
+                }
+                if set.items.is_empty() || set.label.is_empty() {
+                    continue;
+                }
+                entries.push(wardrobe_native::NativeEntry::NpcSet {
+                    label: wardrobe_native::format_row_label("NPC", &set.label),
+                    set_idx: idx,
+                });
+            }
+        }
+
+        // 5. Always include Restore Original Outfit at the bottom.
+        if !entries.is_empty() || wardrobe_native::is_installed() {
+            entries.push(wardrobe_native::NativeEntry::RestoreOriginal {
+                label: String::from("Restore Original Outfit"),
+            });
+        }
+
+        self.native_entries = entries;
+        wardrobe_native::sync_entries(&self.native_entries);
+    }
+
+    pub(crate) fn sync_native_wardrobe_if_model_changed(&mut self, g: &Game<'_>) {
+        if !self.sliders.native_wardrobe || !wardrobe_native::is_installed() {
+            return;
+        }
+        let cur = g
+            .player()
+            .ok()
+            .and_then(|p| p.model().ok())
+            .map(|m| m.hash())
+            .unwrap_or(0);
+        if cur != 0 && cur != self.native_last_model {
+            self.sync_native_wardrobe(g);
+        }
+    }
+
+    /// Executes a pending command posted by `wardrobe_native::hook_ui_push_event` safely on VIper's script thread.
+    pub(crate) fn tick_native_wardrobe(&mut self, g: &Game<'_>) {
+        let Some(cmd) = wardrobe_native::poll_command(g.now_ms()) else { return };
+        if self.menu_open || self.npc_swapping {
+            return;
+        }
+        match cmd {
+            wardrobe_native::PendingCommand::RestorePreview => {
+                if let Some((who, base)) = self.native_preview_base.take() {
+                    let cur = g
+                        .ped_from_handle(who)
+                        .and_then(|p| Outfit::of(g, &p).ok())
+                        .map(|o| {
+                            let items = o.items(g);
+                            o.release(g);
+                            items
+                        })
+                        .unwrap_or_default();
+                    let _ = self.change_from_restore(
+                        g,
+                        who,
+                        &cur,
+                        base,
+                        String::from("Wardrobe preview restored"),
+                        None,
+                    );
+                }
+            }
+            wardrobe_native::PendingCommand::Preview(idx)
+            | wardrobe_native::PendingCommand::Commit(idx) => {
+                let commit = matches!(cmd, wardrobe_native::PendingCommand::Commit(_));
+                let Some(entry) = self.native_entries.get(idx).cloned() else { return };
+                let _ = self.load(g);
+                if !commit && self.native_preview_base.is_none() {
+                    if let Ok(me) = g.player() {
+                        if let (Ok(who), Ok(o)) = (me.entity().handle(), Outfit::of(g, &me)) {
+                            let base = o.items(g);
+                            o.release(g);
+                            if !base.is_empty() {
+                                self.native_preview_base = Some((who, base));
+                            }
+                        }
+                    }
+                }
+                if commit {
+                    self.native_preview_base = None;
+                }
+                match entry {
+                    wardrobe_native::NativeEntry::Preset { path, launcher_idx, .. } => {
+                        let preset = launcher_idx
+                            .and_then(|i| self.presets.get(i).cloned())
+                            .or_else(|| self.preset(g, &path));
+                        if let Some(p) = preset {
+                            let _ = self.wear(g, p);
+                        }
+                    }
+                    wardrobe_native::NativeEntry::FavoriteItem { label, item } => {
+                        if let Ok((who, now)) = self.current(g) {
+                            let mut items = now.clone();
+                            if let Some(&pi) = self.by_hash.get(&item.hash) {
+                                if self.replace {
+                                    let new_p = &self.pieces[pi];
+                                    items.retain(|old| {
+                                        old.hash != item.hash
+                                            && self
+                                                .by_hash
+                                                .get(&old.hash)
+                                                .is_none_or(|&oi| !Self::replaces(new_p, &self.pieces[oi]))
+                                    });
+                                } else {
+                                    items.retain(|old| old.hash != item.hash);
+                                }
+                            } else {
+                                items.retain(|old| old.hash != item.hash);
+                            }
+                            items.push(item);
+                            let _ = self.change_to(g, who, &now, items, format!("Wardrobe: {label}"), None);
+                        }
+                    }
+                    wardrobe_native::NativeEntry::NpcSet { label, set_idx } => {
+                        if let Some(set) = self.sets.get(set_idx) {
+                            let set_items: Vec<Item> = set
+                                .items
+                                .iter()
+                                .map(|&(hash, variant)| Item { hash, variant })
+                                .collect();
+                            if let Ok((who, now)) = self.current(g) {
+                                let merged = self.merge_preset_clothing_only(&now, &set_items);
+                                let filtered = self.apply_cbbe_compat_filter(&now, merged);
+                                let _ = self.change_to(g, who, &now, filtered, format!("Wardrobe: {label}"), None);
+                            }
+                        }
+                    }
+                    wardrobe_native::NativeEntry::RestoreOriginal { .. } => {
+                        if commit {
+                            let _ = self.put_back(g);
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 impl MenuHandler for Wardrobe {
@@ -4572,6 +5184,8 @@ impl MenuHandler for Wardrobe {
         self.read_favorites(g);
         self.read_body_hair(g);
         self.read_profiles(g);
+        self.read_sliders(g);
+        self.sync_native_wardrobe(g);
         if self.target != TargetCharacter::CurrentPlayer {
             self.apply_target(g);
         } else {
@@ -4601,11 +5215,27 @@ impl MenuHandler for Wardrobe {
             Event::Toggled { page: at, row, on } if (presets::PAGES..presets::PAGES + presets::LEVELS).contains(&at) => {
                 self.folder_toggle(g, menu, (at - presets::PAGES) as usize, row, on)?;
             }
+            Event::Toggled { page: BODY_SLIDERS, row: 1, on } => {
+                self.sliders.uncapped = on;
+                self.sliders.sync_atomics();
+                self.write_sliders(g);
+                let slot = self.slider_slot(g);
+                let _ = self.apply_sliders_now(g, slot);
+            }
             Event::Toggled { page, row, on } => {
                 if let Some(&(go, ..)) = branch(page).and_then(|b| b.get(row)) {
                     self.go(g, menu, go, on)?;
                 }
             }
+            Event::Selected { page: BODY_SLIDERS, row } => self.body_sliders_event(g, menu, row)?,
+            Event::Selected { page: SLIDER_PRESETS, row } => self.slider_presets_event(g, menu, row)?,
+            Event::Selected { page: SLIDER_CAT, row } => {
+                if let Some(&idx) = self.slider_channels.get(row) {
+                    self.slider_open_idx = idx;
+                    menu.push(self.slider_edit_page(g, idx));
+                }
+            }
+            Event::Selected { page: SLIDER_EDIT, row } => self.slider_edit_event(g, menu, row),
             Event::Selected { page: at, row } if (CUSTOM..CUSTOM_END).contains(&at) => {
                 self.custom_event(g, menu, (at - CUSTOM) as usize, row)?;
             }
@@ -5437,5 +6067,66 @@ FC5DB08D||clothes
         assert!(lucia_restored.contains(&Item { hash: 0x3001, variant: 2 }));
         assert!(!lucia_restored.iter().any(|i| i.hash == 0x3002));
         assert!(!lucia_restored.iter().any(|i| i.hash == 0x2002)); // Jason's hair never leaks to Lucia
+    }
+
+    #[test]
+    fn cbbe_compat_filter_preserves_external_body_meshes_and_morphs_while_applying_clothes() {
+        let mut w = Wardrobe::default();
+        // Clothing piece (pants), CBBE/base body upper, CBBE/base body lower, body shape morph.
+        let pants_old = piece(0xA001, 0x1D4C_528A, false, Slot::Bottom);
+        let pants_new = piece(0xA002, 0x1D4C_528A, false, Slot::Bottom);
+        let cbbe_upper = piece(0xB001, 0xC8F7_2E9C, true, Slot::Body);
+        let preset_upper = piece(0xB002, 0xC8F7_2E9C, true, Slot::Body);
+        let cbbe_lower = piece(0xB003, 0x70E7_77E7, true, Slot::Body);
+        let preset_morph = piece(0xC001, 0x1F4B_44FB, true, Slot::Body); // bodyshapebreastcosmeticvolume
+        let current_morph = piece(0xC002, 0x1F4B_44FB, true, Slot::Body);
+        let hair_new = piece(0xD001, 0x0584_41A5, true, Slot::Body);
+        for (i, p) in [
+            pants_old,
+            pants_new,
+            cbbe_upper,
+            preset_upper,
+            cbbe_lower,
+            preset_morph,
+            current_morph,
+            hair_new,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            w.by_hash.insert(p.hash, i);
+            w.pieces.push(p);
+        }
+
+        let current = vec![
+            Item { hash: 0xA001, variant: 1 },
+            Item { hash: 0xB001, variant: 1 },
+            Item { hash: 0xB003, variant: 1 },
+            Item { hash: 0xC002, variant: 1 },
+        ];
+        let target = vec![
+            Item { hash: 0xA002, variant: 2 },
+            Item { hash: 0xB002, variant: 2 },
+            Item { hash: 0xC001, variant: 2 },
+            Item { hash: 0xD001, variant: 3 },
+        ];
+
+        // When CBBE compat is On (yielding), external body meshes + body morphs stay untouched,
+        // while clothing & hair from the preset apply normally.
+        w.sliders.cbbe_compat = sliders::CbbeCompatMode::On;
+        let out = w.apply_cbbe_compat_filter(&current, target.clone());
+        assert!(out.contains(&Item { hash: 0xB001, variant: 1 })); // kept CBBE upper
+        assert!(out.contains(&Item { hash: 0xB003, variant: 1 })); // kept CBBE lower
+        assert!(out.contains(&Item { hash: 0xC002, variant: 1 })); // kept current body morph
+        assert!(out.contains(&Item { hash: 0xA002, variant: 2 })); // new pants applied
+        assert!(out.contains(&Item { hash: 0xD001, variant: 3 })); // new hair applied
+        assert!(!out.iter().any(|i| i.hash == 0xB002)); // preset upper skipped
+        assert!(!out.iter().any(|i| i.hash == 0xC001)); // preset morph skipped
+        assert!(!out.iter().any(|i| i.hash == 0xA001)); // old pants replaced
+
+        // When Off, target passes through verbatim.
+        w.sliders.cbbe_compat = sliders::CbbeCompatMode::Off;
+        let raw = w.apply_cbbe_compat_filter(&current, target.clone());
+        assert_eq!(raw, target);
     }
 }

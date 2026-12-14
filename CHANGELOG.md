@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.1.22-beta.1
+
+- **Native Safehouse Wardrobe integration (Beta, default On; toggle in `Settings` and launcher UI)**:
+  - Injects an **`Appearance Menu`** tab (`0xA99E_3000`, disjoint from `bbc-mods`'s `0xBEBE_xxxx` namespace) directly into Jason & Lucia's native safehouse Wardrobe (`CAT_WARDROBE` / `NODE_WARDROBE`), listing your saved Appearance Menu presets, per-character starred NPC & wardrobe Favorites, curated NPC clothing sets, and **Restore Original Outfit** with native camera, lighting, hover preview, and one-press equip.
+  - **Safe coexistence with `bbc-mods` / `undress-wardrobe` / `Extended Shops`**: verifies all three hook prologues (`GET_CATALOG_SUBCATEGORIES`, `UI_PUSH_EVENT`, `TEXT_LOOKUP`) before patching and yields cleanly with zero double-hooks, zero duplicate entries, and zero crashes when an external wardrobe/shop mod is already loaded.
+- **36 real-time continuous Body Sliders + CBBE-compatible starter presets (`Body editor > Body sliders (Beta)`)**:
+  - Drives all 36 verified native GTA VI `GC*` continuous body-shape expression (`0x833288fb`) and rig (`0x2deefadd`) float channels at 60 FPS with zero outfit rebuild across 5 categories (**Breasts & Chest**, **Butt & Hips**, **Waist, Belly & Abs**, **Legs & Arms**, **Torso & Proportions**), plus **Uncapped slider range** (`-1.5` to `+2.2`) and 7 built-in CBBE-compatible starter presets (**CBBE Curvy Hourglass**, **Fit Athletic Six-Pack**, **Bombshell Voluptuous**, **Slim Petite**, **Thick & Soft Curves**, **Fit Fantasy Body v3**, **Athletic Muscular**).
+  - Persists independently for Jason and Lucia in `mods/viper_appearance_menu/body_sliders.txt`, supports **Target character** (`Current Player` / `Jason` / `Lucia`), and automatically re-applies across outfit/wardrobe rebuilds via a lock-free `ApplyBodyshape` post-hook.
+- **`bbc-mods` (`vi_body.dll`) / CBBE compatibility (`Settings > CBBE / External Body Mod compat`: `Auto` / `On` / `Off`)**:
+  - In `Auto` mode (default), detects external CBBE / `vi_body` / VISF hooks on startup (`ApplyBodyshape`, `crSkeleton::PoseAndUpdateFused`, `LookupFlex31266`), skips conflicting hooks, yields continuous `GC*` morphs, and protects external base body meshes (`bodyuppers`, `bodylowers`, `bodygenitals`, `bodynipples`) and `Body shape` morphs during `Full` / `Body Only` / `Clothing Only` preset applies.
+
 ## v0.1.21
 
 - **Target Character selector (`Current Player` / `Jason` / `Lucia`) at the top of the menu**:
