@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.1.22-beta.3
+
+- Clean CDN cache-bust rebuild of `v0.1.22-beta.2` (includes Native Safehouse Wardrobe integration, 36 continuous native Body Sliders + CBBE starter presets, automatic `bbc-mods` / `vi_body` / CBBE / Extended Shops compatibility, `bbc-mods`-safe Anti-Outfit-Reset Anchor Accessory protection, and unbreakable Body & Genital Hair persistence).
+
 ## v0.1.22-beta.2
 
 - **Anti-outfit-reset anchor accessory protection (`Settings > Keep anchor accessory (anti-reset)`, default On, persisted & in launcher UI)**:
