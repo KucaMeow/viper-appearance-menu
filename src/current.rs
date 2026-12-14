@@ -185,9 +185,23 @@ impl Wardrobe {
         }
     }
 
-    /// What the character the menu is for wears now.
+    /// What the character the menu is for wears now (or has staged if offline).
     pub(crate) fn preset_status(&mut self, g: &Game<'_>) -> Status {
         self.read_applied(g);
+        if let Some(slot) = self.offline_slot {
+            if let Some(path) = self.profiles.leads[slot].staged.preset.clone() {
+                return Status::On(path);
+            }
+            let model = self.lead_model_for(slot).hash();
+            if let Ok(now) = self.target_items(g) {
+                if !now.is_empty() {
+                    if let Some(a) = self.applied.iter().find(|a| a.model == model && same(&a.items, &now)) {
+                        return Status::On(a.path.clone());
+                    }
+                }
+            }
+            return Status::None(self.applied.iter().find(|a| a.model == model).map(|a| a.path.clone()));
+        }
         let Ok(me) = self.subject(g) else { return Status::None(None) };
         let Ok(model) = me.model() else { return Status::None(None) };
         let Ok((who, now)) = self.current(g) else { return Status::None(None) };

@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.1.21
+
+- **Target Character selector (`Current Player` / `Jason` / `Lucia`) at the top of the menu**:
+  - Edit clothes, body parts, body morphs, body/genital hair, Favorites, and presets for **Jason OR Lucia** even while controlling the other protagonist.
+  - **Spawned companion (live)**: when the targeted protagonist is currently spawned nearby in the world, the camera frames them and all edits/presets apply live to their ped immediately (and update their persisted profile).
+  - **Offline protagonist (staged)**: when the targeted protagonist is not spawned in the world, edits and presets are staged to `mods/viper_appearance_menu/profiles.txt` and automatically applied the instant they spawn as a companion or you switch to them (surviving game restarts).
+- **`Body Only` persistence & preset mode (alongside `Full` and `Clothing Only`)**:
+  - Upgraded **Preset & persist mode** (in `Presets`, `Settings`, and the launcher UI) to cycle between **Full**, **Clothing Only**, and **Body Only** (100% backward-compatible with existing `preset_clothing_only` configs).
+  - In **Body Only** mode, body parts, all 539 body morphs, and all 10 body/genital hair slots persist across startups, save loads, and character switches (both with pinned presets and standalone in `profiles.txt`), while leaving clothing completely free to be changed through the regular in-game wardrobe.
+
 ## v0.1.20
 
 - **Body & genital hair persistence across startup, save loads, and character switches**:

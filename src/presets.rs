@@ -9,6 +9,7 @@ use alloc::vec::Vec;
 use viper::menu::{Input, Menu, Page, Row};
 use viper::{Error, Game, Model, Result, ScriptHandle};
 
+use crate::profile::PresetMode;
 use crate::{body_hair, custom, format_preset, page, parse_preset, say, Preset, Wardrobe, LEAD_MAN, LEAD_WOMAN, PRESET, PRESET_MOVE};
 
 pub const ROOT: &str = "presets";
@@ -46,7 +47,7 @@ pub enum To {
     Current(Option<String>),
     Save,
     NewFolder,
-    ToggleClothingOnly,
+    CyclePresetMode,
     Folder(String),
     Preset(String),
     Rename,
@@ -54,53 +55,73 @@ pub enum To {
     Nothing,
 }
 
-/// Parses `preset_options.txt` into `(stored_clothing_only, last_seen_toml)`.
-pub(crate) fn parse_preset_options(text: &str) -> (Option<bool>, Option<Option<bool>>) {
-    let mut stored = None;
+/// Parses `preset_options.txt` into `(stored_mode, last_seen_toml)`.
+/// Backward-compatible with legacy `clothing_only=true|false` files.
+pub(crate) fn parse_preset_options(text: &str) -> (Option<PresetMode>, Option<Option<PresetMode>>) {
+    let mut stored_mode = None;
+    let mut legacy_clothing_only = None;
     let mut toml_seen = None;
+    let mut legacy_toml_seen = None;
     for line in text.trim_start_matches('\u{FEFF}').lines() {
         let Some((k, v)) = line.trim().split_once('=') else { continue };
         match k.trim() {
+            "preset_mode" => {
+                stored_mode = PresetMode::parse_key(v);
+            }
             "clothing_only" => match v.trim() {
-                "true" | "1" | "yes" | "on" => stored = Some(true),
-                "false" | "0" | "no" | "off" => stored = Some(false),
+                "true" | "1" | "yes" | "on" => legacy_clothing_only = Some(PresetMode::ClothingOnly),
+                "false" | "0" | "no" | "off" => legacy_clothing_only = Some(PresetMode::Full),
                 _ => {}
             },
+            "toml_mode" => {
+                if v.trim().eq_ignore_ascii_case("none") {
+                    toml_seen = Some(None);
+                } else if let Some(m) = PresetMode::parse_key(v) {
+                    toml_seen = Some(Some(m));
+                }
+            }
             "toml" => match v.trim() {
-                "true" | "1" => toml_seen = Some(Some(true)),
-                "false" | "0" => toml_seen = Some(Some(false)),
-                "none" => toml_seen = Some(None),
-                _ => {}
+                "true" | "1" => legacy_toml_seen = Some(Some(PresetMode::ClothingOnly)),
+                "false" | "0" => legacy_toml_seen = Some(Some(PresetMode::Full)),
+                "none" => legacy_toml_seen = Some(None),
+                other => {
+                    if let Some(m) = PresetMode::parse_key(other) {
+                        legacy_toml_seen = Some(Some(m));
+                    }
+                }
             },
             _ => {}
         }
     }
-    (stored, toml_seen)
+    (stored_mode.or(legacy_clothing_only), toml_seen.or(legacy_toml_seen))
 }
 
-pub(crate) fn format_preset_options(clothing_only: bool, toml: Option<bool>) -> String {
+pub(crate) fn format_preset_options(mode: PresetMode, toml: Option<PresetMode>) -> String {
+    let clothing_only = mode == PresetMode::ClothingOnly;
     let toml_str = match toml {
-        Some(true) => "true",
-        Some(false) => "false",
+        Some(m) => m.as_key(),
         None => "none",
     };
-    format!("clothing_only={clothing_only}\ntoml={toml_str}\n")
+    format!(
+        "preset_mode={}\nclothing_only={clothing_only}\ntoml_mode={toml_str}\n",
+        mode.as_key()
+    )
 }
 
-/// Resolves the effective `preset_clothing_only` flag from startup TOML and `preset_options.txt`.
-/// Returns `(effective_value, should_rewrite_file)`.
-pub(crate) fn resolve_preset_clothing_only(toml: Option<bool>, file_text: Option<&str>) -> (bool, bool) {
+/// Resolves the effective [`PresetMode`] from startup TOML and `preset_options.txt`.
+/// Returns `(effective_mode, should_rewrite_file)`.
+pub(crate) fn resolve_preset_mode(toml: Option<PresetMode>, file_text: Option<&str>) -> (PresetMode, bool) {
     let Some(text) = file_text else {
-        return (toml.unwrap_or(false), false);
+        return (toml.unwrap_or(PresetMode::Full), false);
     };
     let (stored, toml_seen) = parse_preset_options(text);
     if let Some(prev_toml) = toml_seen {
         if prev_toml != toml {
-            // The user changed `preset_clothing_only` in the launcher TOML since last run.
-            return (toml.unwrap_or(false), true);
+            // The user changed `preset_mode` / `preset_clothing_only` in the launcher TOML since last run.
+            return (toml.unwrap_or(PresetMode::Full), true);
         }
     }
-    (stored.unwrap_or_else(|| toml.unwrap_or(false)), false)
+    (stored.unwrap_or_else(|| toml.unwrap_or(PresetMode::Full)), false)
 }
 
 /// An open folder.
@@ -224,26 +245,35 @@ impl Wardrobe {
         self.preset_pins[0] = pl.next().unwrap_or_default();
         self.preset_pins[1] = pl.next().unwrap_or_default();
         let opts = g.read_mod_text(OPTIONS).ok();
-        let (effective, rewrite) = resolve_preset_clothing_only(self.preset_clothing_only_toml, opts.as_deref());
-        self.preset_clothing_only = effective;
+        let (effective, rewrite) = resolve_preset_mode(self.preset_mode_toml, opts.as_deref());
+        self.preset_mode = effective;
         if rewrite {
             self.write_preset_options(g);
         }
     }
 
     pub fn write_preset_options(&self, g: &Game<'_>) {
-        let body = format_preset_options(self.preset_clothing_only, self.preset_clothing_only_toml);
+        let body = format_preset_options(self.preset_mode, self.preset_mode_toml);
         let _ = g.write_mod_file(OPTIONS, body.as_bytes());
     }
 
-    pub fn set_preset_clothing_only(&mut self, g: &Game<'_>, on: bool) {
-        self.preset_clothing_only = on;
+    pub fn cycle_preset_mode(&mut self, g: &Game<'_>) {
+        self.set_preset_mode(g, self.preset_mode.next());
+    }
+
+    pub fn set_preset_mode(&mut self, g: &Game<'_>, mode: PresetMode) {
+        self.preset_mode = mode;
         self.write_preset_options(g);
         self.last_pin_apply = 0;
-        if on {
-            say(g, "Presets: Clothing Only ON (keeping hair/skin/tattoos)");
-        } else {
-            say(g, "Presets: Clothing Only OFF (applying full presets)");
+        match mode {
+            PresetMode::Full => say(g, "Preset & persist mode: Full (clothes + body + morphs + hair)"),
+            PresetMode::ClothingOnly => say(g, "Preset & persist mode: Clothing Only (keeping hair/skin/body/tattoos)"),
+            PresetMode::BodyOnly => {
+                // Immediately snapshot the current character's body/morphs/hair if live so Body Only
+                // persistence works right away even without pinning a preset.
+                self.snapshot_current_body_if_lead(g);
+                say(g, "Preset & persist mode: Body Only (persisting body/morphs/body hair; clothes free for wardrobe)");
+            }
         }
     }
 
@@ -452,10 +482,12 @@ impl Wardrobe {
             out.push((Row::action("New folder...").description("Asks for a name, then makes a folder here."), To::NewFolder));
             if path.is_empty() {
                 out.push((
-                    Row::toggle("Presets: Clothing Only (Keep Hair/Skin/Tattoos)", self.preset_clothing_only).description(
-                        "On: applying or auto-restoring a preset on the same character changes only clothes/accessories and keeps your current hair, skin, face, body, and tattoos. Off: loads the full preset.",
-                    ),
-                    To::ToggleClothingOnly,
+                    Row::action("Preset & persist mode")
+                        .detail(self.preset_mode.label())
+                        .description(
+                            "Cycles Full / Clothing Only / Body Only. Full: loads & persists everything. Clothing Only: clothes/accessories only (keeps hair/skin/body/tattoos). Body Only: persists body parts, morphs & body/genital hair while leaving clothes free for the regular wardrobe.",
+                        ),
+                    To::CyclePresetMode,
                 ));
             }
         }
@@ -556,7 +588,10 @@ impl Wardrobe {
                 menu.close();
                 self.ask_folder(g, path)?;
             }
-            To::ToggleClothingOnly => {}
+            To::CyclePresetMode => {
+                self.cycle_preset_mode(g);
+                self.folder_search(g, menu, level, "");
+            }
             To::Rename => {
                 menu.close();
                 self.ask_rename_folder(g, path)?;
@@ -593,11 +628,7 @@ impl Wardrobe {
         Ok(())
     }
 
-    pub fn folder_toggle(&mut self, g: &Game<'_>, _menu: &mut Menu, level: usize, row: usize, on: bool) -> Result<()> {
-        let Some(to) = self.levels.get(level).and_then(|l| l.rows.get(row)).cloned() else { return Ok(()) };
-        if matches!(to, To::ToggleClothingOnly) {
-            self.set_preset_clothing_only(g, on);
-        }
+    pub fn folder_toggle(&mut self, _g: &Game<'_>, _menu: &mut Menu, _level: usize, _row: usize, _on: bool) -> Result<()> {
         Ok(())
     }
 
@@ -632,12 +663,24 @@ impl Wardrobe {
         })
     }
 
-    /// Saves everything the player looks like now, including explicit body & genital hair state.
+    /// Saves everything the targeted character looks like now (live or staged offline), including
+    /// explicit body & genital hair state.
     fn save_to(&mut self, g: &Game<'_>, path: &str) -> Result<()> {
         let _ = self.load(g);
         self.read_body_hair(g);
-        let model = self.subject(g)?.model()?.hash();
-        let (who, mut items) = self.current(g)?;
+        self.read_profiles(g);
+        let model = self.target_model(g).hash();
+        let (who_opt, mut items) = if self.offline_slot.is_some() {
+            let items = self.target_items(g)?;
+            if items.is_empty() {
+                say(g, "No look recorded for this offline character yet");
+                return Ok(());
+            }
+            (None, items)
+        } else {
+            let (who, items) = self.current(g)?;
+            (Some(who), items)
+        };
         let (bh, extra) = body_hair::snapshot_for_preset(&items, self.body_hair.get(model), |h| self.piece_kind_of(h));
         for it in extra {
             if !items.iter().any(|existing| existing.hash == it.hash) {
@@ -651,8 +694,10 @@ impl Wardrobe {
             path,
             &Preset { name, model, items: items.clone(), body_hair: bh, launcher: false, npc: true, path: String::new() },
         )?;
-        // The character wears it now.
-        self.note_applied(g, who, path, &items);
+        // The character wears it now (if live).
+        if let Some(who) = who_opt {
+            self.note_applied(g, who, path, &items);
+        }
         if bh_count > 0 {
             viper::log!("appearance: saved preset '{}' with {bh_count} body/genital hair slot(s)", last(path));
         }
@@ -720,10 +765,16 @@ impl Wardrobe {
         let p = self.preset(g, at)?;
         let wear = if p.launcher {
             "Puts these clothes on. Made in the launcher; change or delete it there."
-        } else if self.preset_clothing_only {
-            "Clothing Only is ON: puts on clothes/accessories while keeping your current hair, skin, face, body, and tattoos (full body still loads when changing character model)."
         } else {
-            "Loads everything: the character, all clothes and the whole body."
+            match self.preset_mode {
+                PresetMode::Full => "Loads everything: the character, all clothes and the whole body.",
+                PresetMode::ClothingOnly => {
+                    "Clothing Only mode: puts on clothes/accessories while keeping current hair, skin, face, body, morphs, and tattoos."
+                }
+                PresetMode::BodyOnly => {
+                    "Body Only mode: applies body parts, morphs, and body/genital hair while keeping current wardrobe clothes untouched."
+                }
+            }
         };
         let key = self.preset_keys.iter().position(|k| k == at).map_or(String::from("none"), |i| format!("Wear Preset {}", i + 1));
         let pin = self.pin_label(at);
@@ -799,7 +850,7 @@ impl Wardrobe {
                 self.redirects_suppressed = false;
                 self.sync_pin_redirects(g);
                 self.pin_swapped_from = None;
-                self.pin_paused_for = None;
+                self.pin_paused_for = [None, None];
                 self.last_pin_apply = 0;
                 let pin = self.pin_label(&at);
                 let is_custom = p_model != 0 && p_model != LEAD_MAN.hash() && p_model != LEAD_WOMAN.hash();
@@ -907,19 +958,26 @@ impl Wardrobe {
         }
     }
 
-    /// Loads everything in a preset. One from the launcher has only clothes.
+    /// Loads everything in a preset onto the active player, live companion, or offline target
+    /// protagonist (`Jason` / `Lucia`). Respects `Full`, `Clothing Only`, and `Body Only` modes.
     fn wear(&mut self, g: &Game<'_>, p: Preset) -> Result<()> {
         self.redirects_suppressed = false;
         let _ = self.load(g);
         self.read_body_hair(g);
+        self.read_profiles(g);
+        if let Some(slot) = self.offline_slot {
+            self.stage_preset_for_offline(g, slot, p);
+            return Ok(());
+        }
         let model = self.subject(g)?.model()?.hash();
+        let lead_slot = self.active_lead_slot(Model::from_hash(model));
         if p.model == 0 {
             let (who, now) = self.current(g)?;
             self.pause_pin_for_wear(g, who, model, &p);
-            let mut items = if self.preset_clothing_only {
-                self.merge_preset_clothing_only(&now, &p.items)
-            } else {
-                self.redress(&now, &p.items)
+            let mut items = match self.preset_mode {
+                PresetMode::ClothingOnly => self.merge_preset_clothing_only(&now, &p.items),
+                PresetMode::BodyOnly => self.merge_preset_body_only(&now, &p.items),
+                PresetMode::Full => self.redress(&now, &p.items),
             };
             if let Some(saved_hair) = self.body_hair.get(model).cloned() {
                 if let Some(updated) = body_hair::apply_to_items(&items, &saved_hair, |h| self.piece_kind_of(h), &[]) {
@@ -932,19 +990,38 @@ impl Wardrobe {
         if p.model == model {
             let (who, now) = self.current(g)?;
             self.pause_pin_for_wear(g, who, model, &p);
-            let (items, msg) = if self.preset_clothing_only && self.has_identity_items(&now) {
-                let mut merged = self.merge_preset_clothing_only(&now, &p.items);
-                if let Some(saved_hair) = self.body_hair.get(model).cloned() {
-                    if let Some(updated) = body_hair::apply_to_items(&merged, &saved_hair, |h| self.piece_kind_of(h), &[]) {
+            let (items, msg) = match self.preset_mode {
+                PresetMode::ClothingOnly if self.has_identity_items(&now) => {
+                    let mut merged = self.merge_preset_clothing_only(&now, &p.items);
+                    if let Some(saved_hair) = self.body_hair.get(model).cloned() {
+                        if let Some(updated) = body_hair::apply_to_items(&merged, &saved_hair, |h| self.piece_kind_of(h), &[]) {
+                            merged = updated;
+                        }
+                    }
+                    (merged, format!("Wearing preset (clothing only): {}", p.name))
+                }
+                PresetMode::BodyOnly => {
+                    let mut merged = self.merge_preset_body_only(&now, &p.items);
+                    if let Some(updated) = body_hair::apply_to_items(&merged, &p.body_hair, |h| self.piece_kind_of(h), &[]) {
                         merged = updated;
                     }
+                    self.sync_body_hair_from_preset(g, model, &p);
+                    if let Some(slot) = lead_slot {
+                        self.update_saved_body_for_slot(g, slot, &merged);
+                    }
+                    (merged, format!("Wearing preset (body only): {}", p.name))
                 }
-                (merged, format!("Wearing preset (clothing only): {}", p.name))
-            } else {
-                let target = body_hair::apply_to_items(&p.items, &p.body_hair, |h| self.piece_kind_of(h), &[])
-                    .unwrap_or_else(|| p.items.clone());
-                self.sync_body_hair_from_preset(g, model, &p);
-                (target, format!("Wearing preset: {}", p.name))
+                _ => {
+                    let target = body_hair::apply_to_items(&p.items, &p.body_hair, |h| self.piece_kind_of(h), &[])
+                        .unwrap_or_else(|| p.items.clone());
+                    self.sync_body_hair_from_preset(g, model, &p);
+                    if self.preset_mode == PresetMode::BodyOnly {
+                        if let Some(slot) = lead_slot {
+                            self.update_saved_body_for_slot(g, slot, &target);
+                        }
+                    }
+                    (target, format!("Wearing preset: {}", p.name))
+                }
             };
             self.change_to(g, who, &now, items, msg, Some(p.path.clone()));
             return Ok(());
@@ -983,6 +1060,61 @@ impl Wardrobe {
         });
         Ok(())
     }
+
+    /// Stages a preset onto an offline (unspawned) protagonist (`0 = Jason`, `1 = Lucia`) so it
+    /// applies automatically as soon as they spawn as a companion or the player switches to them.
+    pub(crate) fn stage_preset_for_offline(&mut self, g: &Game<'_>, slot: usize, p: Preset) {
+        let who_name = if slot == 0 { "Jason" } else { "Lucia" };
+        let lead_model = self.lead_model_for(slot).hash();
+        let path = (!p.path.is_empty()).then(|| p.path.clone());
+        let is_custom_model = p.model != 0 && p.model != lead_model;
+        if is_custom_model {
+            let target_model = Model::from_hash(p.model);
+            self.set_lead_redirect(g, slot, Some(target_model));
+        }
+        let effective_model = if p.model != 0 { p.model } else { lead_model };
+        match self.preset_mode {
+            PresetMode::ClothingOnly if !is_custom_model => {
+                let clothes: Vec<viper::appearance::Item> = p
+                    .items
+                    .iter()
+                    .copied()
+                    .filter(|i| !self.is_identity_hash(i.hash))
+                    .collect();
+                self.profiles.leads[slot].staged.stage_clothing_preset(clothes, path);
+            }
+            PresetMode::BodyOnly if !is_custom_model => {
+                let body_items: Vec<viper::appearance::Item> = p
+                    .items
+                    .iter()
+                    .copied()
+                    .filter(|i| self.is_identity_hash(i.hash))
+                    .collect();
+                self.sync_body_hair_from_preset(g, effective_model, &p);
+                self.update_saved_body_for_slot(g, slot, &body_items);
+                self.profiles.leads[slot].staged.stage_body_preset(body_items, p.body_hair, path);
+            }
+            _ => {
+                if p.model == 0 {
+                    let clothes: Vec<viper::appearance::Item> = p
+                        .items
+                        .iter()
+                        .copied()
+                        .filter(|i| !self.is_identity_hash(i.hash))
+                        .collect();
+                    self.profiles.leads[slot].staged.stage_clothing_preset(clothes, path);
+                } else {
+                    self.sync_body_hair_from_preset(g, effective_model, &p);
+                    self.profiles.leads[slot].staged.stage_full_preset(p.items, p.body_hair, path);
+                }
+            }
+        }
+        self.write_profiles(g);
+        self.last_pin_apply = 0;
+        viper::log!("appearance: staged preset '{}' for offline {} (mode={})", p.name, who_name, self.preset_mode.label());
+        say(g, &format!("Staged preset for {who_name}: {} (applies on spawn/switch)", p.name));
+    }
+
     /// Wear (or a preset hotkey) on a character with another preset pinned: what the player chose
     /// stays on until the character changes (a switch or a save load); then the pin applies again.
     fn pause_pin_for_wear(&mut self, g: &Game<'_>, who: ScriptHandle, model: u64, p: &Preset) {
@@ -994,7 +1126,71 @@ impl Wardrobe {
         let same = self
             .preset(g, &pinned)
             .is_some_and(|q| q.model == p.model && q.items == p.items && q.body_hair == p.body_hair);
-        self.pin_paused_for = (!same).then_some(who);
+        self.pin_paused_for[slot] = (!same).then_some(who);
+    }
+
+    /// Applies any pending edits staged for `slot` (`0 = Jason`, `1 = Lucia`) while they were
+    /// offline, immediately upon spawning as a companion or switching to them.
+    fn try_apply_staged(&mut self, g: &Game<'_>, ped: &viper::Ped<'_>, model: Model, slot: usize, is_partner: bool) -> bool {
+        if !self.profiles.leads[slot].staged.pending {
+            return false;
+        }
+        let Ok(who) = ped.entity().handle() else { return false };
+        if self.last.as_ref().is_some_and(|(j, until)| j.who == who && g.now_ms() < *until) {
+            return false;
+        }
+        let Ok(o) = viper::appearance::Outfit::of(g, ped) else { return false };
+        let current_items = o.items(g);
+        o.release(g);
+        let is_lead = model == LEAD_MAN || model == LEAD_WOMAN;
+        if is_lead && current_items.len() <= 1 {
+            return false;
+        }
+        if self.load(g).is_err() {
+            return false;
+        }
+        let staged = self.profiles.leads[slot].staged.clone();
+        let refused: Vec<viper::appearance::Item> =
+            self.refused.iter().find(|r| r.0 == who).map_or_else(Vec::new, |r| r.1.clone());
+        let mut target = staged.apply_onto(
+            &current_items,
+            |h| self.piece_kind_of(h),
+            |h| self.is_identity_hash(h),
+            &refused,
+        );
+        if let Some(saved_hair) = self.body_hair.get(model.hash()) {
+            if let Some(updated) = body_hair::apply_to_items(&target, saved_hair, |h| self.piece_kind_of(h), &refused) {
+                target = updated;
+            }
+        }
+        // Consume the pending staged edits and update last_seen.
+        let staged_preset = staged.preset.clone();
+        self.profiles.leads[slot].staged.clear();
+        self.profiles.leads[slot].last_seen = target.clone();
+        if self.preset_mode == PresetMode::BodyOnly {
+            self.update_saved_body_for_slot(g, slot, &target);
+        }
+        self.write_profiles(g);
+        // Pause any conflicting pin on this ped handle so the staged edits aren't immediately overwritten.
+        if !self.preset_pins[slot].is_empty() && staged_preset.as_deref() != Some(self.preset_pins[slot].as_str()) {
+            self.pin_paused_for[slot] = Some(who);
+        }
+        let want: Vec<viper::appearance::Item> = target.iter().copied().filter(|t| !refused.contains(t)).collect();
+        let same = current_items.len() == want.len()
+            && want.iter().all(|t| current_items.iter().any(|c| c.hash == t.hash && c.variant == t.variant));
+        if same {
+            return false;
+        }
+        self.last_pin_apply = 3;
+        let who_name = if slot == 0 { "Jason" } else { "Lucia" };
+        viper::log!(
+            "appearance: applying staged edits to {} {} ({} items)",
+            if is_partner { "companion" } else { "active" },
+            who_name,
+            target.len()
+        );
+        let msg = format!("Applied staged edits for {who_name}");
+        self.change_from_restore(g, who, &current_items, target, msg, staged_preset)
     }
 
     /// Checks one protagonist ped (either the active player or the nearby non-played partner)
@@ -1008,7 +1204,7 @@ impl Wardrobe {
         }
         let Some(p) = self.preset(g, &path) else { return false };
         let Ok(who) = ped.entity().handle() else { return false };
-        if self.pin_paused_for == Some(who) {
+        if self.pin_paused_for[slot] == Some(who) {
             return false;
         }
         if self.last.as_ref().is_some_and(|(j, until)| j.who == who && g.now_ms() < *until) {
@@ -1022,6 +1218,10 @@ impl Wardrobe {
         let is_lead = model == LEAD_MAN || model == LEAD_WOMAN;
         if is_lead && current_items.len() <= 1 {
             return false;
+        }
+        // Keep last_seen fresh for offline inspection.
+        if !current_items.is_empty() {
+            self.profiles.leads[slot].last_seen = current_items.clone();
         }
         // Custom ped model preset (e.g. an NPC like Vickie pinned to Lucia or Jason):
         // keep the archetype redirect active so future save loads/switches spawn the protagonist
@@ -1051,15 +1251,17 @@ impl Wardrobe {
         }
         // Ensure the catalog is loaded before classifying clothing, body/identity, or body-hair pieces.
         let has_saved_hair = self.body_hair.get(model.hash()).is_some();
-        if (p.model == 0 || self.preset_clothing_only || !p.body_hair.is_empty() || has_saved_hair) && self.load(g).is_err() {
+        if (p.model == 0 || self.preset_mode != PresetMode::Full || !p.body_hair.is_empty() || has_saved_hair)
+            && self.load(g).is_err()
+        {
             return false;
         }
         let refused: &[viper::appearance::Item] = self.refused.iter().find(|r| r.0 == who).map_or(&[], |r| r.1.as_slice());
         let target = if p.model == 0 {
-            let mut merged = if self.preset_clothing_only {
-                self.merge_preset_clothing_only(&current_items, &p.items)
-            } else {
-                self.redress(&current_items, &p.items)
+            let mut merged = match self.preset_mode {
+                PresetMode::ClothingOnly => self.merge_preset_clothing_only(&current_items, &p.items),
+                PresetMode::BodyOnly => self.merge_preset_body_only(&current_items, &p.items),
+                PresetMode::Full => self.redress(&current_items, &p.items),
             };
             if let Some(saved_hair) = self.body_hair.get(model.hash()) {
                 if let Some(updated) = body_hair::apply_to_items(&merged, saved_hair, |h| self.piece_kind_of(h), refused) {
@@ -1067,8 +1269,19 @@ impl Wardrobe {
                 }
             }
             merged
-        } else if self.preset_clothing_only && self.has_identity_items(&current_items) {
+        } else if self.preset_mode == PresetMode::ClothingOnly && self.has_identity_items(&current_items) {
             let mut merged = self.merge_preset_clothing_only(&current_items, &p.items);
+            if let Some(saved_hair) = self.body_hair.get(model.hash()) {
+                if let Some(updated) = body_hair::apply_to_items(&merged, saved_hair, |h| self.piece_kind_of(h), refused) {
+                    merged = updated;
+                }
+            }
+            merged
+        } else if self.preset_mode == PresetMode::BodyOnly {
+            let mut merged = self.merge_preset_body_only(&current_items, &p.items);
+            if let Some(updated) = body_hair::apply_to_items(&merged, &p.body_hair, |h| self.piece_kind_of(h), refused) {
+                merged = updated;
+            }
             if let Some(saved_hair) = self.body_hair.get(model.hash()) {
                 if let Some(updated) = body_hair::apply_to_items(&merged, saved_hair, |h| self.piece_kind_of(h), refused) {
                     merged = updated;
@@ -1104,6 +1317,57 @@ impl Wardrobe {
             format!("Restored preset: {}", p.name)
         };
         self.change_from_restore(g, who, &current_items, target, msg, Some(path))
+    }
+
+    /// In `Body Only` mode (when no pinned preset handled this character), restores the character's
+    /// persisted body parts, morphs, and body/genital hair from `profiles.txt` while leaving all
+    /// clothing completely free to be changed via the regular in-game wardrobe.
+    fn try_restore_saved_body(&mut self, g: &Game<'_>, ped: &viper::Ped<'_>, model: Model, slot: usize, is_partner: bool) -> bool {
+        if self.preset_mode != PresetMode::BodyOnly || self.profiles.leads[slot].saved_body.is_empty() {
+            return false;
+        }
+        let Ok(who) = ped.entity().handle() else { return false };
+        if self.last.as_ref().is_some_and(|(j, until)| j.who == who && g.now_ms() < *until) {
+            return false;
+        }
+        let Ok(o) = viper::appearance::Outfit::of(g, ped) else { return false };
+        let current_items = o.items(g);
+        o.release(g);
+        let is_lead = model == LEAD_MAN || model == LEAD_WOMAN;
+        if is_lead && current_items.len() <= 1 {
+            return false;
+        }
+        if self.load(g).is_err() {
+            return false;
+        }
+        let saved_body = self.profiles.leads[slot].saved_body.clone();
+        let refused: &[viper::appearance::Item] = self.refused.iter().find(|r| r.0 == who).map_or(&[], |r| r.1.as_slice());
+        let mut target = self.merge_preset_body_only(&current_items, &saved_body);
+        if let Some(saved_hair) = self.body_hair.get(model.hash()) {
+            if let Some(updated) = body_hair::apply_to_items(&target, saved_hair, |h| self.piece_kind_of(h), refused) {
+                target = updated;
+            }
+        }
+        let want: Vec<viper::appearance::Item> = target.iter().copied().filter(|t| !refused.contains(t)).collect();
+        let same = current_items.len() == want.len()
+            && want.iter().all(|t| current_items.iter().any(|c| c.hash == t.hash && c.variant == t.variant));
+        if same {
+            return false;
+        }
+        self.last_pin_apply = 3;
+        let who_name = if slot == 0 { "Jason" } else { "Lucia" };
+        viper::log!(
+            "appearance: restoring {} body-only profile for {} ({} body item(s))",
+            if is_partner { "partner" } else { "player" },
+            who_name,
+            saved_body.len()
+        );
+        let msg = if is_partner {
+            format!("Restored {who_name}'s body profile")
+        } else {
+            String::from("Restored body profile (Body Only)")
+        };
+        self.change_from_restore(g, who, &current_items, target, msg, None)
     }
 
     /// Re-applies this character's persisted body/genital hair choices (`body_hair.txt`) if the
@@ -1190,7 +1454,7 @@ impl Wardrobe {
         if self.pin_seen_who != Some(who) {
             if self.pin_seen_who.is_some() {
                 // Another character (or the same one after a save load): pins apply again.
-                self.pin_paused_for = None;
+                self.pin_paused_for = [None, None];
             }
             self.pin_seen_who = Some(who);
             self.pin_seen_since = now;
@@ -1210,8 +1474,15 @@ impl Wardrobe {
         }
         self.read_presets(g);
         self.read_body_hair(g);
+        self.read_profiles(g);
         self.sync_pin_redirects(g);
-        if self.preset_pins[0].is_empty() && self.preset_pins[1].is_empty() && self.body_hair.is_empty() {
+        let need_any_body_only = self.preset_mode == PresetMode::BodyOnly && self.profiles.has_any_saved_body();
+        if self.preset_pins[0].is_empty()
+            && self.preset_pins[1].is_empty()
+            && self.body_hair.is_empty()
+            && !self.profiles.has_any_pending()
+            && !need_any_body_only
+        {
             return;
         }
         if self.last_pin_apply > 0 {
@@ -1229,23 +1500,38 @@ impl Wardrobe {
         if self.pin_swapped_from.is_some_and(|prev| prev != who) {
             self.pin_swapped_from = None;
         }
+        // 1. Apply any pending edits staged for this protagonist while they were offline.
+        if self.try_apply_staged(g, &me, model, slot, false) {
+            return;
+        }
+        // 2. Restore pinned preset (Full, Clothing Only, or Body Only).
         if self.try_restore_pin(g, &me, model, slot, false) {
             return;
         }
         let pin_missing = !self.preset_pins[slot].is_empty() && self.preset(g, &self.preset_pins[slot]).is_none();
-        if self.preset_pins[slot].is_empty() || self.pin_paused_for == Some(who) || pin_missing {
+        let pin_inactive = self.preset_pins[slot].is_empty() || self.pin_paused_for[slot] == Some(who) || pin_missing;
+        if pin_inactive {
+            // 3. Standalone Body Only persisted profile (no pinned preset needed).
+            if self.try_restore_saved_body(g, &me, model, slot, false) {
+                return;
+            }
+            // 4. Standalone 10-kind body/genital hair persistence.
             if self.try_restore_body_hair(g, &me, model, false) {
                 return;
             }
         }
         // Also keep the non-played partner protagonist (e.g. when called while solo or after edits)
-        // in their pinned preset or saved body/genital hair without waiting for a character switch.
+        // in their staged edits, pinned preset, Body Only profile, or saved body/genital hair
+        // without waiting for a character switch.
         let other_slot = 1 - slot;
         let other_lead = if other_slot == 0 { LEAD_MAN } else { LEAD_WOMAN };
         let other_model = self.lead_redirects[other_slot].unwrap_or(other_lead);
+        let need_other_staged = self.profiles.leads[other_slot].staged.pending;
         let need_other_pin = !self.preset_pins[other_slot].is_empty();
+        let need_other_body =
+            self.preset_mode == PresetMode::BodyOnly && !self.profiles.leads[other_slot].saved_body.is_empty();
         let need_other_hair = self.body_hair.get(other_model.hash()).is_some();
-        if !need_other_pin && !need_other_hair {
+        if !need_other_staged && !need_other_pin && !need_other_body && !need_other_hair {
             return;
         }
         let me_handle = Some(who);
@@ -1257,8 +1543,22 @@ impl Wardrobe {
                 continue;
             }
             if ped.model().ok() == Some(other_model) {
-                if !need_other_pin || !self.try_restore_pin(g, &ped, other_model, other_slot, true) {
-                    if !need_other_pin {
+                if need_other_staged && self.try_apply_staged(g, &ped, other_model, other_slot, true) {
+                    break;
+                }
+                if need_other_pin && self.try_restore_pin(g, &ped, other_model, other_slot, true) {
+                    break;
+                }
+                let other_who = ped.entity().handle().ok();
+                let other_pin_missing =
+                    need_other_pin && self.preset(g, &self.preset_pins[other_slot]).is_none();
+                let other_pin_inactive =
+                    !need_other_pin || self.pin_paused_for[other_slot] == other_who || other_pin_missing;
+                if other_pin_inactive {
+                    if need_other_body && self.try_restore_saved_body(g, &ped, other_model, other_slot, true) {
+                        break;
+                    }
+                    if need_other_hair {
                         let _ = self.try_restore_body_hair(g, &ped, other_model, true);
                     }
                 }

@@ -219,9 +219,13 @@
         <div class="toggle-copy"><strong>Replace the same place</strong><span>A new hat replaces the old hat</span></div>
         <label class="switch"><input id="replace_same_place" type="checkbox" /><span class="track"><span class="thumb"></span></span></label>
       </div>
-      <div class="toggle-row">
-        <div class="toggle-copy"><strong>Presets: Clothing Only (Keep Hair/Skin/Tattoos)</strong><span>Applying or auto-restoring a preset on the same character changes only clothes &amp; accessories, keeping current hair, skin, face, body, and tattoos</span></div>
-        <label class="switch"><input id="preset_clothing_only" type="checkbox" /><span class="track"><span class="thumb"></span></span></label>
+      <div class="field gap">
+        <label for="preset_mode">Preset &amp; persist mode</label>
+        <select id="preset_mode">
+          <option value="full">Full (clothes + body + morphs + hair)</option>
+          <option value="clothing_only">Clothing Only (keep current hair, skin, face, body &amp; tattoos)</option>
+          <option value="body_only">Body Only (persist body, morphs &amp; body/genital hair; free wardrobe clothes)</option>
+        </select>
       </div>
       <div class="toggle-row">
         <div class="toggle-copy"><strong>Keep lower-body details under clothes</strong><span>Stops tights, stockings, underwear, and bottoms from hiding lower-body details (genitals, genital hair, body hair, and female pelvis region 251)</span></div>
@@ -278,7 +282,7 @@
   </div>
 <script>
   const KEYS = { menu: "F8", restore: "none", rescan: "none", animal_attack: "none", preset_1: "none", preset_2: "none", preset_3: "none", preset_4: "none", preset_5: "none" };
-  const FLAGS = { preview: true, wardrobe_screen: true, menu_camera: true, only_my_character: true, replace_same_place: true, preset_clothing_only: false, keep_lower_details: false, no_tights_cull: false, leg_holster_first: true, animals_attack: true, show_unsorted: true, show_codes: true, notifications: false };
+  const FLAGS = { preview: true, wardrobe_screen: true, menu_camera: true, only_my_character: true, replace_same_place: true, keep_lower_details: false, no_tights_cull: false, leg_holster_first: true, animals_attack: true, show_unsorted: true, show_codes: true, notifications: false };
   const SECONDS = 20, MAX_PRESETS = 20, MAX_BYTES = 3900, MAX_RESULTS = 60;
   const IDLE = "Changes apply the next time you start the game";
   const $ = (id) => document.getElementById(id);
@@ -444,12 +448,18 @@
   function applySettings(keys, mod) {
     for (const k in KEYS) $(k).value = keys[k] ?? KEYS[k];
     for (const k in FLAGS) $(k).checked = mod[k] === undefined ? FLAGS[k] : mod[k] === true || mod[k] === "true";
+    const mode = ["full", "clothing_only", "body_only"].includes(mod.preset_mode)
+      ? mod.preset_mode
+      : (mod.preset_clothing_only === true || mod.preset_clothing_only === "true" ? "clothing_only" : "full");
+    $("preset_mode").value = mode;
     $("preview_seconds").value = mod.preview_seconds ?? SECONDS;
   }
   function collect() {
     const keys = { ...(other.keys || {}) }, mod = { ...(other.mod || {}) };
     for (const k in KEYS) keys[k] = $(k).value.trim() || KEYS[k];
     for (const k in FLAGS) mod[k] = $(k).checked;
+    mod.preset_mode = $("preset_mode").value || "full";
+    mod.preset_clothing_only = mod.preset_mode === "clothing_only";
     mod.preview_seconds = Math.min(120, Math.max(5, parseInt($("preview_seconds").value, 10) || SECONDS));
     for (let i = 1; i <= MAX_PRESETS; i++) delete mod["preset_" + i];
     presets.forEach((p, i) => { mod["preset_" + (i + 1)] = formatPreset(p); });
