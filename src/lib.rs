@@ -807,10 +807,13 @@ struct Wardrobe {
     slider_apply_logged: [bool; 2],
     /// Per-character memory of tiny unobtrusive anchor accessories (anti-outfit-reset guard).
     anchors: anchor::AnchorMemory,
-    /// Dynamic entries published to the native safehouse wardrobe `"Appearance Menu"` tab.
-    native_entries: Vec<wardrobe_native::NativeEntry>,
+    /// Dynamic browsable category submenus published to the native safehouse wardrobe `"Appearance Menu"` tab.
+    native_categories: Vec<wardrobe_native::NativeCategory>,
     /// Outfit snapshot taken before hovering uncommitted native wardrobe previews.
     native_preview_base: Option<(ScriptHandle, Vec<Item>)>,
+    /// Last outfit explicitly committed from inside the native safehouse wardrobe `"Appearance Menu"` tab,
+    /// verified once right after Wardrobe exit so GTA VI's exit script cannot overwrite committed edits.
+    native_committed: Option<(u64, Vec<Item>)>,
     /// Last active player model hash synced to `wardrobe_native`.
     native_last_model: u64,
     /// Moved-from-body kind hashes listed on the open `MOVED_FROM_BODY` page.
@@ -1347,6 +1350,28 @@ fn parse_labels(text: &str) -> BTreeMap<u32, (String, bool)> {
         .collect()
 }
 
+/// Auto-cleans legacy/stale `|clothes` flags on protected built-in `BODY_SHAPE` and
+/// `BODY_HAIR_KINDS` (e.g. `A228CC57||clothes` that trapped Lucia's pubic hair in
+/// `"Moved from the body"`), returning how many entries were cleaned.
+fn sanitize_labels(labels: &mut BTreeMap<u32, (String, bool)>) -> usize {
+    let protected: Vec<u32> = labels
+        .iter()
+        .filter(|(&kind, (_, clothes))| {
+            *clothes && (is_body_shape_kind(kind) || body_hair::is_body_hair_kind(kind))
+        })
+        .map(|(&kind, _)| kind)
+        .collect();
+    for kind in &protected {
+        if let Some(entry) = labels.get_mut(kind) {
+            entry.1 = false;
+            if entry.0.is_empty() {
+                labels.remove(kind);
+            }
+        }
+    }
+    protected.len()
+}
+
 fn format_preset(p: &Preset) -> String {
     let mut tokens: Vec<String> = p.items.iter().map(|i| format!("{:08X}:{:08X}", i.hash, i.variant)).collect();
     if p.npc {
@@ -1384,6 +1409,13 @@ impl Wardrobe {
         self.labels.clear();
         let Ok(text) = g.read_mod_text(LABEL_FILE) else { return };
         self.labels = parse_labels(&text);
+        let cleaned = sanitize_labels(&mut self.labels);
+        if cleaned > 0 {
+            let _ = self.write_labels(g);
+            viper::log!(
+                "appearance: auto-restored {cleaned} protected body-shape/body-hair kind(s) in {LABEL_FILE} back to Body"
+            );
+        }
     }
 
     fn write_labels(&self, g: &Game<'_>) -> Result<()> {
@@ -1473,6 +1505,7 @@ impl Wardrobe {
         self.listed = listed;
         self.export(g);
         self.make_custom_tree(g);
+        self.sync_native_wardrobe(g);
         Ok(())
     }
 
@@ -2837,14 +2870,36 @@ impl Wardrobe {
 
     /// Puts a loaded outfit on. If it doesn't show within [`SHOW_MS`] and nothing newer was chosen,
     /// puts it on once more: the game can miss a change that comes during another.
+    ///
+    /// Inside GTA VI's native Safehouse Wardrobe, the character rendered in front of the mirror
+    /// camera is a separate same-model preview/clone ped, so we also mirror `ready.outfit` onto
+    /// every live Wardrobe clone ped (plus one 140 ms follow-up pass after `SHOP_MENU`'s borrowed
+    /// `ItemRef` hover settles).
     fn show(&mut self, g: &Game<'_>, job: Job, ready: fast::Ready, asked: u64) -> Result<()> {
         let skipped = ready.want.len() - ready.items.len();
         if !fast::apply(ready.outfit, job.who) {
             ready.outfit.release(g);
             return Err(Error::EntityGone);
         }
+        let in_wardrobe = wardrobe_native::is_in_wardrobe();
+        let clones = if in_wardrobe {
+            self.wardrobe_clone_peds(g, job.who)
+        } else {
+            Vec::new()
+        };
+        for &clone in &clones {
+            let _ = fast::apply(ready.outfit, clone);
+        }
         let what = job.what.clone();
-        viper::log!("appearance: {what} sent after {} ms", g.now_ms() - asked);
+        if in_wardrobe {
+            viper::log!(
+                "appearance: {what} sent after {} ms (+{} wardrobe preview ped(s))",
+                g.now_ms() - asked,
+                clones.len()
+            );
+        } else {
+            viper::log!("appearance: {what} sent after {} ms", g.now_ms() - asked);
+        }
         let _ = skipped;
         self.worn_by.retain(|w| w.0 != job.who && g.ped_from_handle(w.0).is_some());
         self.worn_by.push((job.who, ready.items.clone()));
@@ -2862,6 +2917,20 @@ impl Wardrobe {
         let check_log = items.clone();
         let shown = move |g: &Game<'_>| g.ped_from_handle(who).is_some_and(|p| fast::wears(g, &p, &check));
         let outfit = ready.outfit;
+        if in_wardrobe {
+            let this_re = self.this.clone();
+            g.after(140, move |g| {
+                let Some(this) = this_re.upgrade() else { return Ok(()) };
+                let Ok(w) = this.try_borrow() else { return Ok(()) };
+                if w.job != id || !wardrobe_native::is_in_wardrobe() {
+                    return Ok(());
+                }
+                for clone in w.wardrobe_clone_peds(g, who) {
+                    let _ = fast::apply(outfit, clone);
+                }
+                Ok(())
+            });
+        }
         g.when(SHOW_MS, shown, move |g, ok| {
             let Some(this) = this.upgrade() else { return Ok(()) };
             let Ok(mut w) = this.try_borrow_mut() else { return Ok(()) };
@@ -4286,14 +4355,31 @@ impl Wardrobe {
         self.hair_guard.reset();
         if let Ok((who, now)) = self.current(g) {
             let saved = self.body_hair.get(model).cloned().unwrap_or_default();
-            if let Some(target) =
-                body_hair::apply_to_items(&now, &saved, |h| self.piece_kind_of(h), &[])
-            {
+            let target = body_hair::apply_to_items(&now, &saved, |h| self.piece_kind_of(h), &[]);
+            // Inside the native Safehouse Wardrobe, the onscreen preview/clone ped may still wear
+            // Lucia's default `0x1058_A252` pubic hair even if `player_ped` is already shaved.
+            let clone_needs_shave = target.is_none()
+                && wardrobe_native::is_in_wardrobe()
+                && self.wardrobe_clone_peds(g, who).into_iter().any(|ch| {
+                    g.ped_from_handle(ch)
+                        .and_then(|p| Outfit::of(g, &p).ok())
+                        .is_some_and(|o| {
+                            let c_items = o.items(g);
+                            o.release(g);
+                            body_hair::apply_to_items(&c_items, &saved, |h| self.piece_kind_of(h), &[])
+                                .is_some()
+                        })
+                });
+            if let Some(items) = target.or_else(|| clone_needs_shave.then(|| now.clone())) {
+                if wardrobe_native::is_in_wardrobe() {
+                    self.native_committed = Some((model, items.clone()));
+                    self.native_preview_base = Some((who, items.clone()));
+                }
                 let _ = self.change_to_with_record(
                     g,
                     who,
                     &now,
-                    target,
+                    items,
                     String::from("Shaved genital & body hair (persisted)"),
                     None,
                     false,
@@ -5430,11 +5516,100 @@ impl Wardrobe {
 
     // --- Native Safehouse Wardrobe Integration -----------------------------------------------
 
-    /// Rebuilds the dynamic `"Appearance Menu"` tab entries inside GTA VI's native safehouse
-    /// wardrobe: Body & Genital Hair controls, non-conflicting Body Parts & Variants cycling,
-    /// saved presets, CBBE-safe Favorites, curated NPC sets, and Restore Original Outfit.
+    /// Returns all live same-model Safehouse Wardrobe preview/clone ped handles within 100 m of
+    /// `player_handle` (excluding `player_handle` itself). GTA VI's native Safehouse Wardrobe
+    /// renders a separate clone ped in front of the mirror camera, so previews, equips, shaves,
+    /// and presets inside the Wardrobe must target BOTH `player_ped` and its clone ped(s).
+    fn wardrobe_clone_peds(&self, g: &Game<'_>, player_handle: ScriptHandle) -> Vec<ScriptHandle> {
+        let Ok(me) = g.player() else { return Vec::new() };
+        if me.entity().handle().ok() != Some(player_handle) {
+            return Vec::new();
+        }
+        let Ok(player_model) = me.model() else { return Vec::new() };
+        let player_pos = me.position().ok();
+        let mut out = Vec::new();
+        for ped in g.peds() {
+            if !ped.is_alive() {
+                continue;
+            }
+            let Ok(h) = ped.entity().handle() else { continue };
+            if h == player_handle || out.contains(&h) {
+                continue;
+            }
+            if ped.model().ok() != Some(player_model) {
+                continue;
+            }
+            let near = match (player_pos, ped.position().ok()) {
+                (Some(a), Some(b)) => {
+                    let dx = a.x - b.x;
+                    let dy = a.y - b.y;
+                    let dz = a.z - b.z;
+                    dx * dx + dy * dy + dz * dz <= 100.0 * 100.0
+                }
+                _ => true,
+            };
+            if near {
+                out.push(h);
+            }
+        }
+        out
+    }
+
+    /// Collects browsable catalog pieces for a native Wardrobe category submenu, prioritizing
+    /// exact gender matches (`p.who == me_who`) before `Who::Anyone` and excluding CBBE-protected
+    /// body meshes/morphs when CBBE compat is yielding.
+    fn collect_native_pieces<F>(
+        &self,
+        me_who: Who,
+        cbbe_yielding: bool,
+        max_items: usize,
+        mut predicate: F,
+    ) -> Vec<wardrobe_native::NativeEntry>
+    where
+        F: FnMut(&Piece) -> bool,
+    {
+        let mut exact: Vec<usize> = Vec::new();
+        let mut shared: Vec<usize> = Vec::new();
+        for (idx, p) in self.pieces.iter().enumerate() {
+            let compatible = me_who == Who::Anyone || p.who == Who::Anyone || p.who == me_who;
+            if p.variants.is_empty() || !compatible {
+                continue;
+            }
+            if cbbe_yielding && sliders::is_cbbe_protected_kind(p.kind_hash, is_body_shape_kind(p.kind_hash)) {
+                continue;
+            }
+            if !predicate(p) {
+                continue;
+            }
+            if p.who == me_who && me_who != Who::Anyone {
+                exact.push(idx);
+            } else {
+                shared.push(idx);
+            }
+        }
+        let mut out = Vec::with_capacity(max_items.min(exact.len() + shared.len()));
+        for idx in exact.into_iter().chain(shared.into_iter()).take(max_items) {
+            let p = &self.pieces[idx];
+            let label = if p.variants.len() > 1 {
+                wardrobe_native::format_row_label("", &format!("{} ({} styles)", p.label, p.variants.len()))
+            } else {
+                wardrobe_native::format_row_label("", &p.label)
+            };
+            out.push(wardrobe_native::NativeEntry::Piece {
+                label,
+                piece_idx: idx,
+                variant: p.variants[0],
+            });
+        }
+        out
+    }
+
+    /// Rebuilds the browsable category submenus inside GTA VI's native safehouse wardrobe
+    /// `"Appearance Menu"` tab: Body & Genital Hair, Head Hair, Eyebrows/Lashes/Eyes, Makeup &
+    /// Nails, Tattoos/Piercings/Marks, Tops/Jackets/Bras, Bottoms/Dresses/Shoes, Saved Presets,
+    /// CBBE-safe Favorites, NPC Outfits, and Worn Variants & Tools.
     pub(crate) fn sync_native_wardrobe(&mut self, g: &Game<'_>) {
-        let mut entries: Vec<wardrobe_native::NativeEntry> = Vec::new();
+        let mut categories: Vec<wardrobe_native::NativeCategory> = Vec::new();
         let active_model = g
             .player()
             .ok()
@@ -5442,102 +5617,196 @@ impl Wardrobe {
             .map(|m| m.hash())
             .unwrap_or(0);
         self.native_last_model = active_model;
+        let me_who = self.me(g);
         let cbbe_yielding = self.sliders.cbbe_yielding();
+        let cap = wardrobe_native::MAX_LEAVES_PER_CAT;
 
-        // 1. Body Hair, Genital Hair & CBBE Cleanup controls (always available alongside bbc-mods!).
-        if cbbe_yielding {
-            entries.push(wardrobe_native::NativeEntry::ClearBodyShapeMorphs {
-                label: wardrobe_native::format_row_label("CBBE", "Clear Old Body Shape Morphs"),
+        // 1. Body & Genital Hair (Shave All + individual browsable styles & colors!).
+        {
+            let mut entries = Vec::new();
+            entries.push(wardrobe_native::NativeEntry::ShaveBodyHair {
+                label: String::from("Shave / Remove All Body & Genital Hair"),
+            });
+            if !self.pieces.is_empty() {
+                entries.extend(self.collect_native_pieces(me_who, false, cap - 1, |p| {
+                    body_hair::is_body_hair_kind(p.kind_hash)
+                }));
+            }
+            categories.push(wardrobe_native::NativeCategory {
+                label: String::from("Body & Genital Hair"),
+                entries,
             });
         }
-        entries.push(wardrobe_native::NativeEntry::ShaveBodyHair {
-            label: wardrobe_native::format_row_label("Body Hair", "Shave / Remove All"),
-        });
-        const HAIR_AND_BODY_CYCLES: &[(u32, &str, &str, bool)] = &[
-            (body_hair::KIND_GENITAL_HAIR, "Genital Hair", "Next Style", true),
-            (body_hair::KIND_GENITAL_HAIR_COLOR, "Genital Hair", "Next Color", true),
-            (body_hair::KIND_BODY_HAIR, "Body Hair", "Next Style", true),
-            (body_hair::KIND_BODY_HAIR_COLOR, "Body Hair", "Next Color", true),
-            (body_hair::KIND_CHEST_HAIR, "Chest Hair", "Next Style", true),
-            (body_hair::KIND_LEG_HAIR, "Leg Hair", "Next Style", true),
-            // Non-conflicting body parts & variants (never touch CBBE body meshes/bones!):
-            (0x864B_03AE, "Head Hair", "Next Hairstyle", false),
-            (0x83BC_550A, "Head Hair", "Next Color", false),
-            (0x7C50_AD43, "Eyebrows", "Next Style", true),
-            (0x83A6_64E7, "Eyelashes", "Next Style", true),
-            (0xEA24_B45E, "Eyes", "Next Style", false),
-            (0x9F7C_E58F, "Makeup Lips", "Next Style", false),
-        ];
-        for &(kind_hash, prefix, action, cycle_variants) in HAIR_AND_BODY_CYCLES {
-            if entries.len() >= wardrobe_native::MAX_ENTRIES - 1 {
-                break;
-            }
-            // Only show Chest/Leg hair if pieces exist or before catalog load (always show core rows).
-            let always = matches!(
-                kind_hash,
-                body_hair::KIND_GENITAL_HAIR
-                    | body_hair::KIND_BODY_HAIR
-                    | 0x864B_03AE
-                    | 0x83BC_550A
-            );
-            let has_kind = self.pieces.is_empty()
-                || self.pieces.iter().any(|p| p.kind_hash == kind_hash);
-            if always || has_kind {
-                entries.push(wardrobe_native::NativeEntry::CycleKind {
-                    label: wardrobe_native::format_row_label(prefix, action),
-                    kind_hash,
-                    cycle_variants,
+
+        // 2. Head Hair & Colors (plus facial hair for male characters).
+        if !self.pieces.is_empty() {
+            let entries = self.collect_native_pieces(me_who, cbbe_yielding, cap, |p| {
+                p.body
+                    && !body_hair::is_body_hair_kind(p.kind_hash)
+                    && (p.kind.starts_with("Hair / Head hair")
+                        || p.kind.starts_with("Hair / Facial hair")
+                        || p.kind.starts_with("Hair / Beard")
+                        || p.kind_hash == 0x864B_03AE
+                        || p.kind_hash == 0x83BC_550A)
+            });
+            if !entries.is_empty() {
+                categories.push(wardrobe_native::NativeCategory {
+                    label: String::from("Head Hair & Colors"),
+                    entries,
                 });
             }
         }
-        entries.push(wardrobe_native::NativeEntry::CycleWornVariant {
-            label: wardrobe_native::format_row_label("Clothing", "Next Worn Variant"),
-        });
 
-        // 2. Saved file presets (filtered to this character or universal presets).
-        for path in presets::all_preset_paths(g) {
-            if entries.len() >= wardrobe_native::MAX_ENTRIES - 1 {
-                break;
+        // 3. Eyebrows, Lashes & Eyes (100% CBBE-safe!).
+        if !self.pieces.is_empty() {
+            let entries = self.collect_native_pieces(me_who, cbbe_yielding, cap, |p| {
+                p.body
+                    && (p.kind.starts_with("Hair / Eyebrows")
+                        || p.kind.starts_with("Hair / Eyelashes")
+                        || p.kind.starts_with("Face / Eyes")
+                        || p.kind.starts_with("Eyes")
+                        || matches!(p.kind_hash, 0x7C50_AD43 | 0x83A6_64E7 | 0xEA24_B45E))
+            });
+            if !entries.is_empty() {
+                categories.push(wardrobe_native::NativeCategory {
+                    label: String::from("Eyebrows, Lashes & Eyes"),
+                    entries,
+                });
             }
-            if let Some(p) = self.preset(g, &path) {
+        }
+
+        // 4. Makeup & Nails (100% CBBE-safe!).
+        if !self.pieces.is_empty() {
+            let entries = self.collect_native_pieces(me_who, cbbe_yielding, cap, |p| {
+                p.slot == Slot::Nails
+                    || p.kind.starts_with("Makeup")
+                    || p.kind.starts_with("Nails")
+                    || p.kind_hash == 0x9F7C_E58F
+            });
+            if !entries.is_empty() {
+                categories.push(wardrobe_native::NativeCategory {
+                    label: String::from("Makeup & Nails"),
+                    entries,
+                });
+            }
+        }
+
+        // 5. Tattoos, Piercings & Marks (100% CBBE-safe!).
+        if !self.pieces.is_empty() {
+            let entries = self.collect_native_pieces(me_who, cbbe_yielding, cap, |p| {
+                p.slot == Slot::Piercing
+                    || p.kind.starts_with("Tattoos")
+                    || p.kind.starts_with("Piercings")
+                    || p.kind.starts_with("Marks")
+                    || p.kind.starts_with("Scars")
+            });
+            if !entries.is_empty() {
+                categories.push(wardrobe_native::NativeCategory {
+                    label: String::from("Tattoos, Piercings & Marks"),
+                    entries,
+                });
+            }
+        }
+
+        // 6. Tops, Jackets & Bras (named clothing first, then extra NPC pieces).
+        if !self.pieces.is_empty() {
+            let mut entries = self.collect_native_pieces(me_who, cbbe_yielding, cap, |p| {
+                !p.body
+                    && !p.raw.is_empty()
+                    && matches!(p.slot, Slot::Top | Slot::Jacket | Slot::BaseTop | Slot::Bra)
+            });
+            if entries.len() < cap {
+                let rem = cap - entries.len();
+                entries.extend(self.collect_native_pieces(me_who, cbbe_yielding, rem, |p| {
+                    !p.body
+                        && p.raw.is_empty()
+                        && matches!(p.slot, Slot::Top | Slot::Jacket | Slot::BaseTop | Slot::Bra)
+                }));
+            }
+            if !entries.is_empty() {
+                categories.push(wardrobe_native::NativeCategory {
+                    label: String::from("Tops, Jackets & Bras"),
+                    entries,
+                });
+            }
+        }
+
+        // 7. Bottoms, Dresses & Shoes (including underwear, tights/stockings/socks, and footwear).
+        if !self.pieces.is_empty() {
+            let mut entries = self.collect_native_pieces(me_who, cbbe_yielding, cap, |p| {
+                !p.body
+                    && !p.raw.is_empty()
+                    && matches!(
+                        p.slot,
+                        Slot::Bottom | Slot::BaseBottom | Slot::Full | Slot::Undies | Slot::Socks | Slot::Feet
+                    )
+            });
+            if entries.len() < cap {
+                let rem = cap - entries.len();
+                entries.extend(self.collect_native_pieces(me_who, cbbe_yielding, rem, |p| {
+                    !p.body
+                        && p.raw.is_empty()
+                        && matches!(
+                            p.slot,
+                            Slot::Bottom | Slot::BaseBottom | Slot::Full | Slot::Undies | Slot::Socks | Slot::Feet
+                        )
+                }));
+            }
+            if !entries.is_empty() {
+                categories.push(wardrobe_native::NativeCategory {
+                    label: String::from("Bottoms, Dresses & Shoes"),
+                    entries,
+                });
+            }
+        }
+
+        // 8. Saved Presets (file + launcher presets for this character).
+        {
+            let mut entries = Vec::new();
+            for path in presets::all_preset_paths(g) {
+                if entries.len() >= cap {
+                    break;
+                }
+                if let Some(p) = self.preset(g, &path) {
+                    if active_model != 0 && p.model != 0 && p.model != active_model {
+                        continue;
+                    }
+                    entries.push(wardrobe_native::NativeEntry::Preset {
+                        label: wardrobe_native::format_row_label("", &p.name),
+                        path,
+                        launcher_idx: None,
+                    });
+                }
+            }
+            for (idx, p) in self.presets.iter().enumerate() {
+                if entries.len() >= cap {
+                    break;
+                }
                 if active_model != 0 && p.model != 0 && p.model != active_model {
                     continue;
                 }
-                let label = wardrobe_native::format_row_label("Preset", &p.name);
                 entries.push(wardrobe_native::NativeEntry::Preset {
-                    label,
-                    path,
-                    launcher_idx: None,
+                    label: wardrobe_native::format_row_label("", &p.name),
+                    path: p.path.clone(),
+                    launcher_idx: Some(idx),
+                });
+            }
+            if !entries.is_empty() {
+                categories.push(wardrobe_native::NativeCategory {
+                    label: String::from("Saved Presets"),
+                    entries,
                 });
             }
         }
 
-        // 3. Launcher presets.
-        for (idx, p) in self.presets.iter().enumerate() {
-            if entries.len() >= wardrobe_native::MAX_ENTRIES - 1 {
-                break;
-            }
-            if active_model != 0 && p.model != 0 && p.model != active_model {
-                continue;
-            }
-            let label = wardrobe_native::format_row_label("Preset", &p.name);
-            entries.push(wardrobe_native::NativeEntry::Preset {
-                label,
-                path: p.path.clone(),
-                launcher_idx: Some(idx),
-            });
-        }
-
-        // 4. Favorited clothing, hair, makeup, tattoos, piercings & non-CBBE body items.
+        // 9. Favorites (up to 96 CBBE-safe starred clothing, hair, makeup, tattoos & piercings).
         if active_model != 0 {
+            let mut entries = Vec::new();
             let favs = self.favorites.list(active_model);
             for fav in favs {
-                if entries.len() >= wardrobe_native::MAX_ENTRIES - 1 {
+                if entries.len() >= cap {
                     break;
                 }
-                // When CBBE / bbc-mods compat is yielding, skip CBBE-protected bodyshape / base
-                // mesh favorites from the native Wardrobe tab while keeping ALL clothing, hair,
-                // body hair, makeup, eyes, nails, piercings, and tattoos!
                 if cbbe_yielding {
                     if let Some(kh) = self.piece_kind_of(fav.hash) {
                         if sliders::is_cbbe_protected_kind(kh, is_body_shape_kind(kh)) {
@@ -5560,38 +5829,87 @@ impl Wardrobe {
                 };
                 if variant != 0 {
                     entries.push(wardrobe_native::NativeEntry::FavoriteItem {
-                        label: wardrobe_native::format_row_label("Fav", &name),
+                        label: wardrobe_native::format_row_label("", &name),
                         item: Item { hash: fav.hash, variant },
                     });
                 }
             }
-        }
-
-        // 5. Fill remaining slots (up to 32) with curated NPC outfits from the loaded catalog.
-        if entries.len() < 32 && !self.sets.is_empty() {
-            for (idx, set) in self.sets.iter().enumerate() {
-                if entries.len() >= 32 || entries.len() >= wardrobe_native::MAX_ENTRIES - 1 {
-                    break;
-                }
-                if set.items.is_empty() || set.label.is_empty() {
-                    continue;
-                }
-                entries.push(wardrobe_native::NativeEntry::NpcSet {
-                    label: wardrobe_native::format_row_label("NPC", &set.label),
-                    set_idx: idx,
+            if !entries.is_empty() {
+                categories.push(wardrobe_native::NativeCategory {
+                    label: String::from("Favorites"),
+                    entries,
                 });
             }
         }
 
-        // 6. Always include Restore Original Outfit at the bottom.
-        if !entries.is_empty() || wardrobe_native::is_installed() {
+        // 10. Curated NPC Outfits matching this character.
+        if !self.sets.is_empty() {
+            let mut entries = Vec::new();
+            for (idx, set) in self.sets.iter().enumerate() {
+                if entries.len() >= cap {
+                    break;
+                }
+                let compatible = me_who == Who::Anyone || set.who == Who::Anyone || set.who == me_who;
+                if set.items.is_empty() || set.label.is_empty() || !compatible {
+                    continue;
+                }
+                entries.push(wardrobe_native::NativeEntry::NpcSet {
+                    label: wardrobe_native::format_row_label("", &set.label),
+                    set_idx: idx,
+                });
+            }
+            if !entries.is_empty() {
+                categories.push(wardrobe_native::NativeCategory {
+                    label: String::from("NPC Outfits"),
+                    entries,
+                });
+            }
+        }
+
+        // 11. Worn Variants & Tools (always present: CBBE cleanup, Shave, worn variant cycling, Restore).
+        {
+            let mut entries = Vec::new();
+            if cbbe_yielding {
+                entries.push(wardrobe_native::NativeEntry::ClearBodyShapeMorphs {
+                    label: String::from("CBBE: Clear Old Body Shape Morphs"),
+                });
+            }
+            entries.push(wardrobe_native::NativeEntry::ShaveBodyHair {
+                label: String::from("Body Hair: Shave / Remove All"),
+            });
+            // Add one direct variant-cycle row per currently worn multi-variant clothing piece.
+            if let Ok((_, worn_now)) = self.current(g) {
+                for it in &worn_now {
+                    if entries.len() >= cap - 2 {
+                        break;
+                    }
+                    if let Some(&pi) = self.by_hash.get(&it.hash) {
+                        let p = &self.pieces[pi];
+                        if !p.body && p.variants.len() > 1 {
+                            entries.push(wardrobe_native::NativeEntry::CyclePieceVariant {
+                                label: wardrobe_native::format_row_label("Variant", &p.label),
+                                hash: it.hash,
+                            });
+                        }
+                    }
+                }
+            }
+            entries.push(wardrobe_native::NativeEntry::CyclePieceVariant {
+                label: String::from("Clothing: Cycle Next Worn Variant"),
+                hash: 0,
+            });
             entries.push(wardrobe_native::NativeEntry::RestoreOriginal {
                 label: String::from("Restore Original Outfit"),
             });
+            categories.push(wardrobe_native::NativeCategory {
+                label: String::from("Worn Variants & Tools"),
+                entries,
+            });
         }
 
-        self.native_entries = entries;
-        wardrobe_native::sync_entries(&self.native_entries);
+        categories.truncate(wardrobe_native::MAX_CATS);
+        self.native_categories = categories;
+        wardrobe_native::sync_categories(&self.native_categories);
     }
 
     pub(crate) fn sync_native_wardrobe_if_model_changed(&mut self, g: &Game<'_>) {
@@ -5609,210 +5927,438 @@ impl Wardrobe {
         }
     }
 
-    /// Cycles the next available piece or style variant of `kind_hash` directly on the active
-    /// player ped (used by native Wardrobe `"Appearance Menu"` tab rows, persisting body/genital
-    /// hair edits to `body_hair.txt` automatically).
-    fn cycle_kind_live(&mut self, g: &Game<'_>, kind_hash: u32, cycle_variants: bool) {
+    /// Cycles the color/style variant of `target_hash` (or the first multi-variant worn clothing
+    /// piece if `target_hash == 0`), mirroring cleanly onto the Wardrobe preview/clone ped.
+    fn cycle_worn_clothing_variant(&mut self, g: &Game<'_>, target_hash: u32) {
         let Ok((who, now)) = self.current(g) else { return };
-        let me_who = self.me(g);
-        let candidates: Vec<usize> = (0..self.pieces.len())
-            .filter(|&i| {
-                let p = &self.pieces[i];
-                p.kind_hash == kind_hash && !p.variants.is_empty() && self.mine(p.who, me_who)
-            })
-            .collect();
-        if candidates.is_empty() {
-            say(g, "No options available for this category");
-            return;
-        }
-        let cur_worn = now.iter().find(|it| self.piece_kind_of(it.hash) == Some(kind_hash)).copied();
-        let next_item = if let Some(cur) = cur_worn {
-            let cur_pos = self
-                .by_hash
-                .get(&cur.hash)
-                .and_then(|&pi| candidates.iter().position(|&c| c == pi));
-            if let Some(pos) = cur_pos {
-                let p = &self.pieces[candidates[pos]];
-                if cycle_variants && p.variants.len() > 1 {
-                    let vpos = p.variants.iter().position(|&v| v == cur.variant).unwrap_or(0);
-                    if vpos + 1 < p.variants.len() {
-                        Item { hash: p.hash, variant: p.variants[vpos + 1] }
-                    } else {
-                        let next_p = &self.pieces[candidates[(pos + 1) % candidates.len()]];
-                        Item { hash: next_p.hash, variant: next_p.variants[0] }
-                    }
-                } else {
-                    let next_p = &self.pieces[candidates[(pos + 1) % candidates.len()]];
-                    Item { hash: next_p.hash, variant: next_p.variants[0] }
-                }
-            } else {
-                let next_p = &self.pieces[candidates[0]];
-                Item { hash: next_p.hash, variant: next_p.variants[0] }
-            }
-        } else {
-            let next_p = &self.pieces[candidates[0]];
-            Item { hash: next_p.hash, variant: next_p.variants[0] }
-        };
-
-        let mut items: Vec<Item> = now
-            .iter()
-            .copied()
-            .filter(|it| self.piece_kind_of(it.hash) != Some(kind_hash))
-            .collect();
-        items.push(next_item);
-        let label = self
-            .by_hash
-            .get(&next_item.hash)
-            .map(|&pi| self.pieces[pi].label.clone())
-            .unwrap_or_else(|| format!("{:08X}", next_item.hash));
-        let _ = self.change(g, who, &now, items, format!("Wardrobe: {label}"));
-    }
-
-    /// Cycles the color/style variant of the first multi-variant worn clothing piece (CBBE-safe).
-    fn cycle_worn_clothing_variant(&mut self, g: &Game<'_>) {
-        let Ok((who, now)) = self.current(g) else { return };
+        let model = g
+            .ped_from_handle(who)
+            .and_then(|p| p.model().ok())
+            .map(|m| m.hash())
+            .unwrap_or(0);
         for (idx, it) in now.iter().enumerate() {
+            if target_hash != 0 && it.hash != target_hash {
+                continue;
+            }
             let Some(&pi) = self.by_hash.get(&it.hash) else { continue };
             let p = &self.pieces[pi];
             if p.body || p.variants.len() < 2 {
                 continue;
             }
             let vpos = p.variants.iter().position(|&v| v == it.variant).unwrap_or(0);
-            let next_v = p.variants[(vpos + 1) % p.variants.len()];
+            let next_idx = (vpos + 1) % p.variants.len();
+            let next_v = p.variants[next_idx];
             let mut items = now.clone();
             items[idx].variant = next_v;
-            let style_nm = self.style_name(g, p, (vpos + 1) % p.variants.len());
+            let style_nm = self.style_name(g, p, next_idx);
             let what = format!("Wardrobe: {} ({style_nm})", p.label);
+            if wardrobe_native::is_in_wardrobe() {
+                self.native_preview_base = Some((who, items.clone()));
+                if model != 0 {
+                    self.native_committed = Some((model, items.clone()));
+                }
+            }
             let _ = self.change_to(g, who, &now, items, what, None);
             return;
         }
         say(g, "No worn clothing piece has alternate variants");
     }
 
-    /// Executes a pending command posted by `wardrobe_native::hook_ui_push_event` safely on VIper's script thread.
-    pub(crate) fn tick_native_wardrobe(&mut self, g: &Game<'_>) {
-        let Some(cmd) = wardrobe_native::poll_command(g.now_ms()) else { return };
-        if self.menu_open || self.npc_swapping {
+    /// One-shot body/genital hair sync right after entering the Safehouse Wardrobe: checks BOTH
+    /// `player_ped` AND the newly spawned Wardrobe preview/clone ped so shaved/custom genital hair
+    /// (`body_hair.txt`) stays respected inside the Wardrobe mirror with zero looping.
+    fn apply_wardrobe_open_hair_once(&mut self, g: &Game<'_>) {
+        if !wardrobe_native::is_in_wardrobe()
+            || !self.sliders.persist_body_hair
+            || self.menu_open
+            || self.npc_swapping
+            || self.native_preview_base.is_some()
+        {
             return;
         }
-        match cmd {
-            wardrobe_native::PendingCommand::RestorePreview => {
-                if let Some((who, base)) = self.native_preview_base.take() {
-                    let cur = g
-                        .ped_from_handle(who)
-                        .and_then(|p| Outfit::of(g, &p).ok())
-                        .map(|o| {
-                            let items = o.items(g);
-                            o.release(g);
-                            items
-                        })
-                        .unwrap_or_default();
+        let Ok(me) = g.player() else { return };
+        let Ok(who) = me.entity().handle() else { return };
+        let Ok(model) = me.model() else { return };
+        self.read_body_hair(g);
+        let Some(saved_hair) = self.body_hair.get(model.hash()).cloned() else { return };
+        if self.pieces.is_empty() && self.load(g).is_err() {
+            return;
+        }
+        let Ok(o) = Outfit::of(g, &me) else { return };
+        let player_items = o.items(g);
+        o.release(g);
+        if player_items.len() <= 1 {
+            return;
+        }
+        let refused: &[Item] = self.refused.iter().find(|r| r.0 == who).map_or(&[], |r| r.1.as_slice());
+        let player_target =
+            body_hair::apply_to_items(&player_items, &saved_hair, |h| self.piece_kind_of(h), refused);
+        let clone_dirty = self.wardrobe_clone_peds(g, who).into_iter().any(|ch| {
+            g.ped_from_handle(ch)
+                .and_then(|p| Outfit::of(g, &p).ok())
+                .is_some_and(|co| {
+                    let ci = co.items(g);
+                    co.release(g);
+                    body_hair::apply_to_items(&ci, &saved_hair, |h| self.piece_kind_of(h), refused)
+                        .is_some()
+                })
+        });
+        let Some(target) = player_target.or_else(|| clone_dirty.then(|| player_items.clone())) else {
+            return;
+        };
+        viper::log!(
+            "wardrobe_native: syncing persisted body/genital hair onto Wardrobe ped(s) for {:016X} ({} kind(s), clone_dirty={clone_dirty})",
+            model.hash(),
+            saved_hair.len(),
+        );
+        let _ = self.change_from_restore_silent(
+            g,
+            who,
+            &player_items,
+            target,
+            String::from("Wardrobe body/genital hair synced"),
+            None,
+        );
+    }
+
+    /// One-shot post-exit check right after leaving the Safehouse Wardrobe: if GTA VI's Wardrobe
+    /// exit script overwrote edits committed from our `"Appearance Menu"` tab (or re-added default
+    /// genital hair), re-apply cleanly ONCE.
+    fn verify_wardrobe_exit_once(&mut self, g: &Game<'_>) {
+        if wardrobe_native::is_in_wardrobe() || self.menu_open || self.npc_swapping {
+            return;
+        }
+        let Ok(me) = g.player() else { return };
+        let Ok(who) = me.entity().handle() else { return };
+        let Ok(model) = me.model() else { return };
+        let Ok(o) = Outfit::of(g, &me) else { return };
+        let now = o.items(g);
+        o.release(g);
+        if now.len() <= 1 {
+            return;
+        }
+        if let Some((comm_model, committed)) = self.native_committed.take() {
+            if comm_model == model.hash() && !committed.is_empty() {
+                let mut a: Vec<(u32, u32)> = now.iter().map(|i| (i.hash, i.variant)).collect();
+                let mut b: Vec<(u32, u32)> = committed.iter().map(|i| (i.hash, i.variant)).collect();
+                a.sort_unstable();
+                b.sort_unstable();
+                if a != b {
+                    viper::log!(
+                        "wardrobe_native: preserving committed Appearance Menu Wardrobe edits after exit ({} items)",
+                        committed.len()
+                    );
                     let _ = self.change_from_restore_silent(
                         g,
                         who,
-                        &cur,
-                        base,
-                        String::from("Wardrobe preview restored"),
+                        &now,
+                        committed,
+                        String::from("Preserved Wardrobe Appearance Menu edits"),
+                        None,
+                    );
+                    return;
+                }
+            }
+        }
+        // Even if the player only browsed native tabs, ensure shaved/custom body & genital hair holds on exit.
+        if self.sliders.persist_body_hair {
+            self.read_body_hair(g);
+            if let Some(saved_hair) = self.body_hair.get(model.hash()).cloned() {
+                let refused: &[Item] = self.refused.iter().find(|r| r.0 == who).map_or(&[], |r| r.1.as_slice());
+                if let Some(target) =
+                    body_hair::apply_to_items(&now, &saved_hair, |h| self.piece_kind_of(h), refused)
+                {
+                    let _ = self.change_from_restore_silent(
+                        g,
+                        who,
+                        &now,
+                        target,
+                        String::from("Preserved body/genital hair after Wardrobe"),
                         None,
                     );
                 }
             }
-            wardrobe_native::PendingCommand::Preview(idx)
-            | wardrobe_native::PendingCommand::Commit(idx) => {
-                let commit = matches!(cmd, wardrobe_native::PendingCommand::Commit(_));
-                let Some(entry) = self.native_entries.get(idx).cloned() else { return };
-                if !commit && !entry.preview_on_hover() {
-                    return;
+        }
+    }
+
+    /// Equips or previews a single item (`item`) onto `base` (replacing conflicting slots cleanly,
+    /// cycling variants if `commit && already_worn`, and applying CBBE compat filtering).
+    fn apply_native_single_item(
+        &mut self,
+        g: &Game<'_>,
+        who: ScriptHandle,
+        base: &[Item],
+        label: &str,
+        mut item: Item,
+        commit: bool,
+    ) {
+        let model = g
+            .ped_from_handle(who)
+            .and_then(|p| p.model().ok())
+            .map(|m| m.hash())
+            .unwrap_or(0);
+        // When explicitly selecting a piece already worn with multiple variants, cycle to its next variant!
+        let mut style_suffix = String::new();
+        if commit {
+            if let Some(cur_item) = base.iter().find(|it| it.hash == item.hash) {
+                if let Some(&pi) = self.by_hash.get(&item.hash) {
+                    let p = &self.pieces[pi];
+                    if p.variants.len() > 1 {
+                        let vpos = p.variants.iter().position(|&v| v == cur_item.variant).unwrap_or(0);
+                        let next_idx = (vpos + 1) % p.variants.len();
+                        item.variant = p.variants[next_idx];
+                        style_suffix = format!(" ({})", self.style_name(g, p, next_idx));
+                    }
                 }
-                let _ = self.load(g);
-                if !commit && self.native_preview_base.is_none() {
-                    if let Ok(me) = g.player() {
-                        if let (Ok(who), Ok(o)) = (me.entity().handle(), Outfit::of(g, &me)) {
-                            let base = o.items(g);
-                            o.release(g);
+            }
+        }
+        let mut items = base.to_vec();
+        if let Some(&pi) = self.by_hash.get(&item.hash) {
+            let new_p = &self.pieces[pi];
+            let kind_hash = new_p.kind_hash;
+            if self.replace || new_p.body {
+                items.retain(|old| {
+                    old.hash != item.hash
+                        && self
+                            .by_hash
+                            .get(&old.hash)
+                            .is_none_or(|&oi| !Self::replaces(new_p, &self.pieces[oi]))
+                        && !(new_p.body && self.piece_kind_of(old.hash) == Some(kind_hash))
+                });
+            } else {
+                items.retain(|old| old.hash != item.hash);
+            }
+        } else {
+            items.retain(|old| old.hash != item.hash);
+        }
+        items.push(item);
+        let filtered = self.apply_cbbe_compat_filter(base, items);
+        let what = format!("Wardrobe: {label}{style_suffix}");
+        if commit {
+            self.native_preview_base = Some((who, filtered.clone()));
+            if model != 0 {
+                self.native_committed = Some((model, filtered.clone()));
+            }
+            let _ = self.change(g, who, base, filtered, what);
+        } else {
+            let _ = self.change_from_restore_silent(g, who, base, filtered, what, None);
+        }
+    }
+
+    /// Executes pending commands posted by `wardrobe_native` safely on VIper's script thread.
+    pub(crate) fn tick_native_wardrobe(&mut self, g: &Game<'_>) {
+        while let Some(cmd) = wardrobe_native::poll_command(g.now_ms()) {
+            if self.menu_open || self.npc_swapping {
+                return;
+            }
+            match cmd {
+                wardrobe_native::PendingCommand::WardrobeOpened => {
+                    self.native_preview_base = None;
+                    self.native_committed = None;
+                    let _ = self.load(g);
+                    self.sync_native_wardrobe(g);
+                    // Sync saved shaved/custom body & genital hair ONCE onto both `player_ped` and
+                    // the newly spawned Wardrobe preview/clone ped (at +350 ms and +1050 ms while
+                    // the Wardrobe clone finishes spawning).
+                    let this1 = self.this.clone();
+                    g.after(350, move |g| {
+                        if let Some(t) = this1.upgrade() {
+                            if let Ok(mut w) = t.try_borrow_mut() {
+                                w.apply_wardrobe_open_hair_once(g);
+                            }
+                        }
+                        Ok(())
+                    });
+                    let this2 = self.this.clone();
+                    g.after(1050, move |g| {
+                        if let Some(t) = this2.upgrade() {
+                            if let Ok(mut w) = t.try_borrow_mut() {
+                                w.apply_wardrobe_open_hair_once(g);
+                            }
+                        }
+                        Ok(())
+                    });
+                }
+                wardrobe_native::PendingCommand::WardrobeExited => {
+                    self.native_preview_base = None;
+                    self.hair_guard.reset();
+                    let this = self.this.clone();
+                    g.after(450, move |g| {
+                        if let Some(t) = this.upgrade() {
+                            if let Ok(mut w) = t.try_borrow_mut() {
+                                w.verify_wardrobe_exit_once(g);
+                            }
+                        }
+                        Ok(())
+                    });
+                }
+                wardrobe_native::PendingCommand::RestorePreview => {
+                    if let Some((who, base)) = self.native_preview_base.take() {
+                        let cur = g
+                            .ped_from_handle(who)
+                            .and_then(|p| Outfit::of(g, &p).ok())
+                            .map(|o| {
+                                let items = o.items(g);
+                                o.release(g);
+                                items
+                            })
+                            .unwrap_or_default();
+                        let _ = self.change_from_restore_silent(
+                            g,
+                            who,
+                            &cur,
+                            base,
+                            String::from("Wardrobe preview restored"),
+                            None,
+                        );
+                    }
+                }
+                wardrobe_native::PendingCommand::Preview { cat, idx }
+                | wardrobe_native::PendingCommand::Commit { cat, idx } => {
+                    let commit = matches!(cmd, wardrobe_native::PendingCommand::Commit { .. });
+                    let Some(entry) = self
+                        .native_categories
+                        .get(cat)
+                        .and_then(|c| c.entries.get(idx))
+                        .cloned()
+                    else {
+                        continue;
+                    };
+                    if !commit && !entry.preview_on_hover() {
+                        continue;
+                    }
+                    let _ = self.load(g);
+                    // Capture clean preview base ONCE on first hover so scrolling across items
+                    // previews each choice cleanly without stacking previous hovered items!
+                    if self.native_preview_base.is_none() {
+                        if let Ok((who, base)) = self.current(g) {
                             if !base.is_empty() {
                                 self.native_preview_base = Some((who, base));
                             }
                         }
                     }
-                }
-                if commit {
-                    self.native_preview_base = None;
-                }
-                match entry {
-                    wardrobe_native::NativeEntry::ClearBodyShapeMorphs { .. } => {
-                        if commit {
-                            self.clear_body_shape_morphs(g);
-                        }
-                    }
-                    wardrobe_native::NativeEntry::ShaveBodyHair { .. } => {
-                        if commit {
-                            self.shave_body_and_genital_hair(g);
-                        }
-                    }
-                    wardrobe_native::NativeEntry::CycleKind { kind_hash, cycle_variants, .. } => {
-                        if commit {
-                            self.cycle_kind_live(g, kind_hash, cycle_variants);
-                        }
-                    }
-                    wardrobe_native::NativeEntry::CycleWornVariant { .. } => {
-                        if commit {
-                            self.cycle_worn_clothing_variant(g);
-                        }
-                    }
-                    wardrobe_native::NativeEntry::Preset { path, launcher_idx, .. } => {
-                        let preset = launcher_idx
-                            .and_then(|i| self.presets.get(i).cloned())
-                            .or_else(|| self.preset(g, &path));
-                        if let Some(p) = preset {
-                            let _ = self.wear(g, p);
-                        }
-                    }
-                    wardrobe_native::NativeEntry::FavoriteItem { label, item } => {
-                        if let Ok((who, now)) = self.current(g) {
-                            let mut items = now.clone();
-                            if let Some(&pi) = self.by_hash.get(&item.hash) {
-                                if self.replace {
-                                    let new_p = &self.pieces[pi];
-                                    items.retain(|old| {
-                                        old.hash != item.hash
-                                            && self
-                                                .by_hash
-                                                .get(&old.hash)
-                                                .is_none_or(|&oi| !Self::replaces(new_p, &self.pieces[oi]))
-                                    });
-                                } else {
-                                    items.retain(|old| old.hash != item.hash);
-                                }
-                            } else {
-                                items.retain(|old| old.hash != item.hash);
-                            }
-                            items.push(item);
-                            let filtered = self.apply_cbbe_compat_filter(&now, items);
+                    let (who, base) = match self.native_preview_base.clone() {
+                        Some((w, b)) => (w, b),
+                        None => match self.current(g) {
+                            Ok(pair) => pair,
+                            Err(_) => continue,
+                        },
+                    };
+                    let model = g
+                        .ped_from_handle(who)
+                        .and_then(|p| p.model().ok())
+                        .map(|m| m.hash())
+                        .unwrap_or(0);
+
+                    match entry {
+                        wardrobe_native::NativeEntry::ClearBodyShapeMorphs { .. } => {
                             if commit {
-                                let _ = self.change(g, who, &now, filtered, format!("Wardrobe: {label}"));
-                            } else {
-                                let _ = self.change_to(g, who, &now, filtered, format!("Wardrobe: {label}"), None);
+                                self.clear_body_shape_morphs(g);
+                                if let Ok((w, after)) = self.current(g) {
+                                    self.native_preview_base = Some((w, after.clone()));
+                                    if model != 0 {
+                                        self.native_committed = Some((model, after));
+                                    }
+                                }
                             }
                         }
-                    }
-                    wardrobe_native::NativeEntry::NpcSet { label, set_idx } => {
-                        if let Some(set) = self.sets.get(set_idx) {
-                            let set_items: Vec<Item> = set
-                                .items
-                                .iter()
-                                .map(|&(hash, variant)| Item { hash, variant })
-                                .collect();
-                            if let Ok((who, now)) = self.current(g) {
-                                let merged = self.merge_preset_clothing_only(&now, &set_items);
-                                let filtered = self.apply_cbbe_compat_filter(&now, merged);
-                                let _ = self.change_to(g, who, &now, filtered, format!("Wardrobe: {label}"), None);
+                        wardrobe_native::NativeEntry::ShaveBodyHair { .. } => {
+                            if commit {
+                                self.shave_body_and_genital_hair(g);
                             }
                         }
-                    }
-                    wardrobe_native::NativeEntry::RestoreOriginal { .. } => {
-                        if commit {
-                            let _ = self.put_back(g);
+                        wardrobe_native::NativeEntry::CyclePieceVariant { hash, .. } => {
+                            if commit {
+                                self.cycle_worn_clothing_variant(g, hash);
+                            }
+                        }
+                        wardrobe_native::NativeEntry::Piece { label, piece_idx, variant } => {
+                            if let Some(p) = self.pieces.get(piece_idx) {
+                                let item = Item { hash: p.hash, variant };
+                                self.apply_native_single_item(g, who, &base, &label, item, commit);
+                            }
+                        }
+                        wardrobe_native::NativeEntry::FavoriteItem { label, item } => {
+                            self.apply_native_single_item(g, who, &base, &label, item, commit);
+                        }
+                        wardrobe_native::NativeEntry::Preset { path, launcher_idx, .. } => {
+                            let preset = launcher_idx
+                                .and_then(|i| self.presets.get(i).cloned())
+                                .or_else(|| self.preset(g, &path));
+                            if let Some(p) = preset {
+                                if commit {
+                                    let _ = self.wear(g, p);
+                                    if let Some((w, items)) = self.worn_by.iter().find(|x| x.0 == who).cloned() {
+                                        self.native_preview_base = Some((w, items.clone()));
+                                        if model != 0 {
+                                            self.native_committed = Some((model, items));
+                                        }
+                                    }
+                                } else {
+                                    // Pure non-destructive hover preview (does not overwrite body_hair.txt or current preset!).
+                                    let mut items = match self.preset_mode {
+                                        PresetMode::ClothingOnly if self.has_identity_items(&base) => {
+                                            self.merge_preset_clothing_only(&base, &p.items)
+                                        }
+                                        PresetMode::BodyOnly => self.merge_preset_body_only(&base, &p.items),
+                                        _ => self.redress(&base, &p.items),
+                                    };
+                                    if let Some(saved_hair) = self.body_hair.get(model).cloned() {
+                                        if let Some(updated) = body_hair::apply_to_items(
+                                            &items,
+                                            &saved_hair,
+                                            |h| self.piece_kind_of(h),
+                                            &[],
+                                        ) {
+                                            items = updated;
+                                        }
+                                    }
+                                    let filtered = self.apply_cbbe_compat_filter(&base, items);
+                                    let _ = self.change_from_restore_silent(
+                                        g,
+                                        who,
+                                        &base,
+                                        filtered,
+                                        format!("Wardrobe preview: {}", p.name),
+                                        None,
+                                    );
+                                }
+                            }
+                        }
+                        wardrobe_native::NativeEntry::NpcSet { label, set_idx } => {
+                            if let Some(set) = self.sets.get(set_idx) {
+                                let set_items: Vec<Item> = set
+                                    .items
+                                    .iter()
+                                    .map(|&(hash, variant)| Item { hash, variant })
+                                    .collect();
+                                let merged = self.merge_preset_clothing_only(&base, &set_items);
+                                let filtered = self.apply_cbbe_compat_filter(&base, merged);
+                                let what = format!("Wardrobe: {label}");
+                                if commit {
+                                    self.native_preview_base = Some((who, filtered.clone()));
+                                    if model != 0 {
+                                        self.native_committed = Some((model, filtered.clone()));
+                                    }
+                                    let _ = self.change_to(g, who, &base, filtered, what, None);
+                                } else {
+                                    let _ = self.change_from_restore_silent(
+                                        g,
+                                        who,
+                                        &base,
+                                        filtered,
+                                        what,
+                                        None,
+                                    );
+                                }
+                            }
+                        }
+                        wardrobe_native::NativeEntry::RestoreOriginal { .. } => {
+                            if commit {
+                                self.native_preview_base = None;
+                                self.native_committed = None;
+                                let _ = self.put_back(g);
+                            }
                         }
                     }
                 }
@@ -6903,5 +7449,72 @@ FC5DB08D||clothes
         assert!(cleaned.iter().any(|i| i.hash == 0xA001));
         assert!(cleaned.iter().any(|i| i.hash == 0xC001));
         assert!(cleaned.iter().any(|i| i.hash == 0xD001));
+    }
+
+    #[test]
+    fn sanitize_labels_auto_cleans_stale_body_hair_and_body_shape_clothes_flags() {
+        let mut labels = parse_labels(
+            "A228CC57||clothes\n\
+             8C8F5410|Custom Pubic|clothes\n\
+             1BF7ABF8||clothes\n\
+             C8BC4E01||clothes\n\
+             0458B227|Keep Rename|body\n",
+        );
+        let cleaned = sanitize_labels(&mut labels);
+        // Cleaned: A228CC57 (bodyhair), 8C8F5410 (genitalhair), 1BF7ABF8 (bodyshapeupperthighwidth).
+        assert_eq!(cleaned, 3);
+        // Empty-name protected kinds removed completely so Moved from the body shows 0 for them.
+        assert!(!labels.contains_key(&0xA228_CC57));
+        assert!(!labels.contains_key(&0x1BF7_ABF8));
+        // Named protected kind keeps its custom name but clears `clothes = false`.
+        assert_eq!(labels.get(&0x8C8F_5410), Some(&(String::from("Custom Pubic"), false)));
+        // Unrelated user-moved kind (`C8BC4E01`) and pure custom rename stay untouched.
+        assert_eq!(labels.get(&0xC8BC_4E01), Some(&(String::new(), true)));
+        assert_eq!(labels.get(&0x0458_B227), Some(&(String::from("Keep Rename"), false)));
+    }
+
+    #[test]
+    fn collect_native_pieces_prioritizes_exact_gender_and_respects_cbbe_yield() {
+        let mut w = Wardrobe::default();
+        let mut p_shared = piece(0x1001, body_hair::KIND_BODY_HAIR, true, Slot::Body);
+        p_shared.who = Who::Anyone;
+        p_shared.label = String::from("Shared Body Hair");
+        p_shared.variants = vec![1];
+
+        let mut p_woman = piece(0x1002, body_hair::KIND_GENITAL_HAIR, true, Slot::Body);
+        p_woman.who = Who::Woman;
+        p_woman.label = String::from("Lucia Genital Hair");
+        p_woman.variants = vec![1, 2, 3];
+
+        let mut p_man = piece(0x1003, body_hair::KIND_GENITAL_HAIR, true, Slot::Body);
+        p_man.who = Who::Man;
+        p_man.label = String::from("Jason Genital Hair");
+        p_man.variants = vec![1];
+
+        let mut p_morph = piece(0x1004, 0x7BEA_1930, true, Slot::Body); // breast volume morph
+        p_morph.who = Who::Woman;
+        p_morph.label = String::from("Breast Morph");
+        p_morph.variants = vec![1];
+
+        w.pieces = vec![p_shared, p_woman, p_man, p_morph];
+
+        let list = w.collect_native_pieces(Who::Woman, true, 16, |_| true);
+        // Exact-gender woman piece MUST come before Who::Anyone; man piece & CBBE morph excluded!
+        assert_eq!(list.len(), 2);
+        match &list[0] {
+            wardrobe_native::NativeEntry::Piece { label, piece_idx, variant } => {
+                assert_eq!(label, "Lucia Genital Hair (3 styles)");
+                assert_eq!(*piece_idx, 1);
+                assert_eq!(*variant, 1);
+            }
+            other => panic!("expected Piece first, got {other:?}"),
+        }
+        match &list[1] {
+            wardrobe_native::NativeEntry::Piece { label, piece_idx, .. } => {
+                assert_eq!(label, "Shared Body Hair");
+                assert_eq!(*piece_idx, 0);
+            }
+            other => panic!("expected Piece second, got {other:?}"),
+        }
     }
 }

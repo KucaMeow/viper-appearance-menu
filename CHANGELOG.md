@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.1.22-beta.6
+
+- **Live On-Screen Visual Updates Inside GTA VI's Native Safehouse Wardrobe (Mirror/Clone Ped + Exit Stickiness)**:
+  - Fixed native Wardrobe **`Appearance Menu`** actions appearing to have no visual effect on-screen: GTA VI's Safehouse Wardrobe renders a separate same-model preview/clone ped in front of the mirror camera, so `show()` now applies every preview, equip, shave, morph clear, variant cycle, and preset live to **BOTH `player_ped` AND the onscreen Wardrobe preview/clone ped** (with a single 140 ms follow-up pass so GTA VI's borrowed `ItemRef` hover handler cannot overwrite the mirror ped).
+  - Committed native Wardrobe edits are now verified once on Wardrobe exit (`+450 ms`) so GTA VI's Wardrobe exit script cannot revert your Appearance Menu choices when you step out of the closet.
+- **Browsable Category Submenus Inside the Native Wardrobe `"Appearance Menu"` Tab**:
+  - Upgraded the injected native Wardrobe tab to a true multi-level browsable `CatalogNode` tree (`Appearance Menu` -> up to 11 clean categories -> up to 96 individual items per category): **Body & Genital Hair**, **Head Hair & Colors**, **Eyebrows, Lashes & Eyes**, **Makeup & Nails**, **Tattoos, Piercings & Marks**, **Tops, Jackets & Bras**, **Bottoms, Dresses & Shoes**, **Saved Presets**, **Favorites**, **NPC Outfits**, and **Worn Variants & Tools**.
+  - Hovering any piece, preset, favorite, or NPC outfit inside a submenu previews it **live on-screen** relative to your committed outfit (no longer stacking previous hovered items or mutating `body_hair.txt`/presets on hover); pressing **Select** equips & commits it (pressing Select again on a multi-variant piece cycles its next color/style variant), and **Back** cleanly returns to the category list and restores uncommitted hover previews.
+- **Shaved / Custom Genital & Body Hair Kept Inside the Safehouse Wardrobe + Auto-Cleaned `custom_names.txt`**:
+  - Entering the Safehouse Wardrobe now runs a clean one-shot `body_hair.txt` sync onto BOTH `player_ped` and the newly spawned Wardrobe mirror/clone ped (`+350 ms` & `+1050 ms`, zero looping), so shaved genital/body hair stays shaved when entering and exiting the Wardrobe.
+  - `read_labels()` now automatically strips stale `|clothes` flags on built-in `BODY_SHAPE` and `BODY_HAIR_KINDS` (`A228CC57||clothes`, etc.) in `custom_names.txt` on startup so previously moved body/genital hair never lingers in `"Moved from the body"`.
+- **Verified `bbc-mods v0.7.28` (`Undress/Wardrobe v1.0.3` + `VISF v0.1.10`) Compatibility**:
+  - Cross-DLL `chained-e9`/`chained-ff25` hook chaining, disjoint `0xA99E_3000..=0xA99E_37FF` namespace, and `EV_ITEM_SELECTED` swallowing inside our submenus coexist cleanly with `bbc-mods v0.7.28`'s `wardrobe-pins.ini`, `Body Studio`, `Mandy and Vicki`, and `Naked` tabs.
+
 ## v0.1.22-beta.5
 
 - **Eliminated CBBE / `vi_body` Body Morph Flashing + Background Outfit Rebuild Loops**:
