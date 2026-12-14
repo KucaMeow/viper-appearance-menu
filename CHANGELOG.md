@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.22-beta.5
+
+- **Eliminated CBBE / `vi_body` Body Morph Flashing + Background Outfit Rebuild Loops**:
+  - **Pause background restores inside GTA VI's native Safehouse Wardrobe**: `persist_tick` now detects when the Safehouse Wardrobe (or `bbc-mods` / `vi_body` Body Studio) is open and pauses all background outfit/hair/anchor rebuilds until you exit, stopping mid-wardrobe `PED_APPLY_OUTFIT_REQUEST` morph flashes and `vi_body` `wardrobe_naked` tug-of-wars.
+  - **Rolling tug-of-war circuit breaker (`RestoreGuard`)**: if an external mod keeps re-applying body/genital hair (`0x1058_A252`) right after Appearance Menu strips it (3 hits within 20s), background hair restore automatically enters a quiet 60-second cooldown instead of rebuilding the ped every 4.5s — while re-arming immediately on manual edits, wardrobe exit, character switch, or save reload.
+  - **One-click `Clear Body Shape morphs (for CBBE)`** (in **Body editor**, **Settings**, and the top of the native Safehouse Wardrobe **`Appearance Menu`** tab when CBBE compat is active): strips any old MetaPed `bodyshape*` morph pieces (`Overall override`, Breast/Butt/Hip/Thigh morphs from prior sessions saved on the ped or in `profiles.txt`) without touching clothing, hair, face, tattoos, or piercings, eliminating 1–2 Hz fighting between old MetaPed morphs and `vi_body` CBBE presets.
+- Includes all `v0.1.22-beta.4` upgrades: true side-by-side Native Wardrobe `E9`/`FF 25` hook chaining alongside `bbc-mods` (`Body Studio` / `Mandy and Vicki` / `Naked`), direct native Wardrobe body/genital hair & non-CBBE body part cycling, automatic protection of all 10 `BODY_HAIR_KINDS` against stale `custom_names.txt` `|clothes` overrides, and one-click **Moved from the body** revert.
+
 ## v0.1.22-beta.4
 
 - **True side-by-side Native Wardrobe hook chaining with `bbc-mods` (`vi_body` / `undress-wardrobe` / `Extended Shops`)**:

@@ -493,6 +493,73 @@ impl Store {
     }
 }
 
+/// Rolling rate-limiter / circuit breaker for background body/genital hair restores.
+///
+/// Prevents a tug-of-war loop (and repeated outfit rebuild morph flashes!) if an external mod
+/// (such as `bbc-mods` `wardrobe_naked` or `undress-wardrobe`) keeps re-adding `0x1058_A252`
+/// right after Appearance Menu strips it:
+/// - Tracks both identical-outfit stuck retries (`3s -> 8s -> 20s -> 45s`) AND a rolling window
+///   (if >= 3 background restores fire within 20 seconds, pauses background hair restores for 60s).
+/// - Resets immediately on manual hair edits, character switches, save reloads, or wardrobe exit.
+#[derive(Clone, Debug, Default)]
+pub struct RestoreGuard {
+    last_sig: u64,
+    same_sig_retries: u8,
+    backoff_until_ms: u64,
+    window_start_ms: u64,
+    window_hits: u8,
+    tripped_until_ms: u64,
+}
+
+impl RestoreGuard {
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Call when the ped's hair already matches saved preferences (clears stuck-outfit retries).
+    pub fn note_clean(&mut self) {
+        self.last_sig = 0;
+        self.same_sig_retries = 0;
+        self.backoff_until_ms = 0;
+    }
+
+    /// Decides whether a background hair restore may run at `now_ms` for outfit signature `sig`.
+    /// Returns `Ok(retry_count)` if allowed, or `Err(just_tripped)` if blocked (`just_tripped == true`
+    /// the single time the 60s tug-of-war breaker engages so callers can log once).
+    pub fn allow(&mut self, now_ms: u64, sig: u64) -> Result<u8, bool> {
+        if now_ms < self.tripped_until_ms {
+            return Err(false);
+        }
+        if sig == self.last_sig && now_ms < self.backoff_until_ms {
+            return Err(false);
+        }
+        if self.window_start_ms == 0 || now_ms.saturating_sub(self.window_start_ms) > 20_000 {
+            self.window_start_ms = now_ms;
+            self.window_hits = 0;
+        }
+        if self.window_hits >= 3 {
+            self.tripped_until_ms = now_ms.saturating_add(60_000);
+            self.window_hits = 0;
+            return Err(true);
+        }
+        self.window_hits = self.window_hits.saturating_add(1);
+        if sig == self.last_sig {
+            self.same_sig_retries = self.same_sig_retries.saturating_add(1);
+            let delay_ms = match self.same_sig_retries {
+                1 => 8_000,
+                2 => 20_000,
+                _ => 45_000,
+            };
+            self.backoff_until_ms = now_ms.saturating_add(delay_ms);
+        } else {
+            self.last_sig = sig;
+            self.same_sig_retries = 0;
+            self.backoff_until_ms = now_ms.saturating_add(3_000);
+        }
+        Ok(self.same_sig_retries)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -691,5 +758,25 @@ mod tests {
         let stripped = apply_to_items(&ped, s.get(LUCIA).unwrap(), |_| None, &[])
             .expect("must strip 0x1058_A252");
         assert_eq!(stripped, vec![it(0xAAAA_0002, 0)]);
+    }
+
+    #[test]
+    fn restore_guard_prevents_external_mod_tug_of_war_loops() {
+        let mut g = RestoreGuard::default();
+        // 3 rapid restores within 20s (even with changing outfit signatures from another mod) are allowed,
+        // then the 4th trips the 60-second tug-of-war circuit breaker!
+        assert_eq!(g.allow(10_000, 101), Ok(0));
+        assert_eq!(g.allow(14_000, 102), Ok(0));
+        assert_eq!(g.allow(18_000, 103), Ok(0));
+        assert_eq!(g.allow(22_000, 104), Err(true)); // breaker tripped!
+        assert_eq!(g.allow(50_000, 105), Err(false)); // stays quiet during 60s pause
+        // After 60s cooldown expires, allows again cleanly.
+        assert_eq!(g.allow(83_000, 106), Ok(0));
+        // Reset (character switch / manual edit / wardrobe exit) clears breaker immediately.
+        assert_eq!(g.allow(85_000, 107), Ok(0));
+        assert_eq!(g.allow(87_000, 108), Ok(0));
+        assert_eq!(g.allow(89_000, 109), Err(true));
+        g.reset();
+        assert_eq!(g.allow(90_000, 110), Ok(0));
     }
 }

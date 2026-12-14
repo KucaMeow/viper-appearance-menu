@@ -54,6 +54,11 @@ const _: () = assert!((TXT_ITEM_BASE & 0xFF) as usize + MAX_ENTRIES <= LABEL_SLO
 /// What selecting or hovering an entry inside the native `"Appearance Menu"` wardrobe tab does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NativeEntry {
+    /// Strip all worn MetaPed `bodyshape*` morph pieces so external CBBE / `vi_body` presets
+    /// never flash or fight old Appearance Menu body-shape morphs saved on the ped.
+    ClearBodyShapeMorphs {
+        label: String,
+    },
     /// Shave / remove body & genital hair and persist `Removed` in `body_hair.txt`.
     ShaveBodyHair {
         label: String,
@@ -96,7 +101,8 @@ pub enum NativeEntry {
 impl NativeEntry {
     pub fn label(&self) -> &str {
         match self {
-            Self::ShaveBodyHair { label }
+            Self::ClearBodyShapeMorphs { label }
+            | Self::ShaveBodyHair { label }
             | Self::CycleKind { label, .. }
             | Self::CycleWornVariant { label }
             | Self::Preset { label, .. }
@@ -231,6 +237,13 @@ pub fn is_chained() -> bool {
 /// Returns `true` if an external wardrobe/shop mod (`bbc-mods` / `Extended Shops`) was detected.
 pub fn external_wardrobe_detected() -> bool {
     EXTERNAL_MOD.load(Ordering::Acquire)
+}
+
+/// Returns `true` if the player is currently inside GTA VI's native Safehouse Wardrobe.
+/// Used by `persist_tick` so background outfit/hair restores never fire while browsing the
+/// Wardrobe or `bbc-mods` / `vi_body` Body Studio.
+pub fn is_in_wardrobe() -> bool {
+    IN_WARDROBE.load(Ordering::Acquire)
 }
 
 /// Returns `true` if there is a pending command waiting for the script thread (fast 1-load check).

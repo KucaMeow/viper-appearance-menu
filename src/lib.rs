@@ -818,10 +818,11 @@ struct Wardrobe {
     /// Last time a background body/genital hair or anchor toast was shown on the HUD (ms),
     /// preventing repeated banner spam when external mods / wardrobe touch outfits.
     last_bg_toast_ms: u64,
-    /// Backoff tracking for `try_restore_body_hair` so a game-refused strip never loops every 5s.
-    hair_retry_sig: u64,
-    hair_retry_count: u8,
-    hair_backoff_until_ms: u64,
+    /// Backoff & tug-of-war circuit breaker for background `try_restore_body_hair`.
+    hair_guard: body_hair::RestoreGuard,
+    /// Tracks native Safehouse Wardrobe transitions so `persist_tick` pauses inside the Wardrobe
+    /// and resets `hair_guard` cleanly once the player exits.
+    was_in_native_wardrobe: bool,
 }
 
 /// A section of the lists that is open in the menu.
@@ -917,6 +918,7 @@ enum Go {
     BodyAll,
     BodyShape,
     BodySliders,
+    ClearBodyShapeMorphs,
     ShaveBodyHair,
     ClearBodyHair,
     MovedFromBody,
@@ -970,6 +972,7 @@ const BODY_ROWS: Branch = &[
     (Go::BodyWorn, "On this body now", "Every part this body is made of. Choose one to swap, restyle, hide or name it."),
     (Go::BodyShape, "Body shape", "All 13 body regions and 539 game morph presets. Camera: Right Stick turns & moves up/down, LT/RT (L2/R2) zooms (KB: Ins/Del, Home/End, Num9/Num3)."),
     (Go::BodySliders, "Body sliders (Beta)", "36 real-time continuous native body sliders + CBBE-compatible starter presets. Smooth Left/Right adjustment with zero outfit rebuild; automatically yields if vi_body / CBBE is installed."),
+    (Go::ClearBodyShapeMorphs, "Clear Body Shape morphs (for CBBE)", "Removes any old MetaPed Body Shape morph pieces (e.g. Overall override, Breast/Butt/Hip morphs from prior presets) currently worn on this character and in saved Body Only profiles so CBBE / vi_body presets never flash or fight them. Keeps all clothes, hair, face, tattoos, and piercings."),
     (Go::OwnBody, "Parts that fit", "Only the kinds of body parts this body has now, and only those made for a man or a woman, whichever you are."),
     (Go::BodyAll, "All body parts", "Every body part in the game (head, hair, skin, makeup, tattoos, marks). Parts made for another body may look wrong or not show."),
     (Go::ShaveBodyHair, "Shave / remove genital & body hair", "Removes genital & body hair immediately and persists shaved state across clothing edits, native Wardrobe, bbc-mods Naked, saves, and character switches."),
@@ -995,6 +998,7 @@ const SETTINGS_ROWS: Branch = &[
     (Go::ToggleNoTightsCull, "No body culling under tights & socks", "On: clears lower-body and toenail hide masks on tights, leggings, socks, underwear, and lingerie so bare legs/skin stay full underneath (may clip on thick opaque leggings/socks). Off: game default."),
     (Go::ToggleNativeWardrobe, "Native Wardrobe integration (Beta)", "On: adds an 'Appearance Menu' tab inside Jason & Lucia's safehouse Wardrobe with body/genital hair controls, non-conflicting body parts & variants, saved presets, Favorites, and NPC outfits. Chains safely alongside bbc-mods (Body Studio / Mandy & Vicki / Naked)."),
     (Go::CycleCbbeCompat, "CBBE / External Body Mod compat", "Auto: detects vi_body / CBBE / VISF and yields body morphs & base body meshes cleanly with zero hook conflicts. On: always protect external body meshes/morphs. Off: Appearance Menu owns Body Sliders."),
+    (Go::ClearBodyShapeMorphs, "Clear Body Shape morphs (for CBBE)", "Removes worn MetaPed Body Shape morph pieces from this character (and saved Body Only profile) so external CBBE / vi_body presets never flash between morphs."),
     (Go::ToggleKeepAnchor, "Keep anchor accessory (anti-reset)", "On: whenever an outfit or bbc-mods Naked wardrobe option leaves 0 wearable items, keeps 1 tiny unobtrusive accessory (preferring bbc-mods-safe ear/body studs & anklets when bbc-mods is active) so GTA VI never forces blue jeans + tank top."),
     (Go::TogglePersistBodyHair, "Persist body & genital hair", "On: automatically keeps your chosen body & genital hair (all 10 kinds, including shaved/removed) across startup, save loads, character switches, wardrobe edits, cutscenes, and bbc-mods Naked — without touching clothes or CBBE meshes."),
     (Go::MovedFromBody, "Revert moved-from-body pieces", "View and move any 'Moved from the body' pieces (from custom_names.txt) back into the Body editor."),
@@ -1772,7 +1776,7 @@ impl Wardrobe {
                             row
                         }
                     }
-                    Go::Target | Go::Back | Go::OwnSet | Go::Me | Go::Random | Go::Rescan | Go::ShaveBodyHair => Row::action(label),
+                    Go::Target | Go::Back | Go::OwnSet | Go::Me | Go::Random | Go::Rescan | Go::ShaveBodyHair | Go::ClearBodyShapeMorphs => Row::action(label),
                     Go::ClearBodyHair => {
                         let n = self.body_hair.count(self.fav_model);
                         Row::action(label).detail(if n == 0 { String::from("none") } else { format!("{n} saved") })
@@ -1869,6 +1873,9 @@ impl Wardrobe {
             Go::BodyAll => menu.push(self.tree_page(g, Group::Body, "", 0, "Body parts")),
             Go::BodyShape => menu.push(self.tree_page(g, Group::BodyShape, BODY_SHAPE, 0, BODY_SHAPE)),
             Go::BodySliders => menu.push(self.body_sliders_page(g)),
+            Go::ClearBodyShapeMorphs => {
+                self.clear_body_shape_morphs(g);
+            }
             Go::ShaveBodyHair => {
                 self.shave_body_and_genital_hair(g);
                 if let Some(p) = menu.page_mut() {
@@ -4276,9 +4283,7 @@ impl Wardrobe {
         if self.body_hair.set_shaved_genital_and_body(model) {
             self.write_body_hair(g);
         }
-        self.hair_retry_sig = 0;
-        self.hair_retry_count = 0;
-        self.hair_backoff_until_ms = 0;
+        self.hair_guard.reset();
         if let Ok((who, now)) = self.current(g) {
             let saved = self.body_hair.get(model).cloned().unwrap_or_default();
             if let Some(target) =
@@ -4298,6 +4303,69 @@ impl Wardrobe {
             }
         }
         say(g, "Genital & body hair shaved (persisted)");
+    }
+
+    /// Pure helper: strips all 40 MetaPed `BODY_SHAPE` morph kinds from `items` while keeping all
+    /// clothing, hair, body hair, head/face, skin, nipples, genitals, makeup, tattoos, and piercings.
+    fn strip_body_shape_items(&self, items: &[Item]) -> (Vec<Item>, usize) {
+        let mut kept = Vec::with_capacity(items.len());
+        let mut removed = 0usize;
+        for &it in items {
+            let is_shape = self.piece_kind_of(it.hash).is_some_and(is_body_shape_kind);
+            if is_shape {
+                removed += 1;
+            } else {
+                kept.push(it);
+            }
+        }
+        (kept, removed)
+    }
+
+    /// Removes all worn MetaPed `bodyshape*` morph pieces from the current character (and from
+    /// their saved `Body Only` profile in `profiles.txt`) so external CBBE / `vi_body` presets
+    /// never flash or fight old Appearance Menu morph pieces saved on the ped.
+    fn clear_body_shape_morphs(&mut self, g: &Game<'_>) {
+        let model = self.subject_model(g);
+        let mut cleared_profile = 0usize;
+        if let Some(slot) = self.active_lead_slot(Model::from_hash(model)) {
+            self.read_profiles(g);
+            let old = &self.profiles.leads[slot].saved_body;
+            if !old.is_empty() {
+                let (cleaned, removed) = self.strip_body_shape_items(old);
+                if removed > 0 {
+                    self.profiles.leads[slot].saved_body = cleaned;
+                    self.write_profiles(g);
+                    cleared_profile = removed;
+                }
+            }
+        }
+        if let Ok((who, now)) = self.current(g) {
+            let (cleaned, removed) = self.strip_body_shape_items(&now);
+            if removed > 0 {
+                viper::log!(
+                    "appearance: cleared {removed} worn Body Shape morph piece(s) (and {cleared_profile} saved) for CBBE compatibility"
+                );
+                let _ = self.change_to_with_record(
+                    g,
+                    who,
+                    &now,
+                    cleaned,
+                    format!("Cleared {removed} Body Shape morph(s) for CBBE"),
+                    None,
+                    false,
+                    false,
+                );
+                return;
+            }
+        }
+        if cleared_profile > 0 {
+            say(
+                g,
+                &format!("Cleared {cleared_profile} saved Body Shape morph(s) for CBBE"),
+            );
+        } else {
+            say(g, "No MetaPed Body Shape morphs worn (already clean for CBBE)");
+        }
     }
 
     /// Number of kinds currently marked `|clothes` (`Moved from the body`) in `custom_names.txt`.
@@ -5376,7 +5444,12 @@ impl Wardrobe {
         self.native_last_model = active_model;
         let cbbe_yielding = self.sliders.cbbe_yielding();
 
-        // 1. Body Hair & Genital Hair controls (always available, even with bbc-mods / CBBE active!).
+        // 1. Body Hair, Genital Hair & CBBE Cleanup controls (always available alongside bbc-mods!).
+        if cbbe_yielding {
+            entries.push(wardrobe_native::NativeEntry::ClearBodyShapeMorphs {
+                label: wardrobe_native::format_row_label("CBBE", "Clear Old Body Shape Morphs"),
+            });
+        }
         entries.push(wardrobe_native::NativeEntry::ShaveBodyHair {
             label: wardrobe_native::format_row_label("Body Hair", "Shave / Remove All"),
         });
@@ -5667,6 +5740,11 @@ impl Wardrobe {
                     self.native_preview_base = None;
                 }
                 match entry {
+                    wardrobe_native::NativeEntry::ClearBodyShapeMorphs { .. } => {
+                        if commit {
+                            self.clear_body_shape_morphs(g);
+                        }
+                    }
                     wardrobe_native::NativeEntry::ShaveBodyHair { .. } => {
                         if commit {
                             self.shave_body_and_genital_hair(g);
@@ -6790,6 +6868,40 @@ FC5DB08D||clothes
         // 5. Verify Body editor & Settings menu entries exist.
         assert!(BODY_ROWS.iter().any(|r| r.0 == Go::ShaveBodyHair));
         assert!(BODY_ROWS.iter().any(|r| r.0 == Go::MovedFromBody));
+        assert!(BODY_ROWS.iter().any(|r| r.0 == Go::ClearBodyShapeMorphs));
         assert!(SETTINGS_ROWS.iter().any(|r| r.0 == Go::MovedFromBody));
+        assert!(SETTINGS_ROWS.iter().any(|r| r.0 == Go::ClearBodyShapeMorphs));
+    }
+
+    #[test]
+    fn strip_body_shape_items_clears_all_morphs_for_cbbe_while_keeping_clothes_and_body() {
+        let mut w = Wardrobe::default();
+        for (i, p) in [
+            piece(0x9D40_F390, 0x1E04_7664, true, Slot::Body), // Body shape / Overall / Override
+            piece(0xB001, 0x7BEA_1930, true, Slot::Body),      // Body shape / Breast & chest / Volume
+            piece(0xA001, 0x1D4C_528A, false, Slot::Bottom),   // Pants
+            piece(0xC001, 0x3817_131D, true, Slot::Body),      // Upper body
+            piece(0xD001, 0x864B_03AE, true, Slot::Body),      // Head hair
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            w.by_hash.insert(p.hash, i);
+            w.pieces.push(p);
+        }
+        let worn = vec![
+            Item { hash: 0x9D40_F390, variant: 1 },
+            Item { hash: 0xB001, variant: 1 },
+            Item { hash: 0xA001, variant: 1 },
+            Item { hash: 0xC001, variant: 1 },
+            Item { hash: 0xD001, variant: 1 },
+        ];
+        let (cleaned, removed) = w.strip_body_shape_items(&worn);
+        assert_eq!(removed, 2);
+        assert_eq!(cleaned.len(), 3);
+        assert!(!cleaned.iter().any(|i| i.hash == 0x9D40_F390 || i.hash == 0xB001));
+        assert!(cleaned.iter().any(|i| i.hash == 0xA001));
+        assert!(cleaned.iter().any(|i| i.hash == 0xC001));
+        assert!(cleaned.iter().any(|i| i.hash == 0xD001));
     }
 }

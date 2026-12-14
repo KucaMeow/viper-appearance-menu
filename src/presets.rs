@@ -1412,46 +1412,41 @@ impl Wardrobe {
         let refused: &[viper::appearance::Item] = self.refused.iter().find(|r| r.0 == who).map_or(&[], |r| r.1.as_slice());
         let Some(target) = body_hair::apply_to_items(&current_items, &saved_hair, |h| self.piece_kind_of(h), refused) else {
             if !is_partner {
-                self.hair_retry_sig = 0;
-                self.hair_retry_count = 0;
-                self.hair_backoff_until_ms = 0;
+                self.hair_guard.note_clean();
             }
             return false;
         };
         let now = g.now_ms();
-        // Order-independent signature of this ped's current outfit so if an external mod or the
-        // engine refuses to drop a hair piece, we back off smoothly (3s -> 8s -> 20s -> 45s)
-        // instead of looping every 5 seconds — while re-arming immediately on any outfit change!
+        // Order-independent signature of this ped's current outfit so if an external mod (such as
+        // `bbc-mods` `wardrobe_naked` / `undress-wardrobe`) or the engine fights our hair strip,
+        // `RestoreGuard` backs off smoothly and trips a 60s circuit breaker after 3 hits in 20s
+        // instead of hammering `PED_APPLY_OUTFIT_REQUEST` every 4.5s and flashing CBBE morphs!
         let mut sig = model.hash();
         for it in &current_items {
             sig ^= (u64::from(it.hash) << 32) | u64::from(it.variant);
             sig = sig.rotate_left(7).wrapping_mul(0x9E37_79B9_7F4A_7C15);
         }
-        if !is_partner {
-            if sig == self.hair_retry_sig {
-                if now < self.hair_backoff_until_ms {
+        let retry_n = if !is_partner {
+            match self.hair_guard.allow(now, sig) {
+                Ok(n) => n,
+                Err(just_tripped) => {
+                    if just_tripped {
+                        viper::log!(
+                            "appearance: pausing background body/genital hair restore for 60s (external mod re-applying hair)"
+                        );
+                    }
                     return false;
                 }
-                self.hair_retry_count = self.hair_retry_count.saturating_add(1);
-                let delay_ms = match self.hair_retry_count {
-                    1 => 8_000,
-                    2 => 20_000,
-                    _ => 45_000,
-                };
-                self.hair_backoff_until_ms = now.saturating_add(delay_ms);
-            } else {
-                self.hair_retry_sig = sig;
-                self.hair_retry_count = 0;
-                self.hair_backoff_until_ms = now.saturating_add(3_000);
             }
-        }
+        } else {
+            0
+        };
         self.last_pin_apply = 2; // 2 * 1.5s = 3.0s cooldown
         viper::log!(
-            "appearance: restoring {} body/genital hair for {:016X} ({} kind(s), retry={})",
+            "appearance: restoring {} body/genital hair for {:016X} ({} kind(s), retry={retry_n})",
             if is_partner { "partner" } else { "player" },
             model.hash(),
             saved_hair.len(),
-            if is_partner { 0 } else { self.hair_retry_count },
         );
         let msg = if is_partner {
             String::from("Restored partner body/genital hair")
@@ -1561,8 +1556,9 @@ impl Wardrobe {
         let now = g.now_ms();
         if self.pin_seen_who != Some(who) {
             if self.pin_seen_who.is_some() {
-                // Another character (or the same one after a save load): pins apply again.
+                // Another character (or the same one after a save load): pins & hair restore apply again.
                 self.pin_paused_for = [None, None];
+                self.hair_guard.reset();
             }
             self.pin_seen_who = Some(who);
             self.pin_seen_since = now;
@@ -1570,6 +1566,19 @@ impl Wardrobe {
         }
         if now.saturating_sub(self.pin_seen_since) < PIN_SETTLE_MS {
             return;
+        }
+
+        // Pause background outfit/hair/anchor restores while inside GTA VI's native Safehouse
+        // Wardrobe (including `bbc-mods` / `vi_body` Body Studio & Naked previews) so we NEVER
+        // fire `PED_APPLY_OUTFIT_REQUEST` underneath the Wardrobe camera or fight `vi_body`!
+        let in_native_wardrobe = crate::wardrobe_native::is_in_wardrobe();
+        if in_native_wardrobe {
+            self.was_in_native_wardrobe = true;
+            return;
+        }
+        if self.was_in_native_wardrobe {
+            self.was_in_native_wardrobe = false;
+            self.hair_guard.reset();
         }
 
         if self.menu_open
