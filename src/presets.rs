@@ -1442,11 +1442,32 @@ impl Wardrobe {
             0
         };
         self.last_pin_apply = 2; // 2 * 1.5s = 3.0s cooldown
+        let mut diff_parts: Vec<String> = Vec::new();
+        for (&kind, slot) in &saved_hair {
+            let worn_h: Vec<String> = current_items
+                .iter()
+                .filter(|it| self.piece_kind_of(it.hash) == Some(kind))
+                .map(|it| format!("{:08X}:{:08X}", it.hash, it.variant))
+                .collect();
+            let want = match slot {
+                crate::body_hair::HairSlot::Removed => String::from("NONE"),
+                crate::body_hair::HairSlot::Items(v) => v
+                    .iter()
+                    .map(|it| format!("{:08X}:{:08X}", it.hash, it.variant))
+                    .collect::<Vec<_>>()
+                    .join(","),
+            };
+            let worn_s = if worn_h.is_empty() { String::from("NONE") } else { worn_h.join(",") };
+            if worn_s != want {
+                diff_parts.push(format!("{kind:08X}(worn={worn_s}->want={want})"));
+            }
+        }
         viper::log!(
-            "appearance: restoring {} body/genital hair for {:016X} ({} kind(s), retry={retry_n})",
+            "appearance: restoring {} body/genital hair for {:016X} ({} kind(s), retry={retry_n}, diff=[{}])",
             if is_partner { "partner" } else { "player" },
             model.hash(),
             saved_hair.len(),
+            diff_parts.join("; "),
         );
         let msg = if is_partner {
             String::from("Restored partner body/genital hair")

@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.1.22-beta.8
+
+- **Fixed Empty Native Safehouse Wardrobe `"Appearance Menu"` Tab (`CatalogNode.meta` Type Hash)**:
+  - Diagnosed on live GTA VI 1.0.2.1 why `beta.6`/`beta.7` showed an empty `"Appearance Menu"` tab: GTA VI's `SHOP_MENU` requires **3 distinct `CatalogNode.meta[0..4]` type hashes** matching native `Tops` / `Bottoms` / `Accessories` (`0xBAEE_5C24` for the top-level Tab, **`0xB9FD_E434` for Folder Subcategories**, and `0x89BA_4F9A` for selectable Leaf rows). Previously our level-2 category nodes reused `tab_meta` (`0xBAEE_5C24`), causing `SHOP_MENU` to hide all categories!
+  - Category nodes now borrow authentic `subcat_meta` (`0xB9FD_E434`) directly from `NODE_TOPS` and guard depth-3 queries against background `SHOP_MENU` tab pre-scans so all 11 browsable submenus appear immediately and drill cleanly into individual pieces/presets/favorites.
+- **Unbreakable Shaved Genital Hair Guard at Outfit Composer `req_add` (`0x141D8E120`)**:
+  - Added a chained `RVA_REQ_ADD` (`0x01D8_E120`) filter that cleanly drops re-adds of Lucia's default pubic hair (`0x1058_A252`) whenever Lucia's `KIND_BODY_HAIR` is persisted as `Removed` (shaved) and `Persist body & genital hair` is On — stopping `bbc-mods` (`wardrobe_naked` / `undress` / `intimacy`), GTA VI's Wardrobe mirror clone builder, and other mods from re-applying pubic hair every 4.5s, eliminating both genital hair coming back AND post-shave CBBE morph flashes!
+  - Automatically unblocks `0x1058_A252` the instant you pick a body hair style, clear saved hair, or disable `Persist body & genital hair`.
+  - Added concise `diff=[kind(worn=...->want=...)]` logging on background hair restores for instant diagnostics.
+
 ## v0.1.22-beta.7
 
 - **Auto-Healed Orphan Hair-Color Overrides in `body_hair.txt` + Bulletproof Tug-of-War Circuit Breaker**:

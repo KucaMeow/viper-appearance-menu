@@ -2033,6 +2033,7 @@ impl Wardrobe {
             }
             Go::TogglePersistBodyHair => {
                 self.sliders.persist_body_hair = on;
+                self.sync_shave_block();
                 self.write_sliders(g);
                 if let Some(p) = menu.page_mut() {
                     p.set_rows(self.branch_page(SETTINGS, "Settings").rows);
@@ -4234,12 +4235,29 @@ impl Wardrobe {
         )
     }
 
+    /// Syncs the `RVA_REQ_ADD` shave guard (`0x1058_A252` `ITEM_FR1_PUBIC_HAIR`) with Lucia's
+    /// persisted `body_hair.txt` state and `persist_body_hair` setting.
+    pub(crate) fn sync_shave_block(&self) {
+        let shaved = self.sliders.persist_body_hair
+            && [LEAD_WOMAN.hash(), self.lead_model_for(1).hash()]
+                .into_iter()
+                .any(|m| {
+                    self.body_hair.get(m).is_some_and(|map| {
+                        map.get(&body_hair::KIND_BODY_HAIR) == Some(&body_hair::HairSlot::Removed)
+                    })
+                });
+        wardrobe_native::set_shave_block_fr1_pubic(shaved);
+    }
+
     pub(crate) fn read_body_hair(&mut self, g: &Game<'_>) {
         if self.body_hair_read {
             return;
         }
         self.body_hair_read = true;
-        let Ok(text) = g.read_mod_text(body_hair::FILE) else { return };
+        let Ok(text) = g.read_mod_text(body_hair::FILE) else {
+            self.sync_shave_block();
+            return;
+        };
         self.body_hair = body_hair::Store::parse(&text);
         let cleaned = self.body_hair.sanitize();
         if cleaned > 0 {
@@ -4249,6 +4267,7 @@ impl Wardrobe {
                 body_hair::FILE
             );
         }
+        self.sync_shave_block();
         if !self.body_hair.is_empty() {
             viper::log!(
                 "appearance: loaded saved body/genital hair (Jason: {} kind(s), Lucia: {} kind(s))",
@@ -4259,6 +4278,7 @@ impl Wardrobe {
     }
 
     fn write_body_hair(&self, g: &Game<'_>) {
+        self.sync_shave_block();
         let text = self.body_hair.format();
         if let Err(e) = g.write_mod_file(body_hair::FILE, text.as_bytes()) {
             viper::log!("appearance: {} not saved: {e}", body_hair::FILE);
@@ -5257,6 +5277,7 @@ impl Wardrobe {
             self.sliders.sync_atomics();
         }
         wardrobe_native::set_enabled(self.sliders.native_wardrobe);
+        self.sync_shave_block();
     }
 
     fn write_sliders(&self, g: &Game<'_>) {

@@ -287,6 +287,27 @@ static AM_TAB_NODE_PTR: AtomicUsize = AtomicUsize::new(0);
 static TREE_INJECTED: AtomicBool = AtomicBool::new(false);
 static LAST_TAB_SWITCH_MS: AtomicU64 = AtomicU64::new(0);
 static LAST_SELECT_MS: AtomicU64 = AtomicU64::new(0);
+static LAST_CAT_SELECT_MS: AtomicU64 = AtomicU64::new(0);
+
+/// When `true` (Lucia's `KIND_BODY_HAIR` is persisted as `Removed` and `persist_body_hair` is On),
+/// `hook_req_add` (`0x141D8E120`) cleanly skips adding `ITEM_FR1_PUBIC_HAIR` (`0x1058_A252`),
+/// preventing `bbc-mods` (`wardrobe_naked` / `undress` / `intimacy`), GTA VI's Wardrobe mirror
+/// clone builder, and other mods from re-applying pubic hair onto a shaved Lucia.
+pub const ITEM_FR1_PUBIC_HAIR: u32 = 0x1058_A252;
+static SHAVE_BLOCK_FR1_PUBIC: AtomicBool = AtomicBool::new(false);
+static REQ_ADD_INSTALLED: AtomicBool = AtomicBool::new(false);
+static REQ_ADD_BLOCKED_COUNT: AtomicU32 = AtomicU32::new(0);
+
+/// Enables or disables `RVA_REQ_ADD` filtering of Lucia's default pubic hair (`0x1058_A252`).
+pub fn set_shave_block_fr1_pubic(block: bool) {
+    SHAVE_BLOCK_FR1_PUBIC.store(block, Ordering::Release);
+}
+
+/// Pure helper deciding whether `req_add` should drop `piece_hash`.
+#[inline]
+pub fn should_block_req_add(piece_hash: u32) -> bool {
+    piece_hash == ITEM_FR1_PUBIC_HAIR && SHAVE_BLOCK_FR1_PUBIC.load(Ordering::Acquire)
+}
 
 // Static UTF-8 null-terminated label table served lock-free by `hook_text_lookup` (.bss, 0 bytes on disk).
 static mut LABEL_BUF: [[u8; LABEL_CAP]; LABEL_SLOTS] = [[0u8; LABEL_CAP]; LABEL_SLOTS];
@@ -364,12 +385,14 @@ pub fn set_label(hash: u32, text: &str) {
 pub fn sync_categories(categories: &[NativeCategory]) {
     set_label(TXT_TAB_AM, "Appearance Menu");
     let cat_n = categories.len().min(MAX_CATS);
+    let mut total_leaves = 0usize;
     for (ci, cat) in categories.iter().take(cat_n).enumerate() {
         set_label(cat_hash(ci), &cat.label);
         let leaf_n = cat.entries.len().min(MAX_LEAVES_PER_CAT);
         for (li, entry) in cat.entries.iter().take(leaf_n).enumerate() {
             set_label(leaf_hash(ci, li), entry.label());
         }
+        total_leaves += leaf_n;
         CAT_LEAF_COUNTS[ci].store(leaf_n as u32, Ordering::Release);
     }
     for ci in cat_n..MAX_CATS {
@@ -377,6 +400,14 @@ pub fn sync_categories(categories: &[NativeCategory]) {
     }
     CAT_COUNT.store(cat_n as u32, Ordering::Release);
     update_injected_counts(cat_n);
+    if TREE_INJECTED.load(Ordering::Acquire) && cat_n > 0 {
+        #[cfg(not(test))]
+        viper::log!(
+            "wardrobe_native: synced {cat_n} categories ({total_leaves} entries) into live Wardrobe tree"
+        );
+        #[cfg(test)]
+        let _ = total_leaves;
+    }
 }
 
 /// Polls and takes the next ready command (draining lifecycle open/exit events first, then
@@ -517,6 +548,7 @@ fn update_injected_counts(cat_count: usize) {
 /// external mod tabs).
 pub fn shutdown() {
     ENABLED.store(false, Ordering::Release);
+    SHAVE_BLOCK_FR1_PUBIC.store(false, Ordering::Release);
     ON_AM_TAB.store(false, Ordering::Release);
     ACTIVE_CAT.store(u32::MAX, Ordering::Release);
     IN_WARDROBE.store(false, Ordering::Release);
@@ -572,12 +604,13 @@ mod runtime {
         self, MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE, PAGE_READWRITE,
     };
 
-    // Verified GTA VI 1.0.2.1 Wardrobe / SHOP_MENU RVAs & PIC prologues (0 RIP-relative bytes!).
+    // Verified GTA VI 1.0.2.1 Wardrobe / SHOP_MENU & outfit composer RVAs & PIC prologues (0 RIP-relative bytes!).
     const RVA_CATALOG_TREE: usize = 0x0ABB_8E50;
     const RVA_CAT_FIND_ROOT: usize = 0x05EB_BD30;
     const RVA_CAT_SUBCATS: u32 = 0x03E9_B500;
     const RVA_UI_PUSH_EVENT: u32 = 0x01B9_6760;
     const RVA_TEXT_LOOKUP: u32 = 0x0375_D280;
+    const RVA_REQ_ADD: u32 = 0x01D8_E120;
 
     // 16-byte PIC prologue at `0x143E9B500` (all pushes + `sub rsp, 0x58`).
     const PROLOGUE_CAT_SUBCATS: &[u8] = &[
@@ -594,6 +627,16 @@ mod runtime {
     const PROLOGUE_TEXT_LOOKUP: &[u8] = &[
         0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x45, 0x31, 0xC9, 0x31, 0xF6,
     ];
+    // 19-byte PIC prologue at `0x141D8E120` (all pushes + `sub rsp, 0x28; mov rsi, rcx`).
+    const PROLOGUE_REQ_ADD: &[u8] = &[
+        0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC,
+        0x28, 0x48, 0x89, 0xCE,
+    ];
+
+    // Verified GTA VI 1.0.2.1 `CatalogNode.meta` defaults (also borrowed dynamically from `NODE_TOPS`).
+    const FALLBACK_TAB_META: [u8; 13] = [0x24, 0x5C, 0xEE, 0xBA, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    const FALLBACK_SUBCAT_META: [u8; 13] = [0x34, 0xE4, 0xFD, 0xB9, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    const FALLBACK_LEAF_META: [u8; 13] = [0x9A, 0x4F, 0xBA, 0x89, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
     // Catalog & SHOP_MENU hashes verified against GTA VI 1.0.2.1.
     const CAT_WARDROBE: u32 = 0xD1F7_F979;
@@ -620,6 +663,7 @@ mod runtime {
     static ORIG_CAT_SUBCATS: AtomicUsize = AtomicUsize::new(0);
     static ORIG_UI_PUSH_EVENT: AtomicUsize = AtomicUsize::new(0);
     static ORIG_TEXT_LOOKUP: AtomicUsize = AtomicUsize::new(0);
+    static ORIG_REQ_ADD: AtomicUsize = AtomicUsize::new(0);
 
     // Relay/trampoline bump allocator within `±2 GiB` of the game image (zero Windows imports!).
     const PAGE_LEN: usize = 0x1000;
@@ -823,6 +867,38 @@ mod runtime {
         }
     }
 
+    /// Chained outfit-composer `req_add` hook (`0x01D8_E120`): cleanly skips adding Lucia's default
+    /// pubic hair (`0x1058_A252`) when the player has persisted shaved body/genital hair, preventing
+    /// GTA VI's Wardrobe mirror builder and external mods (`bbc-mods` `wardrobe_naked` / `undress` /
+    /// `intimacy`) from re-adding it and fighting Appearance Menu.
+    unsafe extern "win64" fn hook_req_add(
+        pair: *const [u32; 2],
+        req_id: u32,
+        flag1: u32,
+        flag2: u32,
+    ) -> u8 {
+        if valid_ptr(pair as usize) {
+            if let Some(piece_hash) = rd::<u32>(pair as usize) {
+                if should_block_req_add(piece_hash) {
+                    let n = REQ_ADD_BLOCKED_COUNT.fetch_add(1, Ordering::Relaxed);
+                    if n == 0 {
+                        viper::log!(
+                            "body_hair: blocked re-add of shaved piece 0x{piece_hash:08X} at req_add (shave persisted cleanly)"
+                        );
+                    }
+                    return 0;
+                }
+            }
+        }
+        let orig = ORIG_REQ_ADD.load(Ordering::Acquire);
+        if orig != 0 {
+            let f: unsafe extern "win64" fn(*const [u32; 2], u32, u32, u32) -> u8 =
+                core::mem::transmute(orig);
+            return f(pair, req_id, flag1, flag2);
+        }
+        0
+    }
+
     /// Chained `CTheText` lookup hook (`0x0375_D280`): resolves our disjoint `0xA99E_3xxx`
     /// labels lock-free and forwards all other hashes (including `bbc-mods`'s `0xBEBE_xxxx`
     /// and stock GTA VI strings) to the previous hook or stock trampoline.
@@ -867,6 +943,24 @@ mod runtime {
                 }
             }
         }
+    }
+
+    fn find_subcat_meta(donor_tab: usize) -> Option<[u8; 13]> {
+        if !valid_ptr(donor_tab) {
+            return None;
+        }
+        let kids_ptr = rd::<usize>(donor_tab + 0x18).filter(|&p| valid_ptr(p))?;
+        let num_kids = rd::<u16>(donor_tab + 0x20).unwrap_or(0) as usize;
+        for i in 0..num_kids.min(32) {
+            if let Some(child) = rd::<usize>(kids_ptr + i * 8).filter(|&p| valid_ptr(p)) {
+                let ck = rd::<u16>(child + 0x20).unwrap_or(0);
+                let ci = rd::<u16>(child + 0x30).unwrap_or(0);
+                if ck > 0 && ci == 0 {
+                    return rd::<[u8; 13]>(child + 4);
+                }
+            }
+        }
+        None
     }
 
     fn find_leaf_meta(node_ptr: usize, depth: usize) -> Option<[u8; 13]> {
@@ -943,9 +1037,12 @@ mod runtime {
             return;
         }
 
-        // Borrow authentic metadata bytes from sibling `Tops` (or first sibling with children).
-        let mut tab_meta = [0u8; 13];
-        let mut leaf_meta = [0u8; 13];
+        // Borrow authentic metadata bytes from sibling `Tops` (`tab_meta = 0xBAEE_5C24`,
+        // `subcat_meta = 0xB9FD_E434` for folder categories with `kids > 0, items == 0`,
+        // and `leaf_meta = 0x89BA_4F9A` for selectable leaf rows with `kids == 0, items > 0`).
+        let mut tab_meta = FALLBACK_TAB_META;
+        let mut subcat_meta = FALLBACK_SUBCAT_META;
+        let mut leaf_meta = FALLBACK_LEAF_META;
         let mut donor_tab = 0usize;
         for i in 0..w_num as usize {
             if let Some(c) = rd::<usize>(w_kids + i * 8).filter(|&p| valid_ptr(p)) {
@@ -967,8 +1064,9 @@ mod runtime {
             }
         }
         if valid_ptr(donor_tab) {
-            tab_meta = rd::<[u8; 13]>(donor_tab + 4).unwrap_or([0; 13]);
-            leaf_meta = find_leaf_meta(donor_tab, 0).unwrap_or(tab_meta);
+            tab_meta = rd::<[u8; 13]>(donor_tab + 4).unwrap_or(FALLBACK_TAB_META);
+            subcat_meta = find_subcat_meta(donor_tab).unwrap_or(FALLBACK_SUBCAT_META);
+            leaf_meta = find_leaf_meta(donor_tab, 0).unwrap_or(FALLBACK_LEAF_META);
         }
 
         // Borrow authentic `ItemRef`s from non-Outfits tabs so every synthetic leaf passes
@@ -1024,7 +1122,7 @@ mod runtime {
             total_leaves += usize::from(leaf_count);
             let cat_node: &'static mut CatalogNode = Box::leak(Box::new(CatalogNode {
                 hash: cat_hash(ci),
-                meta: tab_meta,
+                meta: subcat_meta,
                 _pad0: [0; 7],
                 kids: leaf_ptrs_leaked.as_mut_ptr(),
                 num_kids: leaf_count,
@@ -1144,13 +1242,17 @@ mod runtime {
                     FOCUSED_IDX.store(0, Ordering::Release);
                 }
             } else if count >= 3 && elems[0] == NODE_WARDROBE && elems[1] == TXT_TAB_AM {
-                // Drilled into one of our browsable category submenus!
-                if let Some(cat_idx) = decode_cat_hash(elems[2]) {
-                    ON_AM_TAB.store(true, Ordering::Release);
-                    ACTIVE_CAT.store(cat_idx as u32, Ordering::Release);
-                    TAB_BAR_VISIBLE.store(false, Ordering::Release);
-                    FOCUSED_IDX.store(0, Ordering::Release);
-                    PREVIEW_DIRTY.store(false, Ordering::Release);
+                // Only treat depth-3 queries as user drill-down when the user just pressed Select
+                // on a category row (within 600 ms); ignore background SHOP_MENU tab pre-scans!
+                let last_cat_sel = LAST_CAT_SELECT_MS.load(Ordering::Acquire);
+                if now.saturating_sub(last_cat_sel) <= 600 {
+                    if let Some(cat_idx) = decode_cat_hash(elems[2]) {
+                        ON_AM_TAB.store(true, Ordering::Release);
+                        ACTIVE_CAT.store(cat_idx as u32, Ordering::Release);
+                        TAB_BAR_VISIBLE.store(false, Ordering::Release);
+                        FOCUSED_IDX.store(0, Ordering::Release);
+                        PREVIEW_DIRTY.store(false, Ordering::Release);
+                    }
                 }
             } else if count >= 2 && elems[0] == NODE_WARDROBE && elems[1] != TXT_TAB_AM {
                 let last_sw = LAST_TAB_SWITCH_MS.load(Ordering::Acquire);
@@ -1256,13 +1358,22 @@ mod runtime {
                     let active_cat = ACTIVE_CAT.load(Ordering::Acquire);
                     if active_cat == u32::MAX {
                         // Top-level Category list inside `"Appearance Menu"`:
-                        // pass Select through so GTA VI natively opens the category submenu!
+                        // mark `LAST_CAT_SELECT_MS` and pass Select through so GTA VI natively opens
+                        // the category submenu (`count == 3`) without mistaking tab pre-scans for drill-downs!
                         match ev[0] {
                             EV_ITEM_FOCUSED if ev[2] != TAB_GROUP_ID => {
                                 FOCUSED_IDX.store(ev[1], Ordering::Release);
                             }
                             EV_ITEM_SELECTED if is_back_hk(ev[2]) => {
                                 leave_am_tab(true);
+                            }
+                            EV_ITEM_SELECTED => {
+                                LAST_CAT_SELECT_MS.store(now, Ordering::Release);
+                            }
+                            EV_SCREEN_HOTKEY | EV_HOTKEY_ACTION
+                                if is_select_hk(ev[1]) || is_select_hk(ev[2]) =>
+                            {
+                                LAST_CAT_SELECT_MS.store(now, Ordering::Release);
                             }
                             EV_SCREEN_HOTKEY | EV_HOTKEY_ACTION
                                 if is_back_hk(ev[1]) || is_back_hk(ev[2]) =>
@@ -1440,8 +1551,31 @@ mod runtime {
 
         CHAINED.store(any_external, Ordering::Release);
         INSTALLED.store(true, Ordering::Release);
+
+        // Also hook `RVA_REQ_ADD` (`0x01D8_E120`) cleanly so persisted shaved pubic hair (`0x1058_A252`)
+        // cannot be re-added by GTA VI's Wardrobe mirror builder or external mods (`bbc-mods`).
+        let m_req = match unsafe {
+            detour_or_chain(
+                base,
+                size,
+                RVA_REQ_ADD,
+                PROLOGUE_REQ_ADD,
+                hook_req_add as *const () as usize,
+                &ORIG_REQ_ADD,
+            )
+        } {
+            Ok(m) => {
+                REQ_ADD_INSTALLED.store(true, Ordering::Release);
+                m
+            }
+            Err(e) => {
+                viper::log!("wardrobe_native: req_add shave guard skipped: {e}");
+                "off"
+            }
+        };
+
         viper::log!(
-            "wardrobe_native: safehouse Wardrobe integration active (tab=0x{TXT_TAB_AM:08X}, text={m_text}, push={m_push}, subcats={m_sub}, external_coexist={any_external}, enabled={enabled})"
+            "wardrobe_native: safehouse Wardrobe integration active (tab=0x{TXT_TAB_AM:08X}, text={m_text}, push={m_push}, subcats={m_sub}, req_add={m_req}, external_coexist={any_external}, enabled={enabled})"
         );
     }
 }
@@ -1579,5 +1713,14 @@ mod tests {
         WARDROBE_EXITED_PENDING.store(true, Ordering::Release);
         assert_eq!(poll_command(510), Some(PendingCommand::WardrobeExited));
         assert!(!has_pending());
+
+        // Verify `req_add` shave guard blocks ONLY `ITEM_FR1_PUBIC_HAIR` (`0x1058_A252`) when armed.
+        set_shave_block_fr1_pubic(false);
+        assert!(!should_block_req_add(ITEM_FR1_PUBIC_HAIR));
+        set_shave_block_fr1_pubic(true);
+        assert!(should_block_req_add(ITEM_FR1_PUBIC_HAIR));
+        assert!(!should_block_req_add(0x5BA5_864B)); // genitals never blocked!
+        assert!(!should_block_req_add(0xC4A5_0FF5)); // nipples never blocked!
+        set_shave_block_fr1_pubic(false);
     }
 }
