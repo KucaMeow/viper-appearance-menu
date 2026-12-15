@@ -148,6 +148,12 @@ pub enum NativeEntry {
     RestoreOriginal {
         label: String,
     },
+    /// Native `Mat34V` ped height multiplier (`50..=200` = `0.50x..=2.00x`, `100` = Restore to Vanilla).
+    /// Hover previews live on both `player_ped` and the Safehouse Wardrobe mirror ped; Select commits.
+    HeightScale {
+        label: String,
+        scale_x100: u16,
+    },
 }
 
 impl NativeEntry {
@@ -160,7 +166,8 @@ impl NativeEntry {
             | Self::CyclePieceVariant { label, .. }
             | Self::ClearBodyShapeMorphs { label }
             | Self::ShaveBodyHair { label }
-            | Self::RestoreOriginal { label } => label,
+            | Self::RestoreOriginal { label }
+            | Self::HeightScale { label, .. } => label,
         }
     }
 
@@ -169,7 +176,11 @@ impl NativeEntry {
     pub fn preview_on_hover(&self) -> bool {
         matches!(
             self,
-            Self::Piece { .. } | Self::Preset { .. } | Self::FavoriteItem { .. } | Self::NpcSet { .. }
+            Self::Piece { .. }
+                | Self::Preset { .. }
+                | Self::FavoriteItem { .. }
+                | Self::NpcSet { .. }
+                | Self::HeightScale { .. }
         )
     }
 }
@@ -1069,12 +1080,17 @@ mod runtime {
             leaf_meta = find_leaf_meta(donor_tab, 0).unwrap_or(FALLBACK_LEAF_META);
         }
 
-        // Borrow authentic `ItemRef`s from non-Outfits tabs so every synthetic leaf passes
+        // Borrow authentic `ItemRef`s strictly from vanilla non-Outfits tabs (never from
+        // `bbc-mods`'s `0xBEBE_xxxx` tabs or our own tab) so every synthetic leaf passes
         // the wardrobe ownership check without forging hashes into savegames.
         let mut pool: Vec<[u8; 0x18]> = Vec::new();
         for i in 0..w_num as usize {
             if let Some(child) = rd::<usize>(w_kids + i * 8).filter(|&p| valid_ptr(p)) {
-                if rd::<u32>(child) != Some(NODE_OUTFITS) {
+                let ch = rd::<u32>(child).unwrap_or(0);
+                if ch != NODE_OUTFITS
+                    && ch != TXT_TAB_AM
+                    && (ch & 0xFFFF_0000) != 0xBEBE_0000
+                {
                     collect_item_refs(child, 1, &mut pool);
                 }
             }

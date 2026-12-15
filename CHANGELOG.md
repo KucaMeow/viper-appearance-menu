@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.22-beta.9
+
+- **Native Ped Height Slider (`0.50x` to `2.00x` + `Restore Height to Vanilla (1.00x)`)**:
+  - Powered by GTA VI 1.0.2.1's native `CEntity` `Mat34V` entity-matrix scale lanes (`col1.w` at `+0x5C` & `col2.w` at `+0x6C`, verified against `CEntity::GetScaleXY`/`GetScaleZ` & `CPedMetaPedScale::ApplyScale`) with exact natural MetaPed scale preservation (`CPed::GetNaturalMetaPedScale`) — **zero skeleton hooks**, 100% compatible with `bbc-mods` / `vi_body` CBBE, hair/beard groom strands, simulated clothing, tattoos, weapons, shadows, and vehicle seating!
+  - **Classic Appearance Menu (`Body editor > Height scale`)**: always available even when CBBE yields body-shape morphs; supports `+0.05x` / `-0.05x`, fine `+0.02x` / `-0.02x`, fast `+0.25x` / `-0.25x`, instant quick presets (`0.50x`..`2.00x`), and a dedicated **`Restore Height to Vanilla (1.00x)`** option.
+  - **Native Safehouse Wardrobe (`Appearance Menu > Height Scale`)**: 22 browsable height rows (`Restore Height to Vanilla (1.00x)` + `0.50x` to `2.00x`) that **preview live** on both `player_ped` and the Safehouse Wardrobe mirror ped with zero outfit rebuild on hover/back, and persist cleanly on Select!
+  - **Per-Protagonist Persistence & Launcher UI**: saves Jason and Lucia's heights independently in `body_sliders.txt` (and optional Launcher UI sliders) while leaving untouched `1.00x (Vanilla)` characters completely unmodified, and restores exact vanilla scale cleanly on Reset or mod unload.
+
 ## v0.1.22-beta.8
 
 - **Fixed Empty Native Safehouse Wardrobe `"Appearance Menu"` Tab (`CatalogNode.meta` Type Hash)**:

@@ -16,6 +16,7 @@ mod copy;
 mod current;
 mod details;
 mod guard;
+mod height;
 mod holster;
 mod trace;
 mod custom;
@@ -76,12 +77,15 @@ fn register(m: &mut Mod) {
     let sliders_uncapped_toml = m.setting_bool("sliders_uncapped");
     let keep_anchor_toml = m.setting_bool("keep_anchor_accessory");
     let persist_bh_toml = m.setting_bool("persist_body_hair");
+    let height_jason_toml = m.setting("height_jason").and_then(height::parse_value);
+    let height_lucia_toml = m.setting("height_lucia").and_then(height::parse_value);
     let sliders_store = sliders::SliderStore::new(
         cbbe_toml,
         native_wardrobe_toml,
         sliders_uncapped_toml,
         keep_anchor_toml,
         persist_bh_toml,
+        [height_jason_toml, height_lucia_toml],
     );
     sliders::install(sliders_store.cbbe_compat);
     wardrobe_native::install(sliders_store.native_wardrobe);
@@ -179,10 +183,11 @@ fn register(m: &mut Mod) {
         }
         let w_nw = w_pin.clone();
         g.every(100, move |g| {
-            if wardrobe_native::has_pending() {
-                if let Ok(mut w) = w_nw.try_borrow_mut() {
+            if let Ok(mut w) = w_nw.try_borrow_mut() {
+                if wardrobe_native::has_pending() {
                     w.tick_native_wardrobe(g);
                 }
+                w.tick_live_heights(g);
             }
             Ok(Flow::Continue)
         });
@@ -204,6 +209,7 @@ fn register(m: &mut Mod) {
         let mut w = w.borrow_mut();
         sliders::shutdown();
         wardrobe_native::shutdown();
+        w.restore_all_heights_to_vanilla(g);
         w.details.restore_all();
         w.clear_lead_redirects(g);
         w.screen.hide(g);
@@ -811,6 +817,10 @@ struct Wardrobe {
     native_categories: Vec<wardrobe_native::NativeCategory>,
     /// Outfit snapshot taken before hovering uncommitted native wardrobe previews.
     native_preview_base: Option<(ScriptHandle, Vec<Item>)>,
+    /// Active uncommitted hover height preview inside the native Safehouse Wardrobe `(slot, mult)`.
+    native_height_preview: Option<(usize, f32)>,
+    /// One-shot log guard per protagonist slot (`[Jason, Lucia]`) when custom height applies live.
+    height_apply_logged: [bool; 2],
     /// Last outfit explicitly committed from inside the native safehouse wardrobe `"Appearance Menu"` tab,
     /// verified once right after Wardrobe exit so GTA VI's exit script cannot overwrite committed edits.
     native_committed: Option<(u64, Vec<Item>)>,
@@ -893,6 +903,7 @@ const SLIDER_PRESETS: u32 = 25;
 const SLIDER_CAT: u32 = 26;
 const SLIDER_EDIT: u32 = 27;
 const MOVED_FROM_BODY: u32 = 28;
+const HEIGHT_EDIT: u32 = 29;
 const TREE_END: u32 = 120;
 
 /// What a row of the menu tree does.
@@ -921,6 +932,7 @@ enum Go {
     BodyAll,
     BodyShape,
     BodySliders,
+    HeightScale,
     ClearBodyShapeMorphs,
     ShaveBodyHair,
     ClearBodyHair,
@@ -975,6 +987,7 @@ const BODY_ROWS: Branch = &[
     (Go::BodyWorn, "On this body now", "Every part this body is made of. Choose one to swap, restyle, hide or name it."),
     (Go::BodyShape, "Body shape", "All 13 body regions and 539 game morph presets. Camera: Right Stick turns & moves up/down, LT/RT (L2/R2) zooms (KB: Ins/Del, Home/End, Num9/Num3)."),
     (Go::BodySliders, "Body sliders (Beta)", "36 real-time continuous native body sliders + CBBE-compatible starter presets. Smooth Left/Right adjustment with zero outfit rebuild; automatically yields if vi_body / CBBE is installed."),
+    (Go::HeightScale, "Height scale", "Scale character height cleanly from 0.50x to 2.00x (or restore to exact Vanilla 1.00x) using GTA VI's native Mat34V entity scale. Zero skeleton hooks: works seamlessly alongside CBBE / bbc-mods, hair, clothes, vehicles, and the Safehouse Wardrobe mirror."),
     (Go::ClearBodyShapeMorphs, "Clear Body Shape morphs (for CBBE)", "Removes any old MetaPed Body Shape morph pieces (e.g. Overall override, Breast/Butt/Hip morphs from prior presets) currently worn on this character and in saved Body Only profiles so CBBE / vi_body presets never flash or fight them. Keeps all clothes, hair, face, tattoos, and piercings."),
     (Go::OwnBody, "Parts that fit", "Only the kinds of body parts this body has now, and only those made for a man or a woman, whichever you are."),
     (Go::BodyAll, "All body parts", "Every body part in the game (head, hair, skin, makeup, tattoos, marks). Parts made for another body may look wrong or not show."),
@@ -1825,6 +1838,10 @@ impl Wardrobe {
                         })
                     }
                     Go::Sets => Row::submenu(label).detail(format!("{}", self.sets.len())),
+                    Go::HeightScale => {
+                        let slot = self.offline_slot.or_else(|| self.target.lead_slot()).unwrap_or(self.last_lead_slot.min(1));
+                        Row::submenu(label).detail(height::format_scale(self.sliders.leads[slot].height()))
+                    }
                     _ => Row::submenu(label),
                 };
                 match go {
@@ -1906,6 +1923,7 @@ impl Wardrobe {
             Go::BodyAll => menu.push(self.tree_page(g, Group::Body, "", 0, "Body parts")),
             Go::BodyShape => menu.push(self.tree_page(g, Group::BodyShape, BODY_SHAPE, 0, BODY_SHAPE)),
             Go::BodySliders => menu.push(self.body_sliders_page(g)),
+            Go::HeightScale => menu.push(self.height_edit_page(g)),
             Go::ClearBodyShapeMorphs => {
                 self.clear_body_shape_morphs(g);
             }
@@ -5543,6 +5561,183 @@ impl Wardrobe {
         }
     }
 
+    // --- Native Mat34V Ped Height Scaling (0.50x to 2.00x + Restore to Vanilla) -------------
+
+    /// Applies `mult` (`0.50..=2.00`) onto every live ped matching protagonist `slot`
+    /// (`player_ped`, spawned companion ped, and any active Safehouse Wardrobe mirror/clone ped).
+    /// Always works even when `cbbe_yielding() == true` (zero skeleton hooks!).
+    pub(crate) fn apply_height_now(
+        &mut self,
+        g: &Game<'_>,
+        slot: usize,
+        mult: f32,
+        force_restore_vanilla: bool,
+    ) -> usize {
+        if slot >= 2 {
+            return 0;
+        }
+        let m = height::clamp(mult);
+        if height::is_vanilla(m) && !force_restore_vanilla {
+            return 0;
+        }
+        let lead_model = if slot == 0 { LEAD_MAN } else { LEAD_WOMAN };
+        let target_model = self.lead_redirects[slot].unwrap_or(lead_model);
+        let mut applied = 0usize;
+        let mut seen = Vec::new();
+
+        if let Ok(me) = g.player() {
+            if me.is_alive() {
+                let addr = me.entity().address();
+                let matches_lead = me
+                    .model()
+                    .ok()
+                    .is_some_and(|md| md == lead_model || md == target_model);
+                let targeting_npc = self.target == TargetCharacter::CurrentPlayer
+                    && !matches_lead
+                    && self.slider_slot(g) == slot;
+                if matches_lead || targeting_npc {
+                    let opt_slot = matches_lead.then_some(slot);
+                    if let Some(out) = height::apply_to_ped(addr, opt_slot, m, force_restore_vanilla) {
+                        seen.push(addr);
+                        applied += 1;
+                        if out.wrote && !height::is_vanilla(m) && !self.height_apply_logged[slot] {
+                            self.height_apply_logged[slot] = true;
+                            let who = if slot == 0 { "Jason" } else { "Lucia" };
+                            let rb = height::read_live_scale(addr).unwrap_or((out.effective, out.effective));
+                            viper::log!(
+                                "height: applied {m:.2}x on {who} (natural={:.3}, effective={:.3}, live={:.3}/{:.3})",
+                                out.natural,
+                                out.effective,
+                                rb.0,
+                                rb.1
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        for ped in g.peds() {
+            if !ped.is_alive() {
+                continue;
+            }
+            let addr = ped.entity().address();
+            if seen.contains(&addr) {
+                continue;
+            }
+            if ped
+                .model()
+                .ok()
+                .is_some_and(|md| md == lead_model || md == target_model)
+            {
+                if let Some(out) = height::apply_to_ped(addr, Some(slot), m, force_restore_vanilla) {
+                    seen.push(addr);
+                    applied += 1;
+                    if out.wrote && !height::is_vanilla(m) && !self.height_apply_logged[slot] {
+                        self.height_apply_logged[slot] = true;
+                        let who = if slot == 0 { "Jason" } else { "Lucia" };
+                        viper::log!(
+                            "height: applied {m:.2}x on {who} (natural={:.3}, effective={:.3})",
+                            out.natural,
+                            out.effective
+                        );
+                    }
+                }
+            }
+        }
+        applied
+    }
+
+    /// Lightweight 10 Hz height keeper: zero-cost when both protagonists are at `1.00x (Vanilla)`,
+    /// and re-stamps native `Mat34V` `+0x5C`/`+0x6C` if outfit rebuilds, spawns, or Wardrobe clone
+    /// creation reset scale back to natural.
+    pub(crate) fn tick_live_heights(&mut self, g: &Game<'_>) {
+        if !self.sliders.loaded {
+            return;
+        }
+        for slot in 0..2 {
+            let desired = match self.native_height_preview {
+                Some((pslot, pmult)) if pslot == slot => pmult,
+                _ => self.sliders.leads[slot].height(),
+            };
+            if !height::is_vanilla(desired) {
+                let _ = self.apply_height_now(g, slot, desired, false);
+            }
+        }
+    }
+
+    /// Restores any non-vanilla scaled protagonist peds back to exact vanilla `Mat34V` scale on unload.
+    pub(crate) fn restore_all_heights_to_vanilla(&mut self, g: &Game<'_>) {
+        self.native_height_preview = None;
+        for slot in 0..2 {
+            if self.sliders.leads[slot].has_custom_height() || self.height_apply_logged[slot] {
+                let _ = self.apply_height_now(g, slot, height::VANILLA_SCALE, true);
+            }
+        }
+    }
+
+    fn height_edit_page(&self, g: &Game<'_>) -> Page {
+        let slot = self.slider_slot(g);
+        let who = if slot == 0 { "Jason" } else { "Lucia" };
+        let cur = self.sliders.leads[slot].height();
+        let val_text = height::format_scale(cur);
+        let desc = format!(
+            "Current height for {who}: {val_text} (range 0.50x to 2.00x). Uses native Mat34V scaling — works cleanly alongside CBBE / bbc-mods, hair, clothes, and vehicles."
+        );
+        let mut rows = alloc::vec![
+            Row::action("Increase +0.05x").detail(val_text.clone()).description(desc.clone()),
+            Row::action("Decrease -0.05x").detail(val_text.clone()).description(desc.clone()),
+            Row::action("Increase +0.02x (fine)").detail(val_text.clone()).description(desc.clone()),
+            Row::action("Decrease -0.02x (fine)").detail(val_text.clone()).description(desc.clone()),
+            Row::action("Increase +0.25x (fast)").detail(val_text.clone()).description(desc.clone()),
+            Row::action("Decrease -0.25x (fast)").detail(val_text.clone()).description(desc.clone()),
+            Row::action("Restore Height to Vanilla (1.00x)")
+                .detail(if height::is_vanilla(cur) { String::from("Active") } else { val_text })
+                .description(format!(
+                    "Resets {who}'s height back to exact vanilla natural scale (1.00x) and removes any saved height override."
+                )),
+        ];
+        for &(val, label) in height::CLASSIC_PRESETS {
+            let mut r = Row::action(label).description(format!("Set {who}'s height to {label}."));
+            if (cur - val).abs() < 0.005 {
+                r = r.detail("Active");
+            }
+            rows.push(r);
+        }
+        page(HEIGHT_EDIT, &format!("Height scale: {who}"), rows)
+    }
+
+    fn height_edit_event(&mut self, g: &Game<'_>, menu: &mut Menu, row: usize) {
+        let slot = self.slider_slot(g);
+        let who = if slot == 0 { "Jason" } else { "Lucia" };
+        let cur = self.sliders.leads[slot].height();
+        let next = match row {
+            0 => height::step(cur, 0.05),
+            1 => height::step(cur, -0.05),
+            2 => height::step(cur, 0.02),
+            3 => height::step(cur, -0.02),
+            4 => height::step(cur, 0.25),
+            5 => height::step(cur, -0.25),
+            6 => height::VANILLA_SCALE,
+            r if r >= 7 && r - 7 < height::CLASSIC_PRESETS.len() => height::CLASSIC_PRESETS[r - 7].0,
+            _ => return,
+        };
+        self.native_height_preview = None;
+        self.sliders.leads[slot].set_height(next);
+        self.write_sliders(g);
+        let _ = self.apply_height_now(g, slot, next, true);
+        if height::is_vanilla(next) {
+            self.height_apply_logged[slot] = false;
+            say(g, &format!("Restored {who}'s height to Vanilla (1.00x)"));
+        } else {
+            say(g, &format!("{who} height: {:.2}x", next));
+        }
+        let updated = self.height_edit_page(g);
+        if let Some(p) = menu.page_mut() {
+            p.set_rows(updated.rows);
+        }
+    }
+
     // --- Native Safehouse Wardrobe Integration -----------------------------------------------
 
     /// Returns all live same-model Safehouse Wardrobe preview/clone ped handles within 100 m of
@@ -5663,6 +5858,21 @@ impl Wardrobe {
             }
             categories.push(wardrobe_native::NativeCategory {
                 label: String::from("Body & Genital Hair"),
+                entries,
+            });
+        }
+
+        // 2. Height Scale (0.50x to 2.00x + Restore to Vanilla 1.00x; 100% CBBE-compatible!).
+        {
+            let entries: Vec<wardrobe_native::NativeEntry> = height::WARDROBE_PRESETS
+                .iter()
+                .map(|&(scale_x100, label)| wardrobe_native::NativeEntry::HeightScale {
+                    label: String::from(label),
+                    scale_x100,
+                })
+                .collect();
+            categories.push(wardrobe_native::NativeCategory {
+                label: String::from("Height Scale"),
                 entries,
             });
         }
@@ -6184,16 +6394,17 @@ impl Wardrobe {
                 wardrobe_native::PendingCommand::WardrobeOpened => {
                     self.native_preview_base = None;
                     self.native_committed = None;
+                    self.native_height_preview = None;
                     let _ = self.load(g);
                     self.sync_native_wardrobe(g);
-                    // Sync saved shaved/custom body & genital hair ONCE onto both `player_ped` and
-                    // the newly spawned Wardrobe preview/clone ped (at +350 ms and +1050 ms while
-                    // the Wardrobe clone finishes spawning).
+                    // Sync saved shaved/custom body & genital hair + custom height ONCE onto both
+                    // `player_ped` and the newly spawned Wardrobe preview/clone ped.
                     let this1 = self.this.clone();
                     g.after(350, move |g| {
                         if let Some(t) = this1.upgrade() {
                             if let Ok(mut w) = t.try_borrow_mut() {
                                 w.apply_wardrobe_open_hair_once(g);
+                                w.tick_live_heights(g);
                             }
                         }
                         Ok(())
@@ -6203,6 +6414,7 @@ impl Wardrobe {
                         if let Some(t) = this2.upgrade() {
                             if let Ok(mut w) = t.try_borrow_mut() {
                                 w.apply_wardrobe_open_hair_once(g);
+                                w.tick_live_heights(g);
                             }
                         }
                         Ok(())
@@ -6210,18 +6422,27 @@ impl Wardrobe {
                 }
                 wardrobe_native::PendingCommand::WardrobeExited => {
                     self.native_preview_base = None;
+                    if let Some((slot, _)) = self.native_height_preview.take() {
+                        let saved = self.sliders.leads[slot].height();
+                        let _ = self.apply_height_now(g, slot, saved, true);
+                    }
                     self.hair_guard.reset();
                     let this = self.this.clone();
                     g.after(450, move |g| {
                         if let Some(t) = this.upgrade() {
                             if let Ok(mut w) = t.try_borrow_mut() {
                                 w.verify_wardrobe_exit_once(g);
+                                w.tick_live_heights(g);
                             }
                         }
                         Ok(())
                     });
                 }
                 wardrobe_native::PendingCommand::RestorePreview => {
+                    if let Some((slot, _)) = self.native_height_preview.take() {
+                        let saved = self.sliders.leads[slot].height();
+                        let _ = self.apply_height_now(g, slot, saved, true);
+                    }
                     if let Some((who, base)) = self.native_preview_base.take() {
                         let cur = g
                             .ped_from_handle(who)
@@ -6254,6 +6475,30 @@ impl Wardrobe {
                         continue;
                     };
                     if !commit && !entry.preview_on_hover() {
+                        continue;
+                    }
+                    // HeightScale operates purely on native `Mat34V` `+0x5C`/`+0x6C` with zero
+                    // outfit rebuild — handle before capturing `native_preview_base` so hovering
+                    // or backing out of `Height Scale` never triggers an unnecessary outfit reset!
+                    if let wardrobe_native::NativeEntry::HeightScale { scale_x100, .. } = entry {
+                        let slot = self.slider_slot(g);
+                        let mult = height::from_x100(scale_x100);
+                        if commit {
+                            self.native_height_preview = None;
+                            self.sliders.leads[slot].set_height(mult);
+                            self.write_sliders(g);
+                            let _ = self.apply_height_now(g, slot, mult, true);
+                            let who_name = if slot == 0 { "Jason" } else { "Lucia" };
+                            if height::is_vanilla(mult) {
+                                self.height_apply_logged[slot] = false;
+                                say(g, &format!("Wardrobe: restored {who_name}'s height to Vanilla (1.00x)"));
+                            } else {
+                                say(g, &format!("Wardrobe: {who_name} height set to {mult:.2}x"));
+                            }
+                        } else {
+                            self.native_height_preview = Some((slot, mult));
+                            let _ = self.apply_height_now(g, slot, mult, true);
+                        }
                         continue;
                     }
                     let _ = self.load(g);
@@ -6382,6 +6627,7 @@ impl Wardrobe {
                                 }
                             }
                         }
+                        wardrobe_native::NativeEntry::HeightScale { .. } => {}
                         wardrobe_native::NativeEntry::RestoreOriginal { .. } => {
                             if commit {
                                 self.native_preview_base = None;
@@ -6459,6 +6705,7 @@ impl MenuHandler for Wardrobe {
                 }
             }
             Event::Selected { page: SLIDER_EDIT, row } => self.slider_edit_event(g, menu, row),
+            Event::Selected { page: HEIGHT_EDIT, row } => self.height_edit_event(g, menu, row),
             Event::Selected { page: at, row } if (CUSTOM..CUSTOM_END).contains(&at) => {
                 self.custom_event(g, menu, (at - CUSTOM) as usize, row)?;
             }
@@ -7441,6 +7688,7 @@ FC5DB08D||clothes
         assert_eq!(w.labels.get(&0x0458_B227), Some(&(String::from("My Custom Name"), false)));
 
         // 5. Verify Body editor & Settings menu entries exist.
+        assert!(BODY_ROWS.iter().any(|r| r.0 == Go::HeightScale));
         assert!(BODY_ROWS.iter().any(|r| r.0 == Go::ShaveBodyHair));
         assert!(BODY_ROWS.iter().any(|r| r.0 == Go::MovedFromBody));
         assert!(BODY_ROWS.iter().any(|r| r.0 == Go::ClearBodyShapeMorphs));

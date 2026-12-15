@@ -846,10 +846,23 @@ pub fn is_cbbe_protected_kind(kind_hash: u32, is_body_shape: bool) -> bool {
 }
 
 /// Per-character continuous slider state (`[0] = Jason`, `[1] = Lucia`).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct CharacterSliders {
     pub active_preset: String,
     pub values: BTreeMap<String, f32>,
+    /// Native `Mat34V` ped height multiplier (`0.50..=2.00`, `1.00` = Vanilla untouched).
+    /// Always works independently of CBBE / `vi_body` yielding (zero skeleton hooks!).
+    pub height: f32,
+}
+
+impl Default for CharacterSliders {
+    fn default() -> Self {
+        Self {
+            active_preset: String::new(),
+            values: BTreeMap::new(),
+            height: crate::height::VANILLA_SCALE,
+        }
+    }
 }
 
 impl CharacterSliders {
@@ -864,6 +877,22 @@ impl CharacterSliders {
             let rounded = ((value * 100.0) as i32) as f32 / 100.0;
             self.values.insert(id.to_string(), rounded);
         }
+    }
+
+    pub fn height(&self) -> f32 {
+        crate::height::clamp(self.height)
+    }
+
+    pub fn set_height(&mut self, value: f32) {
+        self.height = crate::height::clamp(value);
+    }
+
+    pub fn reset_height(&mut self) {
+        self.height = crate::height::VANILLA_SCALE;
+    }
+
+    pub fn has_custom_height(&self) -> bool {
+        !crate::height::is_vanilla(self.height)
     }
 
     pub fn clear(&mut self) {
@@ -899,6 +928,7 @@ pub struct SliderStore {
     pub toml_uncapped: Option<bool>,
     pub toml_keep_anchor: Option<bool>,
     pub toml_persist_body_hair: Option<bool>,
+    pub toml_height: [Option<f32>; 2],
     pub loaded: bool,
 }
 
@@ -916,6 +946,7 @@ impl Default for SliderStore {
             toml_uncapped: None,
             toml_keep_anchor: None,
             toml_persist_body_hair: None,
+            toml_height: [None, None],
             loaded: false,
         }
     }
@@ -928,9 +959,16 @@ impl SliderStore {
         toml_uncapped: Option<bool>,
         toml_keep_anchor: Option<bool>,
         toml_persist_body_hair: Option<bool>,
+        toml_height: [Option<f32>; 2],
     ) -> Self {
+        let mut leads = [CharacterSliders::default(), CharacterSliders::default()];
+        for slot in 0..2 {
+            if let Some(h) = toml_height[slot] {
+                leads[slot].set_height(h);
+            }
+        }
         Self {
-            leads: [CharacterSliders::default(), CharacterSliders::default()],
+            leads,
             uncapped: toml_uncapped.unwrap_or(false),
             cbbe_compat: toml_cbbe.unwrap_or(CbbeCompatMode::Auto),
             native_wardrobe: toml_native_wardrobe.unwrap_or(true),
@@ -941,6 +979,10 @@ impl SliderStore {
             toml_uncapped,
             toml_keep_anchor,
             toml_persist_body_hair,
+            toml_height: [
+                toml_height[0].map(crate::height::clamp),
+                toml_height[1].map(crate::height::clamp),
+            ],
             loaded: false,
         }
     }
@@ -967,6 +1009,8 @@ impl SliderStore {
         let mut seen_toml_anchor: Option<Option<bool>> = None;
         let mut stored_bh: Option<bool> = None;
         let mut seen_toml_bh: Option<Option<bool>> = None;
+        let mut stored_height: [Option<f32>; 2] = [None, None];
+        let mut seen_toml_height: [Option<Option<f32>>; 2] = [None, None];
         let mut section: Option<usize> = None;
         self.leads = [CharacterSliders::default(), CharacterSliders::default()];
 
@@ -1031,11 +1075,29 @@ impl SliderStore {
                             parse_bool(v)
                         });
                     }
+                    "toml_height_jason" => {
+                        seen_toml_height[0] = Some(if v.eq_ignore_ascii_case("none") {
+                            None
+                        } else {
+                            crate::height::parse_value(v)
+                        });
+                    }
+                    "toml_height_lucia" => {
+                        seen_toml_height[1] = Some(if v.eq_ignore_ascii_case("none") {
+                            None
+                        } else {
+                            crate::height::parse_value(v)
+                        });
+                    }
                     _ => {}
                 },
                 Some(slot) => {
                     if k == "preset" {
                         self.leads[slot].active_preset = v.to_string();
+                    } else if k == "height" {
+                        if let Some(h) = crate::height::parse_value(v) {
+                            stored_height[slot] = Some(h);
+                        }
                     } else if channel_index(k).is_some() {
                         if let Ok(val) = v.parse::<f32>() {
                             if val.is_finite() {
@@ -1103,6 +1165,26 @@ impl SliderStore {
             self.persist_body_hair = s;
         }
 
+        for slot in 0..2 {
+            let cur_toml = self.toml_height[slot];
+            let prev_changed = match seen_toml_height[slot] {
+                Some(prev) => {
+                    let prev_x = prev.map(crate::height::to_x100);
+                    let cur_x = cur_toml.map(crate::height::to_x100);
+                    prev_x != cur_x
+                }
+                None => cur_toml.is_some(),
+            };
+            if prev_changed {
+                self.leads[slot].set_height(cur_toml.unwrap_or(crate::height::VANILLA_SCALE));
+                rewrite = true;
+            } else if let Some(h) = stored_height[slot] {
+                self.leads[slot].set_height(h);
+            } else {
+                self.leads[slot].reset_height();
+            }
+        }
+
         self.sync_atomics();
         rewrite
     }
@@ -1151,6 +1233,12 @@ impl SliderStore {
                 None => "none",
             }
         ));
+        for (slot, key) in [(0usize, "toml_height_jason"), (1usize, "toml_height_lucia")] {
+            match self.toml_height[slot] {
+                Some(h) => out.push_str(&format!("{key}={:.2}\n", crate::height::clamp(h))),
+                None => out.push_str(&format!("{key}=none\n")),
+            }
+        }
         for (slot, header) in [(0usize, "[jason]"), (1usize, "[lucia]")] {
             out.push('\n');
             out.push_str(header);
@@ -1158,6 +1246,9 @@ impl SliderStore {
             let lead = &self.leads[slot];
             if !lead.active_preset.is_empty() {
                 out.push_str(&format!("preset={}\n", lead.active_preset));
+            }
+            if lead.has_custom_height() {
+                out.push_str(&format!("height={:.2}\n", lead.height()));
             }
             for (k, v) in &lead.values {
                 if v.is_finite() && v.abs() >= 0.001 {
@@ -1580,17 +1671,21 @@ mod tests {
 
     #[test]
     fn slider_store_round_trip_and_toml_reconcile() {
-        let mut s = SliderStore::new(None, None, None, None, None);
+        let mut s = SliderStore::new(None, None, None, None, None, [None, None]);
         s.cbbe_compat = CbbeCompatMode::On;
         s.native_wardrobe = false;
         s.uncapped = true;
         s.keep_anchor_accessory = false;
         s.persist_body_hair = false;
         s.leads[1].apply_starter(&STARTER_PRESETS[0]);
+        s.leads[1].set_height(1.35);
         s.leads[0].set("gcmusclechest", 0.75);
+        s.leads[0].set_height(0.75);
 
         let text = s.format_text();
-        let mut loaded = SliderStore::new(None, None, None, None, None);
+        assert!(text.contains("height=0.75"));
+        assert!(text.contains("height=1.35"));
+        let mut loaded = SliderStore::new(None, None, None, None, None, [None, None]);
         assert!(!loaded.load_text(&text));
         assert_eq!(loaded.cbbe_compat, CbbeCompatMode::On);
         assert!(!loaded.native_wardrobe);
@@ -1599,7 +1694,16 @@ mod tests {
         assert!(!loaded.persist_body_hair);
         assert_eq!(loaded.leads[1].active_preset, "CBBE Curvy Hourglass");
         assert!((loaded.leads[1].get("gcbreasts") - 0.85).abs() < 0.01);
+        assert!((loaded.leads[1].height() - 1.35).abs() < 0.005);
         assert!((loaded.leads[0].get("gcmusclechest") - 0.75).abs() < 0.01);
+        assert!((loaded.leads[0].height() - 0.75).abs() < 0.005);
+
+        // Resetting height to vanilla (1.00) omits height= line cleanly.
+        loaded.leads[0].reset_height();
+        assert!(!loaded.leads[0].has_custom_height());
+        let text2 = loaded.format_text();
+        assert!(!text2.contains("height=0.75"));
+        assert!(text2.contains("height=1.35"));
 
         // Changing launcher TOML overrides stored file option cleanly.
         let mut from_toml = SliderStore::new(
@@ -1608,6 +1712,7 @@ mod tests {
             Some(false),
             Some(true),
             Some(true),
+            [Some(1.50), Some(1.00)],
         );
         assert!(from_toml.load_text(&text));
         assert_eq!(from_toml.cbbe_compat, CbbeCompatMode::Off);
@@ -1615,12 +1720,14 @@ mod tests {
         assert!(!from_toml.uncapped);
         assert!(from_toml.keep_anchor_accessory);
         assert!(from_toml.persist_body_hair);
+        assert!((from_toml.leads[0].height() - 1.50).abs() < 0.005);
+        assert!((from_toml.leads[1].height() - 1.00).abs() < 0.005);
     }
 
     #[test]
     fn cbbe_compat_auto_detects_and_protects_body_kinds() {
         set_external_body_mod_for_test(false);
-        let mut s = SliderStore::new(None, None, None, None, None);
+        let mut s = SliderStore::new(None, None, None, None, None, [None, None]);
         assert!(!s.cbbe_yielding());
 
         set_external_body_mod_for_test(true);
