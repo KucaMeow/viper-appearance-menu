@@ -13,8 +13,8 @@ name = "viper_appearance_menu"
 crate-type = ["cdylib"]
 
 [dependencies]
-viper = { path = "../../crates/viper" }
-viper-rt = { path = "../../crates/viper-rt" }
+viper = { path = "../../viper-latest/crates/viper" }
+viper-rt = { path = "../../viper-latest/crates/viper-rt" }
 
 [profile.dev]
 panic = "abort"

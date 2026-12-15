@@ -10,7 +10,12 @@ mod camera;
 mod catalog;
 mod copy;
 mod guard;
+mod pools;
+mod remap;
+mod spy;
 mod trace;
+mod watcher;
+mod memtest;
 mod custom;
 mod fast;
 mod geo;
@@ -41,6 +46,10 @@ viper::register!(register);
 fn register(m: &mut Mod) {
     // Before any save is loaded: saves may name custom pieces.
     guard::start();
+    // Log-only: whether the engine reads an archive whose table is in the clear (test).
+    watcher::start();
+    // Phase 1 test: mount our own RPF9 from memory through the engine's own open.
+    memtest::start();
     // Settings: mods/viper_appearance_menu.toml, [keys] and [mod] (see viper_appearance_menu.ui.html).
     NOTIFY.store(m.setting_bool("notifications").unwrap_or(false), Ordering::Relaxed);
     let presets = (1..=20)
@@ -85,6 +94,34 @@ fn register(m: &mut Mod) {
         Ok(())
     });
     m.unbound_action("restore", move |g| wardrobe.borrow_mut().put_back(g));
+    // Phase 3 test: mount our unsigned pack and call the native content dispatcher ourselves to
+    // register it (needs dlccap.on so the content-struct is captured first). Bound to a key via the
+    // toml [keys] section; press it once fully in-game.
+    m.unbound_action("register_pack", |_g| {
+        // Mount the loose pack folder under the "vipertest000:/" prefix (so setup2.xml resolves via a
+        // real file), then call the native dispatcher ourselves and watch the content-struct count.
+        if memtest::mount_pack_folder("vipertest000", "vipertest000:/") {
+            watcher::register_pack(b"vipertest000:/\0");
+        }
+        Ok(())
+    });
+    // Phase 3 auto-register: with the `register.on` trigger, register our pack automatically once the
+    // content manager is up (no manual F7). on_start gives us the home thread; the timer polls until
+    // the content-struct is captured, registers once, then stops.
+    m.on_start(|g| {
+        if memtest::auto_register_on() {
+            g.every(500, |_g| {
+                if !watcher::content_ready() {
+                    return Ok(Flow::Continue);
+                }
+                if memtest::mount_pack_folder("vipertest000", "vipertest000:/") {
+                    watcher::register_pack(b"vipertest000:/\0");
+                }
+                Ok(Flow::Stop)
+            });
+        }
+        Ok(())
+    });
 }
 
 /// What the player reads before a rescan.
@@ -458,6 +495,9 @@ struct Preset {
     /// Also the NPC: wearing it turns the player into that model.
     npc: bool,
 }
+
+/// Test (crashed twice: the runner keeps its own view of the archive devices): a spy device.
+const SPY_TEST: bool = false;
 
 /// How long Test pieces waits for the copies of the models to load.
 const TEST_COPY_MS: u64 = 15_000;
@@ -2430,6 +2470,13 @@ impl Wardrobe {
         }
         self.leave_previews(g);
         self.test_trace(g);
+        // Test: an own texture pool (a copy of a small game pool for now).
+        pools::add("platform:/ttdb/custom/mine");
+        // Test: while the copies load, the mask's main texture is looked up in our pool.
+        if remap::start() {
+            remap::set(0x6899_A822_8D14_F535, 0x0C0F_FEE0_C0FF_EE01);
+            remap::on(true);
+        }
         let (who, base) = self.current(g)?;
         // The body stays; pieces the lists don't know stay too.
         let mut items: Vec<Item> =
@@ -2456,6 +2503,37 @@ impl Wardrobe {
                     Ok(c) => {
                         if have.is_none() {
                             self.copies.push(c);
+                            // Test: the first copy's file is read through a spy device.
+                            if SPY_TEST && self.copies.len() == 1 {
+                                // SAFETY: the copy's own place in the object -> file table.
+                                let h = unsafe { (c.file_at as *const u32).read_unaligned() };
+                                if let Some(n) = spy::make(h) {
+                                    unsafe { (c.file_at as *mut u32).write_unaligned(n) };
+                                    viper::log!("spy: copy file {h:08X} -> {n:08X}");
+                                }
+                            }
+                            // Phase 2: stream one known test model from our own memory-mounted archive
+                            // (test_src.rpf = a byte-copy of its source pack, so the entry index matches).
+                            if c.original == 0x7E77_F1F1_5277_9F09 {
+                                watcher::set_copy_slots(&c.parts);
+                                // Is the original already resident (built) at repoint time? If so,
+                                // the "copy" may reuse its already-relocated object instead of a
+                                // fresh stream -- the suspected cause of the relocation crash.
+                                viper::log!("phase2: at repoint original_object={:X} copy_object={:X}", c.original_object(), c.object());
+                                if let Some(d) = memtest::mount_src_device() {
+                                    // Repoint only when the trigger file is present, so the pack can
+                                    // be mounted for inspection without streaming from it (no crash).
+                                    if memtest::repoint_on() {
+                                        // SAFETY: the copy's own place in the object -> file table.
+                                        let old = unsafe { (c.file_at as *const u32).read_unaligned() };
+                                        let new = (d << 16) | (old & 0xFFFF);
+                                        unsafe { (c.file_at as *mut u32).write_unaligned(new) };
+                                        viper::log!("phase2: copy of {:016X}: file {old:08X} -> {new:08X} (our archive dev {d:X})", c.original);
+                                    } else {
+                                        viper::log!("phase2: mounted our pack (dev {d:X}); repoint OFF (inspect only)");
+                                    }
+                                }
+                            }
                         }
                         let own = copy::piece_hash(&m.name);
                         match copy::add_piece(hash, variant, own, c.id) {
@@ -2509,6 +2587,8 @@ impl Wardrobe {
             if !ready && g.now_ms() < started + TEST_COPY_MS {
                 return Ok(Flow::Continue);
             }
+            remap::on(false);
+            spy::report();
             for c in &copies {
                 viper::log!("copy: {:016X} {}", c.id, if c.object() != 0 { "loaded" } else { "not loaded" });
             }
