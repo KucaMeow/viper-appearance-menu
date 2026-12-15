@@ -32,7 +32,7 @@ dependencies = [
 
 [[package]]
 name = "viper_appearance_menu"
-version = "0.1.22-beta.12"
+version = "0.1.22-beta.13"
 dependencies = [
  "viper",
  "viper-rt",

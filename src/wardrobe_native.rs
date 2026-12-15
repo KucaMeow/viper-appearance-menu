@@ -37,9 +37,9 @@ pub const TXT_TAB_AM: u32 = 0xA99E_3000;
 pub const TXT_CAT_BASE: u32 = 0xA99E_3010;
 pub const TXT_LEAF_BASE: u32 = 0xA99E_3100;
 
-pub const MAX_CATS: usize = 12;
+pub const MAX_CATS: usize = 16;
 pub const MAX_LEAVES_PER_CAT: usize = 96;
-const LABEL_SLOTS: usize = 0x580; // covers 0x000..=0x57F (1 tab + 12 cats + 12*96=1152 leaves)
+const LABEL_SLOTS: usize = 0x700; // covers 0x000..=0x6FF (1 tab + 16 cats + 16*96=1536 leaves <= 0x800)
 const LABEL_CAP: usize = 64;
 
 /// Native `CatalogNode` (`0x38` bytes), verified against GTA VI 1.0.2.1 `0x143e9b500`.
@@ -168,6 +168,31 @@ pub enum NativeEntry {
         label: String,
         scale_x100: u16,
     },
+    /// Independent Head Size Scale (`25..=300` = `25%..=300%`, `100` = Restore to Vanilla).
+    /// Hover previews live on both `player_ped` and the Safehouse Wardrobe mirror ped; Select commits.
+    HeadScale {
+        label: String,
+        scale_x100: u16,
+    },
+    /// Breast Jiggle Physics multiplier (`0..=250` = `0%..=250%`, `100` = Vanilla).
+    /// Hover previews live on both `player_ped` and the Safehouse Wardrobe mirror ped; Select commits.
+    BreastJiggle {
+        label: String,
+        scale_x100: u16,
+    },
+    /// Toggles `Reset scale during intimacy` (`yield_scale_in_intimacy`) live (Select only).
+    ToggleYieldIntimacy {
+        label: String,
+    },
+    /// Removes a specific currently worn clothing/accessory piece cleanly on Select (Select only).
+    RemovePiece {
+        label: String,
+        hash: u32,
+    },
+    /// Strips all worn non-body clothing pieces cleanly on Select (Select only).
+    StripAllClothing {
+        label: String,
+    },
 }
 
 impl NativeEntry {
@@ -181,12 +206,17 @@ impl NativeEntry {
             | Self::ClearBodyShapeMorphs { label }
             | Self::ShaveBodyHair { label }
             | Self::RestoreOriginal { label }
-            | Self::HeightScale { label, .. } => label,
+            | Self::HeightScale { label, .. }
+            | Self::HeadScale { label, .. }
+            | Self::BreastJiggle { label, .. }
+            | Self::ToggleYieldIntimacy { label }
+            | Self::RemovePiece { label, .. }
+            | Self::StripAllClothing { label } => label,
         }
     }
 
     /// Returns `true` if hovering this leaf row triggers live 3D preview on the Wardrobe clone ped
-    /// (`false` for destructive/cycle tool rows that only fire on explicit Select).
+    /// (`false` for destructive/cycle/toggle tool rows that only fire on explicit Select).
     pub fn preview_on_hover(&self) -> bool {
         matches!(
             self,
@@ -195,6 +225,8 @@ impl NativeEntry {
                 | Self::FavoriteItem { .. }
                 | Self::NpcSet { .. }
                 | Self::HeightScale { .. }
+                | Self::HeadScale { .. }
+                | Self::BreastJiggle { .. }
         )
     }
 }
@@ -323,6 +355,16 @@ static LAST_LEAF_RENDER_CAT: AtomicU32 = AtomicU32::new(u32::MAX);
 static LAST_LEAF_RENDER_MS: AtomicU64 = AtomicU64::new(0);
 static LAST_CAT_RENDER_HASH: AtomicU32 = AtomicU32::new(0);
 static LAST_CAT_RENDER_MS: AtomicU64 = AtomicU64::new(0);
+/// Set whenever the user presses Select inside a NON-Appearance-Menu Safehouse Wardrobe tab
+/// (`Outfits -> Naked`, `Mandy and Vicki`, vanilla tabs, `Body Studio`) so Appearance Menu clears
+/// any earlier `native_committed` snapshot and NEVER overwrites their later external Wardrobe choice
+/// when exiting the Safehouse Wardrobe!
+static EXTERNAL_WARDROBE_COMMIT: AtomicBool = AtomicBool::new(false);
+
+/// Returns `true` once if the user committed an outfit/piece in a non-AM Wardrobe tab since last check.
+pub fn take_external_commit() -> bool {
+    EXTERNAL_WARDROBE_COMMIT.swap(false, Ordering::AcqRel)
+}
 
 /// When `true` (Lucia's `KIND_BODY_HAIR` is persisted as `Removed`, `persist_body_hair` is On,
 /// and the active player is on Lucia's model), `hook_req_add` (`0x141D8E120`) cleanly skips adding
@@ -375,6 +417,7 @@ pub fn reset_session_state() {
     LAST_LEAF_RENDER_MS.store(0, Ordering::Release);
     LAST_CAT_RENDER_HASH.store(0, Ordering::Release);
     LAST_CAT_RENDER_MS.store(0, Ordering::Release);
+    EXTERNAL_WARDROBE_COMMIT.store(false, Ordering::Release);
 }
 
 // Static UTF-8 null-terminated label table served lock-free by `hook_text_lookup` (.bss, 0 bytes on disk).
@@ -934,6 +977,12 @@ fn handle_shop_menu_event(ev: [u32; 6], now: u64, refresh_tabs: impl FnOnce()) -
             }
         } else if is_select {
             LAST_ANY_SELECT_MS.store(now, Ordering::Release);
+            if !ON_AM_TAB.load(Ordering::Acquire) {
+                // User selected something inside a non-AM Wardrobe tab (`Outfits -> Naked`,
+                // `Mandy and Vicki`, vanilla clothing, `Body Studio`): clear any earlier AM
+                // exit-preserve snapshot so exiting Wardrobe NEVER clobbers their latest choice!
+                EXTERNAL_WARDROBE_COMMIT.store(true, Ordering::Release);
+            }
         }
     }
 
@@ -2020,8 +2069,12 @@ mod tests {
         observe_text_lookup(cat_hash(1), 1252);
         assert!(!ON_AM_TAB.load(Ordering::Acquire));
         assert_eq!(ACTIVE_CAT.load(Ordering::Acquire), u32::MAX);
-        // Clicking row 4 in Body Studio MUST pass through (never swallowed as Height Scale!).
+        // Clicking row 4 in Body Studio MUST pass through (never swallowed as Height Scale!)
+        // AND flag `EXTERNAL_WARDROBE_COMMIT` so AM clears any stale exit-preserve snapshot!
+        assert!(!take_external_commit());
         assert!(!handle_shop_menu_event([EV_ITEM_SELECTED, 4, 0, 0, 0, 0], 1300, || {}));
+        assert!(take_external_commit());
+        assert!(!take_external_commit());
         assert_eq!(poll_command(1300), None);
 
         // 3. Switch via LB from Body Studio (tab 7) to Appearance Menu (tab 6):

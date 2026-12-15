@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.1.22-beta.13
+
+- **Zero-Flicker Body Height Scaling (`CPed::SetMatrix` + `crSkeleton` Lockstep Hooks, `height.rs`)**:
+  - Diagnosed why custom body height (e.g. `60%`) could still bounce back to vanilla `1.00x` during movement or desync head vs body after motel exits/clothing changes: GTA VI's `CPed::SetMatrix` (`0x14506E300`) overwrites `+0x5C/+0x6C` back to `0.0` (`1.00x`) every frame during locomotion, `crSkeleton::m_Parent` (`[skel + 0x08]`) can carry an out-of-sync scale matrix, and `ApplyScale` previously latched `natural` on non-zero `scale_override`.
+  - Added safely chained post-hooks on `CPed::SetMatrix` (`0x0506_E300`), `crSkeleton::PoseAndUpdateFused` (`0x04DA_5740`), and `crSkeleton::Update` (`0x04DA_4DB0`) alongside `CPedMetaPedScale::ApplyScale`, locking body and head in 100% sync on every rendered frame with zero bounce back to `1.00x` while composing cleanly AFTER `vi_body` / CBBE / VISF.
+- **NEW — Independent Head Size Scale (`25%` Pinhead – `300%` Donkey Kong Mode + `Restore to Vanilla 100%`)**:
+  - Added persisted per-protagonist Head Size Scale (`25%`–`300%`, default `100%` Vanilla) directly on `SKEL_Head` (`0x34C5_3E77`) with full `part0` + `part1+` face/eye/hair descendant propagation, available in Classic Menu (`Body editor > Head size scale`), Native Safehouse Wardrobe (`Appearance Menu > Head Size Scale`, with live hover preview), and Launcher UI.
+- **NEW — Breast Jiggle Physics Control (`0%` Frozen/Off – `250%` Maximum + `100%` Vanilla)**:
+  - Added persisted per-protagonist Breast Jiggle Physics (`0%`–`250%`, default `100%` Vanilla) scaling live `SEC_L/R_Full_Breast` & `SEC_L/R_Mid_Breast` secondary-motion displacements relative to bind pose (safely clamped within ±3.5 cm / ±25°) in both free roam and intimacy, 100% compatible with `vi_body` CBBE — available in Classic Menu (`Body editor > Breast jiggle physics`), Native Safehouse Wardrobe (`Appearance Menu > Breast Jiggle Physics`), and Launcher UI.
+- **NEW — Configurable `Reset Scale During Intimacy` Toggle (`yield_scale_in_intimacy`)**:
+  - Added persisted **`Reset scale during intimacy`** toggle (ON by default) in **Settings**, **Height scale**, **Wardrobe > Height Scale**, and **Launcher UI** — turn OFF if you want to keep your custom Body & Head Scale even during `bbc-mods` / VISF intimacy scenes!
+- **NEW — Remove Worn Pieces in Native Safehouse Wardrobe (Both Ways)**:
+  - Added a dedicated **`Worn Pieces (Remove)`** submenu inside the native Wardrobe `Appearance Menu` tab listing every worn clothing/accessory piece to remove on Select, plus **`Strip All Clothing (Naked)`**.
+  - Selecting an already-worn clothing piece (`[Worn]` tag) in any Wardrobe `Appearance Menu` clothing list now cleanly removes/toggles it OFF (color/style variant cycling remains in `Worn Variants & Tools`).
+- **Fixed Native Wardrobe `Naked` / `Mandy and Vicki` Clobbering on Wardrobe Exit**:
+  - Tracking external Select commits inside non-Appearance-Menu Wardrobe tabs (`Outfits -> Naked`, `Mandy and Vicki`, vanilla tabs, `Body Studio`) now immediately clears any earlier Appearance Menu exit-preserve snapshot (`native_committed`) so leaving the Safehouse Wardrobe never reverts your later `Naked` or `Mandy and Vicki` outfit back to an earlier AM edit.
+- **Fixed VIper Phone OS Camera Hijack**:
+  - Detected GTA VI's native 3D cellphone UIApp (`0xC44A_10D7`) via `g_UiAppMgr` (`RVA 0x0999_ABD8`); whenever Appearance Menu is opened from VIper Phone OS (or while the cellphone is up), it keeps the 3D phone camera untouched and stays in clean plain-list mode so every menu row stays readable and selectable on the phone!
+
 ## v0.1.22-beta.12
 
 - **Fixed Native Wardrobe Sibling-Tab Hijack After Visiting `Height Scale` (`wardrobe_native.rs`)**:

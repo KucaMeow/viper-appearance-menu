@@ -851,8 +851,14 @@ pub struct CharacterSliders {
     pub active_preset: String,
     pub values: BTreeMap<String, f32>,
     /// Native `Mat34V` ped height multiplier (`0.50..=2.00`, `1.00` = Vanilla untouched).
-    /// Always works independently of CBBE / `vi_body` yielding (zero skeleton hooks!).
+    /// Always works independently of CBBE / `vi_body` yielding!
     pub height: f32,
+    /// Independent Head Size Scale (`0.25..=3.00`, `1.00` = Vanilla untouched).
+    /// Scales `SKEL_Head` + all face/eye/hair descendants cleanly after `vi_body`.
+    pub head_scale: f32,
+    /// Breast Jiggle Physics multiplier (`0.00..=2.50`, `1.00` = Vanilla untouched).
+    /// Scales live `SEC_L/R_Full_Breast` & `SEC_L/R_Mid_Breast` displacements relative to bind pose.
+    pub breast_jiggle: f32,
 }
 
 impl Default for CharacterSliders {
@@ -861,6 +867,8 @@ impl Default for CharacterSliders {
             active_preset: String::new(),
             values: BTreeMap::new(),
             height: crate::height::VANILLA_SCALE,
+            head_scale: crate::height::VANILLA_SCALE,
+            breast_jiggle: crate::height::VANILLA_SCALE,
         }
     }
 }
@@ -895,6 +903,42 @@ impl CharacterSliders {
         !crate::height::is_vanilla(self.height)
     }
 
+    pub fn head_scale(&self) -> f32 {
+        crate::height::clamp_head(self.head_scale)
+    }
+
+    pub fn set_head_scale(&mut self, value: f32) {
+        self.head_scale = crate::height::clamp_head(value);
+    }
+
+    pub fn reset_head_scale(&mut self) {
+        self.head_scale = crate::height::VANILLA_SCALE;
+    }
+
+    pub fn has_custom_head_scale(&self) -> bool {
+        !crate::height::is_vanilla_head(self.head_scale)
+    }
+
+    pub fn breast_jiggle(&self) -> f32 {
+        crate::height::clamp_jiggle(self.breast_jiggle)
+    }
+
+    pub fn set_breast_jiggle(&mut self, value: f32) {
+        self.breast_jiggle = crate::height::clamp_jiggle(value);
+    }
+
+    pub fn reset_breast_jiggle(&mut self) {
+        self.breast_jiggle = crate::height::VANILLA_SCALE;
+    }
+
+    pub fn has_custom_breast_jiggle(&self) -> bool {
+        !crate::height::is_vanilla_jiggle(self.breast_jiggle)
+    }
+
+    pub fn has_any_scale_override(&self) -> bool {
+        self.has_custom_height() || self.has_custom_head_scale() || self.has_custom_breast_jiggle()
+    }
+
     pub fn clear(&mut self) {
         self.active_preset.clear();
         self.values.clear();
@@ -914,7 +958,7 @@ impl CharacterSliders {
 }
 
 /// Persistent store for Body Sliders, CBBE compatibility, Native Wardrobe, Anchor Accessory,
-/// and Body & Genital Hair persistence toggles.
+/// Body & Genital Hair persistence, Head Scale, Breast Jiggle Physics, and Intimacy Scale Yield.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SliderStore {
     pub leads: [CharacterSliders; 2],
@@ -923,12 +967,16 @@ pub struct SliderStore {
     pub native_wardrobe: bool,
     pub keep_anchor_accessory: bool,
     pub persist_body_hair: bool,
+    pub yield_scale_in_intimacy: bool,
     pub toml_cbbe: Option<CbbeCompatMode>,
     pub toml_native_wardrobe: Option<bool>,
     pub toml_uncapped: Option<bool>,
     pub toml_keep_anchor: Option<bool>,
     pub toml_persist_body_hair: Option<bool>,
+    pub toml_yield_scale_in_intimacy: Option<bool>,
     pub toml_height: [Option<f32>; 2],
+    pub toml_head_scale: [Option<f32>; 2],
+    pub toml_breast_jiggle: [Option<f32>; 2],
     pub loaded: bool,
 }
 
@@ -941,50 +989,76 @@ impl Default for SliderStore {
             native_wardrobe: true,
             keep_anchor_accessory: true,
             persist_body_hair: true,
+            yield_scale_in_intimacy: true,
             toml_cbbe: None,
             toml_native_wardrobe: None,
             toml_uncapped: None,
             toml_keep_anchor: None,
             toml_persist_body_hair: None,
+            toml_yield_scale_in_intimacy: None,
             toml_height: [None, None],
+            toml_head_scale: [None, None],
+            toml_breast_jiggle: [None, None],
             loaded: false,
         }
     }
 }
 
 impl SliderStore {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         toml_cbbe: Option<CbbeCompatMode>,
         toml_native_wardrobe: Option<bool>,
         toml_uncapped: Option<bool>,
         toml_keep_anchor: Option<bool>,
         toml_persist_body_hair: Option<bool>,
+        toml_yield_scale_in_intimacy: Option<bool>,
         toml_height: [Option<f32>; 2],
+        toml_head_scale: [Option<f32>; 2],
+        toml_breast_jiggle: [Option<f32>; 2],
     ) -> Self {
         let mut leads = [CharacterSliders::default(), CharacterSliders::default()];
         for slot in 0..2 {
             if let Some(h) = toml_height[slot] {
                 leads[slot].set_height(h);
             }
+            if let Some(hs) = toml_head_scale[slot] {
+                leads[slot].set_head_scale(hs);
+            }
+            if let Some(bj) = toml_breast_jiggle[slot] {
+                leads[slot].set_breast_jiggle(bj);
+            }
         }
-        Self {
+        let store = Self {
             leads,
             uncapped: toml_uncapped.unwrap_or(false),
             cbbe_compat: toml_cbbe.unwrap_or(CbbeCompatMode::Auto),
             native_wardrobe: toml_native_wardrobe.unwrap_or(true),
             keep_anchor_accessory: toml_keep_anchor.unwrap_or(true),
             persist_body_hair: toml_persist_body_hair.unwrap_or(true),
+            yield_scale_in_intimacy: toml_yield_scale_in_intimacy.unwrap_or(true),
             toml_cbbe,
             toml_native_wardrobe,
             toml_uncapped,
             toml_keep_anchor,
             toml_persist_body_hair,
+            toml_yield_scale_in_intimacy,
             toml_height: [
                 toml_height[0].map(crate::height::clamp),
                 toml_height[1].map(crate::height::clamp),
             ],
+            toml_head_scale: [
+                toml_head_scale[0].map(crate::height::clamp_head),
+                toml_head_scale[1].map(crate::height::clamp_head),
+            ],
+            toml_breast_jiggle: [
+                toml_breast_jiggle[0].map(crate::height::clamp_jiggle),
+                toml_breast_jiggle[1].map(crate::height::clamp_jiggle),
+            ],
             loaded: false,
-        }
+        };
+        crate::height::set_yield_in_intimacy(store.yield_scale_in_intimacy);
+        store
     }
 
     /// True if Appearance Menu should yield body morphs & CBBE base meshes to an external mod.
@@ -1009,8 +1083,14 @@ impl SliderStore {
         let mut seen_toml_anchor: Option<Option<bool>> = None;
         let mut stored_bh: Option<bool> = None;
         let mut seen_toml_bh: Option<Option<bool>> = None;
+        let mut stored_yield_intimacy: Option<bool> = None;
+        let mut seen_toml_yield_intimacy: Option<Option<bool>> = None;
         let mut stored_height: [Option<f32>; 2] = [None, None];
         let mut seen_toml_height: [Option<Option<f32>>; 2] = [None, None];
+        let mut stored_head: [Option<f32>; 2] = [None, None];
+        let mut seen_toml_head: [Option<Option<f32>>; 2] = [None, None];
+        let mut stored_jiggle: [Option<f32>; 2] = [None, None];
+        let mut seen_toml_jiggle: [Option<Option<f32>>; 2] = [None, None];
         let mut section: Option<usize> = None;
         self.leads = [CharacterSliders::default(), CharacterSliders::default()];
 
@@ -1075,6 +1155,14 @@ impl SliderStore {
                             parse_bool(v)
                         });
                     }
+                    "yield_scale_in_intimacy" => stored_yield_intimacy = parse_bool(v),
+                    "toml_yield_scale_in_intimacy" => {
+                        seen_toml_yield_intimacy = Some(if v.eq_ignore_ascii_case("none") {
+                            None
+                        } else {
+                            parse_bool(v)
+                        });
+                    }
                     "toml_height_jason" => {
                         seen_toml_height[0] = Some(if v.eq_ignore_ascii_case("none") {
                             None
@@ -1089,6 +1177,34 @@ impl SliderStore {
                             crate::height::parse_value(v)
                         });
                     }
+                    "toml_head_jason" => {
+                        seen_toml_head[0] = Some(if v.eq_ignore_ascii_case("none") {
+                            None
+                        } else {
+                            crate::height::parse_head_value(v)
+                        });
+                    }
+                    "toml_head_lucia" => {
+                        seen_toml_head[1] = Some(if v.eq_ignore_ascii_case("none") {
+                            None
+                        } else {
+                            crate::height::parse_head_value(v)
+                        });
+                    }
+                    "toml_jiggle_jason" => {
+                        seen_toml_jiggle[0] = Some(if v.eq_ignore_ascii_case("none") {
+                            None
+                        } else {
+                            crate::height::parse_jiggle_value(v)
+                        });
+                    }
+                    "toml_jiggle_lucia" => {
+                        seen_toml_jiggle[1] = Some(if v.eq_ignore_ascii_case("none") {
+                            None
+                        } else {
+                            crate::height::parse_jiggle_value(v)
+                        });
+                    }
                     _ => {}
                 },
                 Some(slot) => {
@@ -1097,6 +1213,14 @@ impl SliderStore {
                     } else if k == "height" {
                         if let Some(h) = crate::height::parse_value(v) {
                             stored_height[slot] = Some(h);
+                        }
+                    } else if k == "head_scale" {
+                        if let Some(hs) = crate::height::parse_head_value(v) {
+                            stored_head[slot] = Some(hs);
+                        }
+                    } else if k == "breast_jiggle" {
+                        if let Some(bj) = crate::height::parse_jiggle_value(v) {
+                            stored_jiggle[slot] = Some(bj);
                         }
                     } else if channel_index(k).is_some() {
                         if let Ok(val) = v.parse::<f32>() {
@@ -1165,6 +1289,17 @@ impl SliderStore {
             self.persist_body_hair = s;
         }
 
+        if let Some(prev) = seen_toml_yield_intimacy {
+            if prev != self.toml_yield_scale_in_intimacy {
+                self.yield_scale_in_intimacy = self.toml_yield_scale_in_intimacy.unwrap_or(true);
+                rewrite = true;
+            } else if let Some(s) = stored_yield_intimacy {
+                self.yield_scale_in_intimacy = s;
+            }
+        } else if let Some(s) = stored_yield_intimacy {
+            self.yield_scale_in_intimacy = s;
+        }
+
         for slot in 0..2 {
             let cur_toml = self.toml_height[slot];
             let prev_changed = match seen_toml_height[slot] {
@@ -1182,6 +1317,42 @@ impl SliderStore {
                 self.leads[slot].set_height(h);
             } else {
                 self.leads[slot].reset_height();
+            }
+
+            let cur_head_toml = self.toml_head_scale[slot];
+            let head_changed = match seen_toml_head[slot] {
+                Some(prev) => {
+                    let prev_x = prev.map(crate::height::head_to_x100);
+                    let cur_x = cur_head_toml.map(crate::height::head_to_x100);
+                    prev_x != cur_x
+                }
+                None => cur_head_toml.is_some(),
+            };
+            if head_changed {
+                self.leads[slot].set_head_scale(cur_head_toml.unwrap_or(crate::height::VANILLA_SCALE));
+                rewrite = true;
+            } else if let Some(hs) = stored_head[slot] {
+                self.leads[slot].set_head_scale(hs);
+            } else {
+                self.leads[slot].reset_head_scale();
+            }
+
+            let cur_jig_toml = self.toml_breast_jiggle[slot];
+            let jig_changed = match seen_toml_jiggle[slot] {
+                Some(prev) => {
+                    let prev_x = prev.map(crate::height::jiggle_to_x100);
+                    let cur_x = cur_jig_toml.map(crate::height::jiggle_to_x100);
+                    prev_x != cur_x
+                }
+                None => cur_jig_toml.is_some(),
+            };
+            if jig_changed {
+                self.leads[slot].set_breast_jiggle(cur_jig_toml.unwrap_or(crate::height::VANILLA_SCALE));
+                rewrite = true;
+            } else if let Some(bj) = stored_jiggle[slot] {
+                self.leads[slot].set_breast_jiggle(bj);
+            } else {
+                self.leads[slot].reset_breast_jiggle();
             }
         }
 
@@ -1233,9 +1404,30 @@ impl SliderStore {
                 None => "none",
             }
         ));
+        out.push_str(&format!("yield_scale_in_intimacy={}\n", self.yield_scale_in_intimacy));
+        out.push_str(&format!(
+            "toml_yield_scale_in_intimacy={}\n",
+            match self.toml_yield_scale_in_intimacy {
+                Some(true) => "true",
+                Some(false) => "false",
+                None => "none",
+            }
+        ));
         for (slot, key) in [(0usize, "toml_height_jason"), (1usize, "toml_height_lucia")] {
             match self.toml_height[slot] {
                 Some(h) => out.push_str(&format!("{key}={:.2}\n", crate::height::clamp(h))),
+                None => out.push_str(&format!("{key}=none\n")),
+            }
+        }
+        for (slot, key) in [(0usize, "toml_head_jason"), (1usize, "toml_head_lucia")] {
+            match self.toml_head_scale[slot] {
+                Some(hs) => out.push_str(&format!("{key}={:.2}\n", crate::height::clamp_head(hs))),
+                None => out.push_str(&format!("{key}=none\n")),
+            }
+        }
+        for (slot, key) in [(0usize, "toml_jiggle_jason"), (1usize, "toml_jiggle_lucia")] {
+            match self.toml_breast_jiggle[slot] {
+                Some(bj) => out.push_str(&format!("{key}={:.2}\n", crate::height::clamp_jiggle(bj))),
                 None => out.push_str(&format!("{key}=none\n")),
             }
         }
@@ -1250,6 +1442,12 @@ impl SliderStore {
             if lead.has_custom_height() {
                 out.push_str(&format!("height={:.2}\n", lead.height()));
             }
+            if lead.has_custom_head_scale() {
+                out.push_str(&format!("head_scale={:.2}\n", lead.head_scale()));
+            }
+            if lead.has_custom_breast_jiggle() {
+                out.push_str(&format!("breast_jiggle={:.2}\n", lead.breast_jiggle()));
+            }
             for (k, v) in &lead.values {
                 if v.is_finite() && v.abs() >= 0.001 {
                     out.push_str(&format!("{k}={v:.2}\n"));
@@ -1259,10 +1457,11 @@ impl SliderStore {
         out
     }
 
-    /// Publishes lock-free atomic slider snapshots for `hook_apply_bodyshape`.
+    /// Publishes lock-free atomic slider snapshots for `hook_apply_bodyshape` & `height`.
     pub fn sync_atomics(&self) {
         SLIDERS_YIELDING.store(self.cbbe_yielding(), Ordering::Release);
         SLIDERS_UNCAPPED.store(self.uncapped, Ordering::Release);
+        crate::height::set_yield_in_intimacy(self.yield_scale_in_intimacy);
         for slot in 0..2 {
             let lead = &self.leads[slot];
             let active = !lead.is_empty();
@@ -1671,39 +1870,58 @@ mod tests {
 
     #[test]
     fn slider_store_round_trip_and_toml_reconcile() {
-        let mut s = SliderStore::new(None, None, None, None, None, [None, None]);
+        let mut s = SliderStore::new(None, None, None, None, None, None, [None, None], [None, None], [None, None]);
         s.cbbe_compat = CbbeCompatMode::On;
         s.native_wardrobe = false;
         s.uncapped = true;
         s.keep_anchor_accessory = false;
         s.persist_body_hair = false;
+        s.yield_scale_in_intimacy = false;
         s.leads[1].apply_starter(&STARTER_PRESETS[0]);
         s.leads[1].set_height(1.35);
+        s.leads[1].set_head_scale(2.50);
+        s.leads[1].set_breast_jiggle(1.75);
         s.leads[0].set("gcmusclechest", 0.75);
         s.leads[0].set_height(0.75);
+        s.leads[0].set_head_scale(0.35);
 
         let text = s.format_text();
         assert!(text.contains("height=0.75"));
         assert!(text.contains("height=1.35"));
-        let mut loaded = SliderStore::new(None, None, None, None, None, [None, None]);
+        assert!(text.contains("head_scale=0.35"));
+        assert!(text.contains("head_scale=2.50"));
+        assert!(text.contains("breast_jiggle=1.75"));
+        assert!(text.contains("yield_scale_in_intimacy=false"));
+        let mut loaded = SliderStore::new(None, None, None, None, None, None, [None, None], [None, None], [None, None]);
         assert!(!loaded.load_text(&text));
         assert_eq!(loaded.cbbe_compat, CbbeCompatMode::On);
         assert!(!loaded.native_wardrobe);
         assert!(loaded.uncapped);
         assert!(!loaded.keep_anchor_accessory);
         assert!(!loaded.persist_body_hair);
+        assert!(!loaded.yield_scale_in_intimacy);
         assert_eq!(loaded.leads[1].active_preset, "CBBE Curvy Hourglass");
         assert!((loaded.leads[1].get("gcbreasts") - 0.85).abs() < 0.01);
         assert!((loaded.leads[1].height() - 1.35).abs() < 0.005);
+        assert!((loaded.leads[1].head_scale() - 2.50).abs() < 0.005);
+        assert!((loaded.leads[1].breast_jiggle() - 1.75).abs() < 0.005);
         assert!((loaded.leads[0].get("gcmusclechest") - 0.75).abs() < 0.01);
         assert!((loaded.leads[0].height() - 0.75).abs() < 0.005);
+        assert!((loaded.leads[0].head_scale() - 0.35).abs() < 0.005);
 
-        // Resetting height to vanilla (1.00) omits height= line cleanly.
+        // Resetting height/head/jiggle to vanilla omits their lines cleanly.
         loaded.leads[0].reset_height();
+        loaded.leads[0].reset_head_scale();
+        loaded.leads[1].reset_breast_jiggle();
         assert!(!loaded.leads[0].has_custom_height());
+        assert!(!loaded.leads[0].has_custom_head_scale());
+        assert!(!loaded.leads[1].has_custom_breast_jiggle());
         let text2 = loaded.format_text();
         assert!(!text2.contains("height=0.75"));
+        assert!(!text2.contains("head_scale=0.35"));
+        assert!(!text2.contains("breast_jiggle=1.75"));
         assert!(text2.contains("height=1.35"));
+        assert!(text2.contains("head_scale=2.50"));
 
         // Changing launcher TOML overrides stored file option cleanly.
         let mut from_toml = SliderStore::new(
@@ -1712,7 +1930,10 @@ mod tests {
             Some(false),
             Some(true),
             Some(true),
+            Some(true),
             [Some(1.50), Some(1.00)],
+            [Some(1.00), Some(3.00)],
+            [None, Some(2.00)],
         );
         assert!(from_toml.load_text(&text));
         assert_eq!(from_toml.cbbe_compat, CbbeCompatMode::Off);
@@ -1720,14 +1941,17 @@ mod tests {
         assert!(!from_toml.uncapped);
         assert!(from_toml.keep_anchor_accessory);
         assert!(from_toml.persist_body_hair);
+        assert!(from_toml.yield_scale_in_intimacy);
         assert!((from_toml.leads[0].height() - 1.50).abs() < 0.005);
         assert!((from_toml.leads[1].height() - 1.00).abs() < 0.005);
+        assert!((from_toml.leads[1].head_scale() - 3.00).abs() < 0.005);
+        assert!((from_toml.leads[1].breast_jiggle() - 2.00).abs() < 0.005);
     }
 
     #[test]
     fn cbbe_compat_auto_detects_and_protects_body_kinds() {
         set_external_body_mod_for_test(false);
-        let mut s = SliderStore::new(None, None, None, None, None, [None, None]);
+        let mut s = SliderStore::new(None, None, None, None, None, None, [None, None], [None, None], [None, None]);
         assert!(!s.cbbe_yielding());
 
         set_external_body_mod_for_test(true);

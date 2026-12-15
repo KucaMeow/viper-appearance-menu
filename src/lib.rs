@@ -77,15 +77,23 @@ fn register(m: &mut Mod) {
     let sliders_uncapped_toml = m.setting_bool("sliders_uncapped");
     let keep_anchor_toml = m.setting_bool("keep_anchor_accessory");
     let persist_bh_toml = m.setting_bool("persist_body_hair");
+    let yield_intimacy_toml = m.setting_bool("yield_scale_in_intimacy");
     let height_jason_toml = m.setting("height_jason").and_then(height::parse_value);
     let height_lucia_toml = m.setting("height_lucia").and_then(height::parse_value);
+    let head_jason_toml = m.setting("head_jason").and_then(height::parse_head_value);
+    let head_lucia_toml = m.setting("head_lucia").and_then(height::parse_head_value);
+    let jiggle_jason_toml = m.setting("jiggle_jason").and_then(height::parse_jiggle_value);
+    let jiggle_lucia_toml = m.setting("jiggle_lucia").and_then(height::parse_jiggle_value);
     let sliders_store = sliders::SliderStore::new(
         cbbe_toml,
         native_wardrobe_toml,
         sliders_uncapped_toml,
         keep_anchor_toml,
         persist_bh_toml,
+        yield_intimacy_toml,
         [height_jason_toml, height_lucia_toml],
+        [head_jason_toml, head_lucia_toml],
+        [jiggle_jason_toml, jiggle_lucia_toml],
     );
     sliders::install(sliders_store.cbbe_compat);
     wardrobe_native::install(sliders_store.native_wardrobe);
@@ -185,6 +193,10 @@ fn register(m: &mut Mod) {
         let w_nw = w_pin.clone();
         g.every(100, move |g| {
             if let Ok(mut w) = w_nw.try_borrow_mut() {
+                if wardrobe_native::take_external_commit() {
+                    w.native_committed = None;
+                    w.native_preview_base = None;
+                }
                 if wardrobe_native::has_pending() {
                     w.tick_native_wardrobe(g);
                 }
@@ -256,6 +268,12 @@ impl MenuHandler for SharedMenu {
     fn open(&mut self, g: &Game<'_>) -> Result<Page> {
         let mut w = self.0.borrow_mut();
         w.menu_open = true;
+        w.opened_on_phone = height::is_cellphone_active();
+        if w.opened_on_phone {
+            viper::log!(
+                "appearance: opened while native cellphone / Phone OS is active — keeping phone camera & plain list mode"
+            );
+        }
         let reopen = w.reopen.take();
         match &reopen {
             Some((_, who)) => w.other = *who,
@@ -283,6 +301,7 @@ impl MenuHandler for SharedMenu {
     fn closed(&mut self, g: &Game<'_>) {
         let mut w = self.0.borrow_mut();
         w.menu_open = false;
+        w.opened_on_phone = false;
         w.leave_shop(g);
         w.camera.off(g);
         w.free_other(g);
@@ -827,6 +846,13 @@ struct Wardrobe {
     native_preview_base: Option<(ScriptHandle, Vec<Item>)>,
     /// Active uncommitted hover height preview inside the native Safehouse Wardrobe `(slot, mult)`.
     native_height_preview: Option<(usize, f32)>,
+    /// Active uncommitted hover head-size preview inside the native Safehouse Wardrobe `(slot, mult)`.
+    native_head_preview: Option<(usize, f32)>,
+    /// Active uncommitted hover breast-jiggle preview inside the native Safehouse Wardrobe `(slot, mult)`.
+    native_jiggle_preview: Option<(usize, f32)>,
+    /// `true` when Appearance Menu was opened while GTA VI's native 3D cellphone (e.g. VIper Phone OS)
+    /// is active, so we NEVER hijack the camera or fullscreen wardrobe overlay away from the phone!
+    opened_on_phone: bool,
     /// One-shot log guard per protagonist slot (`[Jason, Lucia]`) when custom height applies live.
     height_apply_logged: [bool; 2],
     /// Per-protagonist external matrix-lock yield guard (detects VISF/intimacy `anchor_ped_matrix`
@@ -915,6 +941,8 @@ const SLIDER_CAT: u32 = 26;
 const SLIDER_EDIT: u32 = 27;
 const MOVED_FROM_BODY: u32 = 28;
 const HEIGHT_EDIT: u32 = 29;
+const HEAD_SCALE_EDIT: u32 = 30;
+const JIGGLE_EDIT: u32 = 31;
 const TREE_END: u32 = 120;
 
 /// What a row of the menu tree does.
@@ -944,6 +972,8 @@ enum Go {
     BodyShape,
     BodySliders,
     HeightScale,
+    HeadScale,
+    BreastJiggle,
     ClearBodyShapeMorphs,
     ShaveBodyHair,
     ClearBodyHair,
@@ -966,6 +996,7 @@ enum Go {
     CycleCbbeCompat,
     ToggleKeepAnchor,
     TogglePersistBodyHair,
+    ToggleYieldScaleInIntimacy,
     Test,
 }
 
@@ -998,7 +1029,9 @@ const BODY_ROWS: Branch = &[
     (Go::BodyWorn, "On this body now", "Every part this body is made of. Choose one to swap, restyle, hide or name it."),
     (Go::BodyShape, "Body shape", "All 13 body regions and 539 game morph presets. Camera: Right Stick turns & moves up/down, LT/RT (L2/R2) zooms (KB: Ins/Del, Home/End, Num9/Num3)."),
     (Go::BodySliders, "Body sliders (Beta)", "36 real-time continuous native body sliders + CBBE-compatible starter presets. Smooth Left/Right adjustment with zero outfit rebuild; automatically yields if vi_body / CBBE is installed."),
-    (Go::HeightScale, "Height scale", "Scale character height cleanly from 0.50x to 2.00x (or restore to exact Vanilla 1.00x) using GTA VI's native Mat34V entity scale. Zero skeleton hooks: works seamlessly alongside CBBE / bbc-mods, hair, clothes, vehicles, and the Safehouse Wardrobe mirror."),
+    (Go::HeightScale, "Height scale", "Scale character height cleanly from 0.50x to 2.00x (or restore to exact Vanilla 1.00x) with zero frame flicker — locks CPed::SetMatrix, ApplyScale, and crSkeleton::m_Parent together so body & head stay in lockstep alongside CBBE / bbc-mods."),
+    (Go::HeadScale, "Head size scale", "Scale head size independently from 25% (Pinhead) to 300% (Donkey Kong Mode), or restore to Vanilla (100%). Scales SKEL_Head and all face/eye/hair descendants cleanly after CBBE / vi_body."),
+    (Go::BreastJiggle, "Breast jiggle physics", "Tune live breast jiggle motion from 0% (Frozen/Off) to 250% (Maximum), with 100% = Vanilla. Scales GTA VI's native SEC_L/R_Full_Breast & SEC_L/R_Mid_Breast secondary motion in free roam and intimacy (100% CBBE / vi_body compatible)."),
     (Go::ClearBodyShapeMorphs, "Clear Body Shape morphs (for CBBE)", "Removes any old MetaPed Body Shape morph pieces (e.g. Overall override, Breast/Butt/Hip morphs from prior presets) currently worn on this character and in saved Body Only profiles so CBBE / vi_body presets never flash or fight them. Keeps all clothes, hair, face, tattoos, and piercings."),
     (Go::OwnBody, "Parts that fit", "Only the kinds of body parts this body has now, and only those made for a man or a woman, whichever you are."),
     (Go::BodyAll, "All body parts", "Every body part in the game (head, hair, skin, makeup, tattoos, marks). Parts made for another body may look wrong or not show."),
@@ -1028,6 +1061,7 @@ const SETTINGS_ROWS: Branch = &[
     (Go::ClearBodyShapeMorphs, "Clear Body Shape morphs (for CBBE)", "Removes worn MetaPed Body Shape morph pieces from this character (and saved Body Only profile) so external CBBE / vi_body presets never flash between morphs."),
     (Go::ToggleKeepAnchor, "Keep anchor accessory (anti-reset)", "On: whenever an outfit or bbc-mods Naked wardrobe option leaves 0 wearable items, keeps 1 tiny unobtrusive accessory (preferring bbc-mods-safe ear/body studs & anklets when bbc-mods is active) so GTA VI never forces blue jeans + tank top."),
     (Go::TogglePersistBodyHair, "Persist body & genital hair", "On: automatically keeps your chosen body & genital hair (all 10 kinds, including shaved/removed) across startup, save loads, character switches, wardrobe edits, cutscenes, and bbc-mods Naked — without touching clothes or CBBE meshes."),
+    (Go::ToggleYieldScaleInIntimacy, "Reset scale during intimacy", "On (default): temporarily yields custom Height & Head Scale to 1.00x during bbc-mods / VISF intimacy scenes so props/watches stay aligned, then restores your scale when the scene ends. Off: keep your custom Body & Head Scale even during intimacy scenes."),
     (Go::MovedFromBody, "Revert moved-from-body pieces", "View and move any 'Moved from the body' pieces (from custom_names.txt) back into the Body editor."),
     (Go::Rescan, "Debug: rescan NPC clothes", "Not needed to play. Looks for NPC clothes again after a game update. It explains itself and asks first; choose it again to stop."),
 ];
@@ -1833,6 +1867,7 @@ impl Wardrobe {
                             row
                         }
                     }
+                    Go::ToggleYieldScaleInIntimacy => Row::toggle(label, self.sliders.yield_scale_in_intimacy),
                     Go::Target | Go::Back | Go::OwnSet | Go::Me | Go::Random | Go::Rescan | Go::ShaveBodyHair | Go::ClearBodyShapeMorphs => Row::action(label),
                     Go::ClearBodyHair => {
                         let n = self.body_hair.count(self.fav_model);
@@ -1852,6 +1887,14 @@ impl Wardrobe {
                     Go::HeightScale => {
                         let slot = self.offline_slot.or_else(|| self.target.lead_slot()).unwrap_or(self.last_lead_slot.min(1));
                         Row::submenu(label).detail(height::format_scale(self.sliders.leads[slot].height()))
+                    }
+                    Go::HeadScale => {
+                        let slot = self.offline_slot.or_else(|| self.target.lead_slot()).unwrap_or(self.last_lead_slot.min(1));
+                        Row::submenu(label).detail(height::format_head_scale(self.sliders.leads[slot].head_scale()))
+                    }
+                    Go::BreastJiggle => {
+                        let slot = self.offline_slot.or_else(|| self.target.lead_slot()).unwrap_or(self.last_lead_slot.min(1));
+                        Row::submenu(label).detail(height::format_jiggle_scale(self.sliders.leads[slot].breast_jiggle()))
                     }
                     _ => Row::submenu(label),
                 };
@@ -1935,6 +1978,8 @@ impl Wardrobe {
             Go::BodyShape => menu.push(self.tree_page(g, Group::BodyShape, BODY_SHAPE, 0, BODY_SHAPE)),
             Go::BodySliders => menu.push(self.body_sliders_page(g)),
             Go::HeightScale => menu.push(self.height_edit_page(g)),
+            Go::HeadScale => menu.push(self.head_scale_edit_page(g)),
+            Go::BreastJiggle => menu.push(self.jiggle_edit_page(g)),
             Go::ClearBodyShapeMorphs => {
                 self.clear_body_shape_morphs(g);
             }
@@ -2064,6 +2109,21 @@ impl Wardrobe {
                 self.sliders.persist_body_hair = on;
                 self.sync_shave_block();
                 self.write_sliders(g);
+                if let Some(p) = menu.page_mut() {
+                    p.set_rows(self.branch_page(SETTINGS, "Settings").rows);
+                }
+            }
+            Go::ToggleYieldScaleInIntimacy => {
+                self.sliders.yield_scale_in_intimacy = on;
+                self.sliders.sync_atomics();
+                if !on {
+                    for sl in 0..2 {
+                        self.height_lock_guards[sl].reset();
+                        height::set_slot_yielding(sl, false);
+                    }
+                }
+                self.write_sliders(g);
+                self.sync_native_wardrobe(g);
                 if let Some(p) = menu.page_mut() {
                     p.set_rows(self.branch_page(SETTINGS, "Settings").rows);
                 }
@@ -2367,7 +2427,7 @@ impl Wardrobe {
                 let place = place.clone();
                 self.kind = Some(place.clone());
                 let rows = self.list_rows(g, "");
-                if self.shop_on && self.preview_on && !self.shown.is_empty() && !self.screen.failed() {
+                if self.use_shop_screen() && self.preview_on && !self.shown.is_empty() {
                     let list: Vec<Choice> = self.shown.iter().map(|&i| Choice::Piece(i, 0)).collect();
                     if let Err(e) = self.open_shop(g, menu, list, None, &place, Vec::new()) {
                         say(g, &format!("Can't do this: {e}"));
@@ -3293,7 +3353,7 @@ impl Wardrobe {
             self.change(g, who, &base, items, what);
             return Ok(());
         }
-        if self.shop_on && !self.screen.failed() {
+        if self.use_shop_screen() {
             return self.open_shop(g, menu, list, Some(pos), "", Vec::new());
         }
         self.remember(who, &base);
@@ -3397,7 +3457,7 @@ impl Wardrobe {
                 }
                 let place = path.split_once('/').map_or(String::new(), |x| x.1.replace('/', SEP));
                 self.custom_files = files;
-                if self.shop_on && !self.screen.failed() {
+                if self.use_shop_screen() {
                     self.open_shop(g, menu, list, Some(0), &place, names)?;
                 } else {
                     self.choose(g, menu, list, 0)?;
@@ -3807,7 +3867,9 @@ impl Wardrobe {
             hints: "Enter/A wear  B back  Tab/Y fav  RS turn+height  LT-RT zoom".into(),
         };
         self.screen.show(g, view);
-        self.camera.look(g, camera::focus(&place));
+        if !self.on_cellphone() {
+            self.camera.look(g, camera::focus(&place));
+        }
     }
 
     fn shop_event(&mut self, g: &Game<'_>, menu: &mut Menu, event: Event) {
@@ -3893,9 +3955,22 @@ impl Wardrobe {
         self.draw_shop(g, menu);
     }
 
+    /// True when GTA VI's native 3D cellphone (e.g. VIper Phone OS) is active, so we must NOT
+    /// hijack the camera or draw a fullscreen wardrobe overlay over Lucia's/Jason's phone screen.
+    #[inline]
+    fn on_cellphone(&self) -> bool {
+        self.opened_on_phone || height::is_cellphone_active()
+    }
+
+    /// True when the fullscreen wardrobe screen (`screen.gfx`) should be used instead of plain lists.
+    #[inline]
+    fn use_shop_screen(&self) -> bool {
+        self.shop_on && !self.screen.failed() && !self.on_cellphone()
+    }
+
     /// The camera while the menu is open and no piece is being chosen: the whole character.
     fn rest_camera(&self, g: &Game<'_>) {
-        if self.camera_on {
+        if self.camera_on && !self.on_cellphone() {
             self.camera.look(g, camera::WHOLE);
         } else {
             self.camera.off(g);
@@ -5113,7 +5188,7 @@ impl Wardrobe {
                     if let Some(p) = menu.page_mut() {
                         p.set_rows(updated.rows);
                     }
-                } else if self.shop_on && self.preview_on && !self.screen.failed() {
+                } else if self.use_shop_screen() && self.preview_on {
                     let list: Vec<Choice> = self.shown.iter().map(|&i| Choice::Piece(i, self.fav_style_idx(&self.pieces[i]))).collect();
                     if let Err(e) = self.open_shop(g, menu, list, None, "", Vec::new()) {
                         say(g, &format!("Can't do this: {e}"));
@@ -5131,7 +5206,7 @@ impl Wardrobe {
                 let step = step.clone();
                 (self.group, self.kind, self.exact) = (Group::Favorites, Some(step.clone()), false);
                 let rows = self.list_rows(g, "");
-                if self.shop_on && self.preview_on && !self.shown.is_empty() && !self.screen.failed() {
+                if self.use_shop_screen() && self.preview_on && !self.shown.is_empty() {
                     let list: Vec<Choice> = self.shown.iter().map(|&i| Choice::Piece(i, self.fav_style_idx(&self.pieces[i]))).collect();
                     if let Err(e) = self.open_shop(g, menu, list, None, &step, Vec::new()) {
                         say(g, &format!("Can't do this: {e}"));
@@ -5574,24 +5649,47 @@ impl Wardrobe {
         }
     }
 
-    // --- Native Mat34V Ped Height Scaling (0.50x to 2.00x + Restore to Vanilla) -------------
+    // --- Native Ped Height Scaling (0.50x-2.00x), Independent Head Scale (25%-300%) & Breast Jiggle (0%-250%) ---
 
-    /// Applies `mult` (`0.50..=2.00`) onto every live ped matching protagonist `slot`
+    #[inline]
+    fn effective_scales(&self, slot: usize) -> (f32, f32, f32) {
+        let h = match self.native_height_preview {
+            Some((s, v)) if s == slot => v,
+            _ => self.sliders.leads[slot].height(),
+        };
+        let head = match self.native_head_preview {
+            Some((s, v)) if s == slot => v,
+            _ => self.sliders.leads[slot].head_scale(),
+        };
+        let jig = match self.native_jiggle_preview {
+            Some((s, v)) if s == slot => v,
+            _ => self.sliders.leads[slot].breast_jiggle(),
+        };
+        (h, head, jig)
+    }
+
+    /// Applies `(mult, head_mult, jiggle_mult)` onto every live ped matching protagonist `slot`
     /// (`player_ped`, spawned companion ped, and any active Safehouse Wardrobe mirror/clone ped).
-    /// Always works even when `cbbe_yielding() == true` (zero skeleton hooks!).
-    pub(crate) fn apply_height_now(
+    /// Hooks chain cleanly AFTER `vi_body` / CBBE / VISF so every frame stays rock-solid with zero flicker.
+    pub(crate) fn apply_scales_now(
         &mut self,
         g: &Game<'_>,
         slot: usize,
         mult: f32,
+        head_mult: f32,
+        jiggle_mult: f32,
         force_restore_vanilla: bool,
     ) -> usize {
         if slot >= 2 {
             return 0;
         }
         let m = height::clamp(mult);
-        height::set_slot_mult(slot, m);
-        if height::is_vanilla(m) && !force_restore_vanilla {
+        let hm = height::clamp_head(head_mult);
+        let jm = height::clamp_jiggle(jiggle_mult);
+        height::set_slot_scales(slot, m, hm, jm);
+        let all_vanilla =
+            height::is_vanilla(m) && height::is_vanilla_head(hm) && height::is_vanilla_jiggle(jm);
+        if all_vanilla && !force_restore_vanilla {
             return 0;
         }
         let now_ms = g.now_ms();
@@ -5613,7 +5711,14 @@ impl Wardrobe {
                     && self.slider_slot(g) == slot;
                 if matches_lead || targeting_npc {
                     let opt_slot = matches_lead.then_some(slot);
-                    if let Some(out) = height::apply_to_ped(addr, opt_slot, m, force_restore_vanilla) {
+                    if let Some(out) = height::apply_to_ped_full(
+                        addr,
+                        opt_slot,
+                        m,
+                        hm,
+                        jm,
+                        force_restore_vanilla,
+                    ) {
                         seen.push(addr);
                         applied += 1;
                         if out.wrote {
@@ -5627,16 +5732,22 @@ impl Wardrobe {
                                 );
                             }
                         }
-                        if out.wrote && !height::is_vanilla(m) && !self.height_apply_logged[slot] {
+                        if (out.wrote || !height::is_vanilla_head(hm) || !height::is_vanilla_jiggle(jm))
+                            && !all_vanilla
+                            && !self.height_apply_logged[slot]
+                        {
                             self.height_apply_logged[slot] = true;
                             let who = if slot == 0 { "Jason" } else { "Lucia" };
                             let rb = height::read_live_scale(addr).unwrap_or((out.effective, out.effective));
                             viper::log!(
-                                "height: applied {m:.2}x on {who} (natural={:.3}, effective={:.3}, live={:.3}/{:.3})",
+                                "height: active on {who} (body={m:.2}x head={}% jiggle={}%, natural={:.3}, effective={:.3}, live={:.3}/{:.3}, skel={:#x})",
+                                height::head_to_x100(hm),
+                                height::jiggle_to_x100(jm),
                                 out.natural,
                                 out.effective,
                                 rb.0,
-                                rb.1
+                                rb.1,
+                                out.skel_addr
                             );
                         }
                     }
@@ -5657,16 +5768,29 @@ impl Wardrobe {
                 .ok()
                 .is_some_and(|md| md == lead_model || md == target_model)
             {
-                if let Some(out) = height::apply_to_ped(addr, Some(slot), m, force_restore_vanilla) {
+                if let Some(out) = height::apply_to_ped_full(
+                    addr,
+                    Some(slot),
+                    m,
+                    hm,
+                    jm,
+                    force_restore_vanilla,
+                ) {
                     seen.push(addr);
                     applied += 1;
-                    if out.wrote && !height::is_vanilla(m) && !self.height_apply_logged[slot] {
+                    if (out.wrote || !height::is_vanilla_head(hm) || !height::is_vanilla_jiggle(jm))
+                        && !all_vanilla
+                        && !self.height_apply_logged[slot]
+                    {
                         self.height_apply_logged[slot] = true;
                         let who = if slot == 0 { "Jason" } else { "Lucia" };
                         viper::log!(
-                            "height: applied {m:.2}x on {who} (natural={:.3}, effective={:.3})",
+                            "height: active on {who} (body={m:.2}x head={}% jiggle={}%, natural={:.3}, effective={:.3}, skel={:#x})",
+                            height::head_to_x100(hm),
+                            height::jiggle_to_x100(jm),
                             out.natural,
-                            out.effective
+                            out.effective,
+                            out.skel_addr
                         );
                     }
                 }
@@ -5675,90 +5799,108 @@ impl Wardrobe {
         applied
     }
 
-    /// Per-frame (`g.every(0)`) height keeper: O(1) no-op when both protagonists are at `1.00x (Vanilla)`.
-    /// Works alongside our `CPedMetaPedScale::ApplyScale` post-hook to eliminate any rebuild flicker,
-    /// and yields cleanly via `ExternalLockGuard` whenever an external synced-scene mod (e.g. VISF
-    /// intimacy) locks `CPed` transform to `0.0` so watches/accessories never detach or float.
+    /// Per-frame (`g.every(0)`) scale keeper: O(1) no-op when both protagonists are at vanilla
+    /// height (`1.00x`), head (`100%`), and breast jiggle (`100%`). Keeps `TRACKED_PEDS` /
+    /// `skel_addr` registered for our real-time `CPed::SetMatrix`, `ApplyScale`, and `crSkeleton`
+    /// post-hooks, and respects `sliders.yield_scale_in_intimacy`.
     pub(crate) fn tick_live_heights(&mut self, g: &Game<'_>) {
         if !self.sliders.loaded {
             return;
         }
-        let d0 = match self.native_height_preview {
-            Some((0, pmult)) => pmult,
-            _ => self.sliders.leads[0].height(),
-        };
-        let d1 = match self.native_height_preview {
-            Some((1, pmult)) => pmult,
-            _ => self.sliders.leads[1].height(),
-        };
-        if height::is_vanilla(d0) && height::is_vanilla(d1) {
+        let s0 = self.effective_scales(0);
+        let s1 = self.effective_scales(1);
+        let active0 = !height::is_vanilla(s0.0)
+            || !height::is_vanilla_head(s0.1)
+            || !height::is_vanilla_jiggle(s0.2);
+        let active1 = !height::is_vanilla(s1.0)
+            || !height::is_vanilla_head(s1.1)
+            || !height::is_vanilla_jiggle(s1.2);
+        if !active0 && !active1 {
             return;
         }
         let now_ms = g.now_ms();
-        for (slot, desired) in [(0usize, d0), (1usize, d1)] {
-            if height::is_vanilla(desired) {
+        let allow_yield = self.sliders.yield_scale_in_intimacy;
+        for (slot, active, (desired, head_m, jig_m)) in [(0usize, active0, s0), (1usize, active1, s1)]
+        {
+            if !active {
                 continue;
             }
-            // Check player ped against `ExternalLockGuard` so we yield cleanly if VISF intimacy
-            // locks `CPed +0x5C/+0x6C` to exact `0.0` every frame.
-            let lead_model = if slot == 0 { LEAD_MAN } else { LEAD_WOMAN };
-            let target_model = self.lead_redirects[slot].unwrap_or(lead_model);
-            if let Ok(me) = g.player() {
-                if me.is_alive()
-                    && me
-                        .model()
-                        .ok()
-                        .is_some_and(|md| md == lead_model || md == target_model)
-                {
-                    let addr = me.entity().address();
-                    if let (Ok(p), Some((cur_xy, cur_z))) =
-                        (me.position(), height::read_live_encoded(addr))
+            if !allow_yield {
+                if self.height_lock_guards[slot].is_yielding() {
+                    self.height_lock_guards[slot].reset();
+                }
+                height::set_slot_yielding(slot, false);
+            } else if !height::is_vanilla(desired) {
+                // Check player ped against `ExternalLockGuard` so we yield cleanly if VISF intimacy
+                // locks `CPed +0x5C/+0x6C` to exact `0.0` every frame (only when toggle is ON).
+                let lead_model = if slot == 0 { LEAD_MAN } else { LEAD_WOMAN };
+                let target_model = self.lead_redirects[slot].unwrap_or(lead_model);
+                if let Ok(me) = g.player() {
+                    if me.is_alive()
+                        && me
+                            .model()
+                            .ok()
+                            .is_some_and(|md| md == lead_model || md == target_model)
                     {
-                        let nat = height::natural_scale_of(addr, Some(slot));
-                        let target_enc = height::encode_mat34v_scale(nat, desired);
-                        let hits = height::apply_scale_hits(slot);
-                        match self.height_lock_guards[slot].step(
-                            now_ms,
-                            addr,
-                            [p.x, p.y, p.z],
-                            cur_xy,
-                            cur_z,
-                            target_enc,
-                            hits,
-                        ) {
-                            height::SyncAction::EnteredYield => {
-                                height::set_slot_yielding(slot, true);
-                                let who = if slot == 0 { "Jason" } else { "Lucia" };
-                                viper::log!(
-                                    "height: external scene matrix lock detected on {who} — yielding cleanly to 1.00x until scene ends"
-                                );
-                                continue;
+                        let addr = me.entity().address();
+                        if let (Ok(p), Some((cur_xy, cur_z))) =
+                            (me.position(), height::read_live_encoded(addr))
+                        {
+                            let nat = height::natural_scale_of(addr, Some(slot));
+                            let target_enc = height::encode_mat34v_scale(nat, desired);
+                            let hits = height::apply_scale_hits(slot);
+                            match self.height_lock_guards[slot].step(
+                                now_ms,
+                                addr,
+                                [p.x, p.y, p.z],
+                                cur_xy,
+                                cur_z,
+                                target_enc,
+                                hits,
+                            ) {
+                                height::SyncAction::EnteredYield => {
+                                    height::set_slot_yielding(slot, true);
+                                    let who = if slot == 0 { "Jason" } else { "Lucia" };
+                                    viper::log!(
+                                        "height: external scene matrix lock detected on {who} — yielding cleanly to 1.00x until scene ends"
+                                    );
+                                    continue;
+                                }
+                                height::SyncAction::Yielding => {
+                                    continue;
+                                }
+                                height::SyncAction::ExitedYield => {
+                                    height::set_slot_yielding(slot, false);
+                                    let who = if slot == 0 { "Jason" } else { "Lucia" };
+                                    viper::log!(
+                                        "height: external scene ended on {who} — restoring saved height {desired:.2}x"
+                                    );
+                                }
+                                height::SyncAction::Apply => {}
                             }
-                            height::SyncAction::Yielding => {
-                                continue;
-                            }
-                            height::SyncAction::ExitedYield => {
-                                height::set_slot_yielding(slot, false);
-                                let who = if slot == 0 { "Jason" } else { "Lucia" };
-                                viper::log!(
-                                    "height: external scene ended on {who} — restoring saved height {desired:.2}x"
-                                );
-                            }
-                            height::SyncAction::Apply => {}
                         }
                     }
                 }
             }
-            let _ = self.apply_height_now(g, slot, desired, false);
+            let _ = self.apply_scales_now(g, slot, desired, head_m, jig_m, false);
         }
     }
 
-    /// Restores any non-vanilla scaled protagonist peds back to exact vanilla `Mat34V` scale on unload.
+    /// Restores any non-vanilla scaled protagonist peds back to exact vanilla scale on unload.
     pub(crate) fn restore_all_heights_to_vanilla(&mut self, g: &Game<'_>) {
         self.native_height_preview = None;
+        self.native_head_preview = None;
+        self.native_jiggle_preview = None;
         for slot in 0..2 {
-            if self.sliders.leads[slot].has_custom_height() || self.height_apply_logged[slot] {
-                let _ = self.apply_height_now(g, slot, height::VANILLA_SCALE, true);
+            if self.sliders.leads[slot].has_any_scale_override() || self.height_apply_logged[slot] {
+                let _ = self.apply_scales_now(
+                    g,
+                    slot,
+                    height::VANILLA_SCALE,
+                    height::VANILLA_SCALE,
+                    height::VANILLA_SCALE,
+                    true,
+                );
             }
         }
     }
@@ -5769,8 +5911,9 @@ impl Wardrobe {
         let cur = self.sliders.leads[slot].height();
         let val_text = height::format_scale(cur);
         let desc = format!(
-            "Current height for {who}: {val_text} (range 0.50x to 2.00x). Uses native Mat34V scaling — works cleanly alongside CBBE / bbc-mods, hair, clothes, and vehicles."
+            "Current height for {who}: {val_text} (range 0.50x to 2.00x). Locked across CPed::SetMatrix, ApplyScale, and crSkeleton::m_Parent for zero frame flicker alongside CBBE / bbc-mods."
         );
+        let yield_lbl = if self.sliders.yield_scale_in_intimacy { "ON" } else { "OFF" };
         let mut rows = alloc::vec![
             Row::action("Increase +0.05x").detail(val_text.clone()).description(desc.clone()),
             Row::action("Decrease -0.05x").detail(val_text.clone()).description(desc.clone()),
@@ -5783,6 +5926,9 @@ impl Wardrobe {
                 .description(format!(
                     "Resets {who}'s height back to exact vanilla natural scale (1.00x) and removes any saved height override."
                 )),
+            Row::action("Reset scale during intimacy")
+                .detail(yield_lbl)
+                .description("ON: temporarily yields Height & Head Scale to 1.00x during bbc-mods intimacy scenes so attached props stay aligned. OFF: keeps your custom Body & Head Scale even during intimacy scenes."),
         ];
         for &(val, label) in height::CLASSIC_PRESETS {
             let mut r = Row::action(label).description(format!("Set {who}'s height to {label}."));
@@ -5797,6 +5943,32 @@ impl Wardrobe {
     fn height_edit_event(&mut self, g: &Game<'_>, menu: &mut Menu, row: usize) {
         let slot = self.slider_slot(g);
         let who = if slot == 0 { "Jason" } else { "Lucia" };
+        if row == 7 {
+            let next_on = !self.sliders.yield_scale_in_intimacy;
+            self.sliders.yield_scale_in_intimacy = next_on;
+            self.sliders.sync_atomics();
+            if !next_on {
+                for sl in 0..2 {
+                    self.height_lock_guards[sl].reset();
+                    height::set_slot_yielding(sl, false);
+                }
+            }
+            self.write_sliders(g);
+            self.sync_native_wardrobe(g);
+            say(
+                g,
+                if next_on {
+                    "Reset scale during intimacy: ON (yields to 1.00x during intimacy)"
+                } else {
+                    "Reset scale during intimacy: OFF (keeps custom scale during intimacy)"
+                },
+            );
+            let updated = self.height_edit_page(g);
+            if let Some(p) = menu.page_mut() {
+                p.set_rows(updated.rows);
+            }
+            return;
+        }
         let cur = self.sliders.leads[slot].height();
         let next = match row {
             0 => height::step(cur, 0.05),
@@ -5806,7 +5978,7 @@ impl Wardrobe {
             4 => height::step(cur, 0.25),
             5 => height::step(cur, -0.25),
             6 => height::VANILLA_SCALE,
-            r if r >= 7 && r - 7 < height::CLASSIC_PRESETS.len() => height::CLASSIC_PRESETS[r - 7].0,
+            r if r >= 8 && r - 8 < height::CLASSIC_PRESETS.len() => height::CLASSIC_PRESETS[r - 8].0,
             _ => return,
         };
         self.native_height_preview = None;
@@ -5814,14 +5986,142 @@ impl Wardrobe {
         height::set_slot_yielding(slot, false);
         self.sliders.leads[slot].set_height(next);
         self.write_sliders(g);
-        let _ = self.apply_height_now(g, slot, next, true);
+        let (_, head_m, jig_m) = self.effective_scales(slot);
+        let _ = self.apply_scales_now(g, slot, next, head_m, jig_m, true);
         if height::is_vanilla(next) {
-            self.height_apply_logged[slot] = false;
+            if !self.sliders.leads[slot].has_any_scale_override() {
+                self.height_apply_logged[slot] = false;
+            }
             say(g, &format!("Restored {who}'s height to Vanilla (1.00x)"));
         } else {
             say(g, &format!("{who} height: {:.2}x", next));
         }
         let updated = self.height_edit_page(g);
+        if let Some(p) = menu.page_mut() {
+            p.set_rows(updated.rows);
+        }
+    }
+
+    fn head_scale_edit_page(&self, g: &Game<'_>) -> Page {
+        let slot = self.slider_slot(g);
+        let who = if slot == 0 { "Jason" } else { "Lucia" };
+        let cur = self.sliders.leads[slot].head_scale();
+        let val_text = height::format_head_scale(cur);
+        let desc = format!(
+            "Current head size for {who}: {val_text} (range 25% Pinhead to 300% Donkey Kong Mode). Scales SKEL_Head and all face/eye/hair descendants cleanly after CBBE / vi_body."
+        );
+        let mut rows = alloc::vec![
+            Row::action("Increase +10%").detail(val_text.clone()).description(desc.clone()),
+            Row::action("Decrease -10%").detail(val_text.clone()).description(desc.clone()),
+            Row::action("Increase +5% (fine)").detail(val_text.clone()).description(desc.clone()),
+            Row::action("Decrease -5% (fine)").detail(val_text.clone()).description(desc.clone()),
+            Row::action("Increase +25% (fast)").detail(val_text.clone()).description(desc.clone()),
+            Row::action("Decrease -25% (fast)").detail(val_text.clone()).description(desc.clone()),
+            Row::action("Restore Head Size to Vanilla (100%)")
+                .detail(if height::is_vanilla_head(cur) { String::from("Active") } else { val_text })
+                .description(format!(
+                    "Resets {who}'s head size back to exact Vanilla (100%) so it scales seamlessly with body height."
+                )),
+        ];
+        for &(val, label) in height::HEAD_CLASSIC_PRESETS {
+            let mut r = Row::action(label).description(format!("Set {who}'s head size to {label}."));
+            if (cur - val).abs() < 0.005 {
+                r = r.detail("Active");
+            }
+            rows.push(r);
+        }
+        page(HEAD_SCALE_EDIT, &format!("Head size scale: {who}"), rows)
+    }
+
+    fn head_scale_edit_event(&mut self, g: &Game<'_>, menu: &mut Menu, row: usize) {
+        let slot = self.slider_slot(g);
+        let who = if slot == 0 { "Jason" } else { "Lucia" };
+        let cur = self.sliders.leads[slot].head_scale();
+        let next = match row {
+            0 => height::step_head(cur, 0.10),
+            1 => height::step_head(cur, -0.10),
+            2 => height::step_head(cur, 0.05),
+            3 => height::step_head(cur, -0.05),
+            4 => height::step_head(cur, 0.25),
+            5 => height::step_head(cur, -0.25),
+            6 => height::VANILLA_SCALE,
+            r if r >= 7 && r - 7 < height::HEAD_CLASSIC_PRESETS.len() => height::HEAD_CLASSIC_PRESETS[r - 7].0,
+            _ => return,
+        };
+        self.native_head_preview = None;
+        self.sliders.leads[slot].set_head_scale(next);
+        self.write_sliders(g);
+        let (body_m, _, jig_m) = self.effective_scales(slot);
+        let _ = self.apply_scales_now(g, slot, body_m, next, jig_m, true);
+        if height::is_vanilla_head(next) {
+            if !self.sliders.leads[slot].has_any_scale_override() {
+                self.height_apply_logged[slot] = false;
+            }
+            say(g, &format!("Restored {who}'s head size to Vanilla (100%)"));
+        } else {
+            say(g, &format!("{who} head size: {}%", height::head_to_x100(next)));
+        }
+        let updated = self.head_scale_edit_page(g);
+        if let Some(p) = menu.page_mut() {
+            p.set_rows(updated.rows);
+        }
+    }
+
+    fn jiggle_edit_page(&self, g: &Game<'_>) -> Page {
+        let slot = self.slider_slot(g);
+        let who = if slot == 0 { "Jason" } else { "Lucia" };
+        let cur = self.sliders.leads[slot].breast_jiggle();
+        let val_text = height::format_jiggle_scale(cur);
+        let desc = format!(
+            "Current breast jiggle physics for {who}: {val_text} (range 0% Off to 250% Maximum; 100% = Vanilla). Scales live SEC_L/R_Full_Breast & SEC_L/R_Mid_Breast motion cleanly in both free roam and intimacy (100% CBBE / vi_body compatible)."
+        );
+        let mut rows = alloc::vec![
+            Row::action("Increase +25%").detail(val_text.clone()).description(desc.clone()),
+            Row::action("Decrease -25%").detail(val_text.clone()).description(desc.clone()),
+            Row::action("Restore Breast Jiggle to Vanilla (100%)")
+                .detail(if height::is_vanilla_jiggle(cur) { String::from("Active") } else { val_text })
+                .description(format!(
+                    "Resets {who}'s breast jiggle physics back to Vanilla (100%)."
+                )),
+        ];
+        for &(x100, label) in height::JIGGLE_PRESETS.iter().skip(1) {
+            let val = height::jiggle_from_x100(x100);
+            let mut r = Row::action(label).description(format!("Set {who}'s breast jiggle to {label}."));
+            if (cur - val).abs() < 0.005 {
+                r = r.detail("Active");
+            }
+            rows.push(r);
+        }
+        page(JIGGLE_EDIT, &format!("Breast jiggle: {who}"), rows)
+    }
+
+    fn jiggle_edit_event(&mut self, g: &Game<'_>, menu: &mut Menu, row: usize) {
+        let slot = self.slider_slot(g);
+        let who = if slot == 0 { "Jason" } else { "Lucia" };
+        let cur = self.sliders.leads[slot].breast_jiggle();
+        let next = match row {
+            0 => height::step_jiggle(cur, 0.25),
+            1 => height::step_jiggle(cur, -0.25),
+            2 => height::VANILLA_SCALE,
+            r if r >= 3 && r - 2 < height::JIGGLE_PRESETS.len() => {
+                height::jiggle_from_x100(height::JIGGLE_PRESETS[r - 2].0)
+            }
+            _ => return,
+        };
+        self.native_jiggle_preview = None;
+        self.sliders.leads[slot].set_breast_jiggle(next);
+        self.write_sliders(g);
+        let (body_m, head_m, _) = self.effective_scales(slot);
+        let _ = self.apply_scales_now(g, slot, body_m, head_m, next, true);
+        if height::is_vanilla_jiggle(next) {
+            if !self.sliders.leads[slot].has_any_scale_override() {
+                self.height_apply_logged[slot] = false;
+            }
+            say(g, &format!("Restored {who}'s breast jiggle to Vanilla (100%)"));
+        } else {
+            say(g, &format!("{who} breast jiggle: {}%", height::jiggle_to_x100(next)));
+        }
+        let updated = self.jiggle_edit_page(g);
         if let Some(p) = menu.page_mut() {
             p.set_rows(updated.rows);
         }
@@ -5869,12 +6169,14 @@ impl Wardrobe {
     }
 
     /// Collects browsable catalog pieces for a native Wardrobe category submenu, prioritizing
-    /// exact gender matches (`p.who == me_who`) before `Who::Anyone` and excluding CBBE-protected
+    /// exact gender matches (`p.who == me_who`) before `Who::Anyone`, tagging currently worn
+    /// clothing items with `[Worn]` (click again to take off!), and excluding CBBE-protected
     /// body meshes/morphs when CBBE compat is yielding.
     fn collect_native_pieces<F>(
         &self,
         me_who: Who,
         cbbe_yielding: bool,
+        worn_hashes: &BTreeSet<u32>,
         max_items: usize,
         mut predicate: F,
     ) -> Vec<wardrobe_native::NativeEntry>
@@ -5903,10 +6205,11 @@ impl Wardrobe {
         let mut out = Vec::with_capacity(max_items.min(exact.len() + shared.len()));
         for idx in exact.into_iter().chain(shared.into_iter()).take(max_items) {
             let p = &self.pieces[idx];
+            let worn_tag = if !p.body && worn_hashes.contains(&p.hash) { "[Worn] " } else { "" };
             let label = if p.variants.len() > 1 {
-                wardrobe_native::format_row_label("", &format!("{} ({} styles)", p.label, p.variants.len()))
+                wardrobe_native::format_row_label("", &format!("{worn_tag}{} ({} styles)", p.label, p.variants.len()))
             } else {
-                wardrobe_native::format_row_label("", &p.label)
+                wardrobe_native::format_row_label("", &format!("{worn_tag}{}", p.label))
             };
             out.push(wardrobe_native::NativeEntry::Piece {
                 label,
@@ -5918,8 +6221,9 @@ impl Wardrobe {
     }
 
     /// Rebuilds the browsable category submenus inside GTA VI's native safehouse wardrobe
-    /// `"Appearance Menu"` tab: Body & Genital Hair, Head Hair, Eyebrows/Lashes/Eyes, Makeup &
-    /// Nails, Tattoos/Piercings/Marks, Tops/Jackets/Bras, Bottoms/Dresses/Shoes, Saved Presets,
+    /// `"Appearance Menu"` tab: Worn Pieces (Remove), Body & Genital Hair, Height Scale,
+    /// Head Size Scale, Breast Jiggle Physics, Head Hair, Eyebrows/Lashes/Eyes, Makeup & Nails,
+    /// Tattoos/Piercings/Marks, Tops/Jackets/Bras, Bottoms/Dresses/Shoes, Saved Presets,
     /// CBBE-safe Favorites, NPC Outfits, and Worn Variants & Tools.
     pub(crate) fn sync_native_wardrobe(&mut self, g: &Game<'_>) {
         let mut categories: Vec<wardrobe_native::NativeCategory> = Vec::new();
@@ -5933,15 +6237,43 @@ impl Wardrobe {
         let me_who = self.me(g);
         let cbbe_yielding = self.sliders.cbbe_yielding();
         let cap = wardrobe_native::MAX_LEAVES_PER_CAT;
+        let worn_now: Vec<Item> = self.current(g).map(|(_, items)| items).unwrap_or_default();
+        let worn_hashes: BTreeSet<u32> = worn_now.iter().map(|i| i.hash).collect();
 
-        // 1. Body & Genital Hair (Shave All + individual browsable styles & colors!).
+        // 1. Worn Pieces (Remove): select any worn clothing/accessory item to take it off cleanly!
+        {
+            let mut entries = Vec::new();
+            for it in &worn_now {
+                if entries.len() >= cap - 1 {
+                    break;
+                }
+                if let Some(&pi) = self.by_hash.get(&it.hash) {
+                    let p = &self.pieces[pi];
+                    if !p.body {
+                        entries.push(wardrobe_native::NativeEntry::RemovePiece {
+                            label: wardrobe_native::format_row_label("Remove", &p.label),
+                            hash: it.hash,
+                        });
+                    }
+                }
+            }
+            entries.push(wardrobe_native::NativeEntry::StripAllClothing {
+                label: String::from("Strip All Clothing (Naked)"),
+            });
+            categories.push(wardrobe_native::NativeCategory {
+                label: String::from("Worn Pieces (Remove)"),
+                entries,
+            });
+        }
+
+        // 2. Body & Genital Hair (Shave All + individual browsable styles & colors!).
         {
             let mut entries = Vec::new();
             entries.push(wardrobe_native::NativeEntry::ShaveBodyHair {
                 label: String::from("Shave / Remove All Body & Genital Hair"),
             });
             if !self.pieces.is_empty() {
-                entries.extend(self.collect_native_pieces(me_who, false, cap - 1, |p| {
+                entries.extend(self.collect_native_pieces(me_who, false, &worn_hashes, cap - 1, |p| {
                     body_hair::is_body_hair_kind(p.kind_hash)
                 }));
             }
@@ -5951,24 +6283,62 @@ impl Wardrobe {
             });
         }
 
-        // 2. Height Scale (0.50x to 2.00x + Restore to Vanilla 1.00x; 100% CBBE-compatible!).
+        // 3. Height Scale (0.50x to 2.00x + Restore to Vanilla 1.00x + Intimacy yield toggle).
         {
-            let entries: Vec<wardrobe_native::NativeEntry> = height::WARDROBE_PRESETS
+            let mut entries: Vec<wardrobe_native::NativeEntry> = height::WARDROBE_PRESETS
                 .iter()
                 .map(|&(scale_x100, label)| wardrobe_native::NativeEntry::HeightScale {
                     label: String::from(label),
                     scale_x100,
                 })
                 .collect();
+            let yield_lbl = if self.sliders.yield_scale_in_intimacy {
+                "Reset Scale in Intimacy: ON (click to Keep)"
+            } else {
+                "Reset Scale in Intimacy: OFF (Keeping Scale)"
+            };
+            entries.push(wardrobe_native::NativeEntry::ToggleYieldIntimacy {
+                label: String::from(yield_lbl),
+            });
             categories.push(wardrobe_native::NativeCategory {
                 label: String::from("Height Scale"),
                 entries,
             });
         }
 
-        // 2. Head Hair & Colors (plus facial hair for male characters).
+        // 4. Head Size Scale (25% Pinhead .. 300% Donkey Kong Mode + Restore to Vanilla 100%).
+        {
+            let entries: Vec<wardrobe_native::NativeEntry> = height::HEAD_WARDROBE_PRESETS
+                .iter()
+                .map(|&(scale_x100, label)| wardrobe_native::NativeEntry::HeadScale {
+                    label: String::from(label),
+                    scale_x100,
+                })
+                .collect();
+            categories.push(wardrobe_native::NativeCategory {
+                label: String::from("Head Size Scale"),
+                entries,
+            });
+        }
+
+        // 5. Breast Jiggle Physics (0% Off .. 250% Max + Restore to Vanilla 100%).
+        {
+            let entries: Vec<wardrobe_native::NativeEntry> = height::JIGGLE_PRESETS
+                .iter()
+                .map(|&(scale_x100, label)| wardrobe_native::NativeEntry::BreastJiggle {
+                    label: String::from(label),
+                    scale_x100,
+                })
+                .collect();
+            categories.push(wardrobe_native::NativeCategory {
+                label: String::from("Breast Jiggle Physics"),
+                entries,
+            });
+        }
+
+        // 6. Head Hair & Colors (plus facial hair for male characters).
         if !self.pieces.is_empty() {
-            let entries = self.collect_native_pieces(me_who, cbbe_yielding, cap, |p| {
+            let entries = self.collect_native_pieces(me_who, cbbe_yielding, &worn_hashes, cap, |p| {
                 p.body
                     && !body_hair::is_body_hair_kind(p.kind_hash)
                     && (p.kind.starts_with("Hair / Head hair")
@@ -5985,9 +6355,9 @@ impl Wardrobe {
             }
         }
 
-        // 3. Eyebrows, Lashes & Eyes (100% CBBE-safe!).
+        // 7. Eyebrows, Lashes & Eyes (100% CBBE-safe!).
         if !self.pieces.is_empty() {
-            let entries = self.collect_native_pieces(me_who, cbbe_yielding, cap, |p| {
+            let entries = self.collect_native_pieces(me_who, cbbe_yielding, &worn_hashes, cap, |p| {
                 p.body
                     && (p.kind.starts_with("Hair / Eyebrows")
                         || p.kind.starts_with("Hair / Eyelashes")
@@ -6003,9 +6373,9 @@ impl Wardrobe {
             }
         }
 
-        // 4. Makeup & Nails (100% CBBE-safe!).
+        // 8. Makeup & Nails (100% CBBE-safe!).
         if !self.pieces.is_empty() {
-            let entries = self.collect_native_pieces(me_who, cbbe_yielding, cap, |p| {
+            let entries = self.collect_native_pieces(me_who, cbbe_yielding, &worn_hashes, cap, |p| {
                 p.slot == Slot::Nails
                     || p.kind.starts_with("Makeup")
                     || p.kind.starts_with("Nails")
@@ -6019,9 +6389,9 @@ impl Wardrobe {
             }
         }
 
-        // 5. Tattoos, Piercings & Marks (100% CBBE-safe!).
+        // 9. Tattoos, Piercings & Marks (100% CBBE-safe!).
         if !self.pieces.is_empty() {
-            let entries = self.collect_native_pieces(me_who, cbbe_yielding, cap, |p| {
+            let entries = self.collect_native_pieces(me_who, cbbe_yielding, &worn_hashes, cap, |p| {
                 p.slot == Slot::Piercing
                     || p.kind.starts_with("Tattoos")
                     || p.kind.starts_with("Piercings")
@@ -6036,16 +6406,16 @@ impl Wardrobe {
             }
         }
 
-        // 6. Tops, Jackets & Bras (named clothing first, then extra NPC pieces).
+        // 10. Tops, Jackets & Bras (named clothing first, then extra NPC pieces; click worn item to remove!).
         if !self.pieces.is_empty() {
-            let mut entries = self.collect_native_pieces(me_who, cbbe_yielding, cap, |p| {
+            let mut entries = self.collect_native_pieces(me_who, cbbe_yielding, &worn_hashes, cap, |p| {
                 !p.body
                     && !p.raw.is_empty()
                     && matches!(p.slot, Slot::Top | Slot::Jacket | Slot::BaseTop | Slot::Bra)
             });
             if entries.len() < cap {
                 let rem = cap - entries.len();
-                entries.extend(self.collect_native_pieces(me_who, cbbe_yielding, rem, |p| {
+                entries.extend(self.collect_native_pieces(me_who, cbbe_yielding, &worn_hashes, rem, |p| {
                     !p.body
                         && p.raw.is_empty()
                         && matches!(p.slot, Slot::Top | Slot::Jacket | Slot::BaseTop | Slot::Bra)
@@ -6059,9 +6429,9 @@ impl Wardrobe {
             }
         }
 
-        // 7. Bottoms, Dresses & Shoes (including underwear, tights/stockings/socks, and footwear).
+        // 11. Bottoms, Dresses & Shoes (click worn item to remove!).
         if !self.pieces.is_empty() {
-            let mut entries = self.collect_native_pieces(me_who, cbbe_yielding, cap, |p| {
+            let mut entries = self.collect_native_pieces(me_who, cbbe_yielding, &worn_hashes, cap, |p| {
                 !p.body
                     && !p.raw.is_empty()
                     && matches!(
@@ -6071,7 +6441,7 @@ impl Wardrobe {
             });
             if entries.len() < cap {
                 let rem = cap - entries.len();
-                entries.extend(self.collect_native_pieces(me_who, cbbe_yielding, rem, |p| {
+                entries.extend(self.collect_native_pieces(me_who, cbbe_yielding, &worn_hashes, rem, |p| {
                     !p.body
                         && p.raw.is_empty()
                         && matches!(
@@ -6365,6 +6735,10 @@ impl Wardrobe {
         if now.len() <= 1 {
             return;
         }
+        if wardrobe_native::take_external_commit() {
+            self.native_committed = None;
+            self.native_preview_base = None;
+        }
         if let Some((comm_model, committed)) = self.native_committed.take() {
             if comm_model == model.hash() && !committed.is_empty() {
                 let mut a: Vec<(u32, u32)> = now.iter().map(|i| (i.hash, i.variant)).collect();
@@ -6409,8 +6783,10 @@ impl Wardrobe {
         }
     }
 
-    /// Equips or previews a single item (`item`) onto `base` (replacing conflicting slots cleanly,
-    /// cycling variants if `commit && already_worn`, and applying CBBE compat filtering).
+    /// Equips, toggles off, or previews a single item (`item`) onto `base`.
+    /// - For clothing items (`!p.body`): clicking an already-worn piece (`commit`) **removes** it
+    ///   cleanly (use `Worn Variants & Tools` to cycle color/style variants).
+    /// - For body/hair items (`p.body`): clicking an already-worn multi-variant item cycles its style.
     fn apply_native_single_item(
         &mut self,
         g: &Game<'_>,
@@ -6425,7 +6801,27 @@ impl Wardrobe {
             .and_then(|p| p.model().ok())
             .map(|m| m.hash())
             .unwrap_or(0);
-        // When explicitly selecting a piece already worn with multiple variants, cycle to its next variant!
+        let is_body_piece = self
+            .by_hash
+            .get(&item.hash)
+            .is_some_and(|&pi| self.pieces[pi].body);
+        let already_worn = base.iter().any(|it| it.hash == item.hash);
+
+        // Selecting an already-worn clothing/accessory piece takes it off cleanly!
+        if commit && !is_body_piece && already_worn {
+            let items: Vec<Item> = base.iter().copied().filter(|old| old.hash != item.hash).collect();
+            let filtered = self.apply_cbbe_compat_filter(base, items);
+            let clean_lbl = label.strip_prefix("[Worn] ").unwrap_or(label);
+            let what = format!("Wardrobe: removed {clean_lbl}");
+            self.native_preview_base = Some((who, filtered.clone()));
+            if model != 0 {
+                self.native_committed = Some((model, filtered.clone()));
+            }
+            let _ = self.change(g, who, base, filtered, what);
+            return;
+        }
+
+        // For body/hair pieces with multiple variants, selecting again cycles its style/color.
         let mut style_suffix = String::new();
         if commit {
             if let Some(cur_item) = base.iter().find(|it| it.hash == item.hash) {
@@ -6461,7 +6857,8 @@ impl Wardrobe {
         }
         items.push(item);
         let filtered = self.apply_cbbe_compat_filter(base, items);
-        let what = format!("Wardrobe: {label}{style_suffix}");
+        let clean_lbl = label.strip_prefix("[Worn] ").unwrap_or(label);
+        let what = format!("Wardrobe: {clean_lbl}{style_suffix}");
         if commit {
             self.native_preview_base = Some((who, filtered.clone()));
             if model != 0 {
@@ -6475,6 +6872,10 @@ impl Wardrobe {
 
     /// Executes pending commands posted by `wardrobe_native` safely on VIper's script thread.
     pub(crate) fn tick_native_wardrobe(&mut self, g: &Game<'_>) {
+        if wardrobe_native::take_external_commit() {
+            self.native_committed = None;
+            self.native_preview_base = None;
+        }
         while let Some(cmd) = wardrobe_native::poll_command(g.now_ms()) {
             if self.menu_open || self.npc_swapping {
                 return;
@@ -6484,9 +6885,11 @@ impl Wardrobe {
                     self.native_preview_base = None;
                     self.native_committed = None;
                     self.native_height_preview = None;
+                    self.native_head_preview = None;
+                    self.native_jiggle_preview = None;
                     let _ = self.load(g);
                     self.sync_native_wardrobe(g);
-                    // Sync saved shaved/custom body & genital hair + custom height ONCE onto both
+                    // Sync saved shaved/custom body & genital hair + custom scales ONCE onto both
                     // `player_ped` and the newly spawned Wardrobe preview/clone ped.
                     let this1 = self.this.clone();
                     g.after(350, move |g| {
@@ -6511,9 +6914,21 @@ impl Wardrobe {
                 }
                 wardrobe_native::PendingCommand::WardrobeExited => {
                     self.native_preview_base = None;
+                    let mut restore_slots = [false; 2];
                     if let Some((slot, _)) = self.native_height_preview.take() {
-                        let saved = self.sliders.leads[slot].height();
-                        let _ = self.apply_height_now(g, slot, saved, true);
+                        restore_slots[slot.min(1)] = true;
+                    }
+                    if let Some((slot, _)) = self.native_head_preview.take() {
+                        restore_slots[slot.min(1)] = true;
+                    }
+                    if let Some((slot, _)) = self.native_jiggle_preview.take() {
+                        restore_slots[slot.min(1)] = true;
+                    }
+                    for slot in 0..2 {
+                        if restore_slots[slot] {
+                            let (h, head, jig) = self.effective_scales(slot);
+                            let _ = self.apply_scales_now(g, slot, h, head, jig, true);
+                        }
                     }
                     self.hair_guard.reset();
                     let this = self.this.clone();
@@ -6528,9 +6943,21 @@ impl Wardrobe {
                     });
                 }
                 wardrobe_native::PendingCommand::RestorePreview => {
+                    let mut restore_slots = [false; 2];
                     if let Some((slot, _)) = self.native_height_preview.take() {
-                        let saved = self.sliders.leads[slot].height();
-                        let _ = self.apply_height_now(g, slot, saved, true);
+                        restore_slots[slot.min(1)] = true;
+                    }
+                    if let Some((slot, _)) = self.native_head_preview.take() {
+                        restore_slots[slot.min(1)] = true;
+                    }
+                    if let Some((slot, _)) = self.native_jiggle_preview.take() {
+                        restore_slots[slot.min(1)] = true;
+                    }
+                    for slot in 0..2 {
+                        if restore_slots[slot] {
+                            let (h, head, jig) = self.effective_scales(slot);
+                            let _ = self.apply_scales_now(g, slot, h, head, jig, true);
+                        }
                     }
                     if let Some((who, base)) = self.native_preview_base.take() {
                         let cur = g
@@ -6566,31 +6993,120 @@ impl Wardrobe {
                     if !commit && !entry.preview_on_hover() {
                         continue;
                     }
-                    // HeightScale operates purely on native `Mat34V` `+0x5C`/`+0x6C` with zero
-                    // outfit rebuild — handle before capturing `native_preview_base` so hovering
-                    // or backing out of `Height Scale` never triggers an unnecessary outfit reset!
-                    if let wardrobe_native::NativeEntry::HeightScale { scale_x100, .. } = entry {
-                        let slot = self.slider_slot(g);
-                        let mult = height::from_x100(scale_x100);
-                        self.height_lock_guards[slot].reset();
-                        height::set_slot_yielding(slot, false);
-                        if commit {
-                            self.native_height_preview = None;
-                            self.sliders.leads[slot].set_height(mult);
-                            self.write_sliders(g);
-                            let _ = self.apply_height_now(g, slot, mult, true);
-                            let who_name = if slot == 0 { "Jason" } else { "Lucia" };
-                            if height::is_vanilla(mult) {
-                                self.height_apply_logged[slot] = false;
-                                say(g, &format!("Wardrobe: restored {who_name}'s height to Vanilla (1.00x)"));
+                    // HeightScale / HeadScale / BreastJiggle / ToggleYieldIntimacy operate with
+                    // ZERO outfit rebuild — handle before capturing `native_preview_base`!
+                    match &entry {
+                        wardrobe_native::NativeEntry::HeightScale { scale_x100, .. } => {
+                            let slot = self.slider_slot(g);
+                            let mult = height::from_x100(*scale_x100);
+                            self.height_lock_guards[slot].reset();
+                            height::set_slot_yielding(slot, false);
+                            let (_, head_m, jig_m) = self.effective_scales(slot);
+                            if commit {
+                                self.native_height_preview = None;
+                                self.sliders.leads[slot].set_height(mult);
+                                self.write_sliders(g);
+                                let _ = self.apply_scales_now(g, slot, mult, head_m, jig_m, true);
+                                let who_name = if slot == 0 { "Jason" } else { "Lucia" };
+                                if height::is_vanilla(mult) {
+                                    if !self.sliders.leads[slot].has_any_scale_override() {
+                                        self.height_apply_logged[slot] = false;
+                                    }
+                                    say(g, &format!("Wardrobe: restored {who_name}'s height to Vanilla (1.00x)"));
+                                } else {
+                                    say(g, &format!("Wardrobe: {who_name} height set to {mult:.2}x"));
+                                }
                             } else {
-                                say(g, &format!("Wardrobe: {who_name} height set to {mult:.2}x"));
+                                self.native_height_preview = Some((slot, mult));
+                                let _ = self.apply_scales_now(g, slot, mult, head_m, jig_m, true);
                             }
-                        } else {
-                            self.native_height_preview = Some((slot, mult));
-                            let _ = self.apply_height_now(g, slot, mult, true);
+                            continue;
                         }
-                        continue;
+                        wardrobe_native::NativeEntry::HeadScale { scale_x100, .. } => {
+                            let slot = self.slider_slot(g);
+                            let hmult = height::head_from_x100(*scale_x100);
+                            let (body_m, _, jig_m) = self.effective_scales(slot);
+                            if commit {
+                                self.native_head_preview = None;
+                                self.sliders.leads[slot].set_head_scale(hmult);
+                                self.write_sliders(g);
+                                let _ = self.apply_scales_now(g, slot, body_m, hmult, jig_m, true);
+                                let who_name = if slot == 0 { "Jason" } else { "Lucia" };
+                                if height::is_vanilla_head(hmult) {
+                                    if !self.sliders.leads[slot].has_any_scale_override() {
+                                        self.height_apply_logged[slot] = false;
+                                    }
+                                    say(g, &format!("Wardrobe: restored {who_name}'s head size to Vanilla (100%)"));
+                                } else {
+                                    say(
+                                        g,
+                                        &format!(
+                                            "Wardrobe: {who_name} head size set to {}%",
+                                            height::head_to_x100(hmult)
+                                        ),
+                                    );
+                                }
+                            } else {
+                                self.native_head_preview = Some((slot, hmult));
+                                let _ = self.apply_scales_now(g, slot, body_m, hmult, jig_m, true);
+                            }
+                            continue;
+                        }
+                        wardrobe_native::NativeEntry::BreastJiggle { scale_x100, .. } => {
+                            let slot = self.slider_slot(g);
+                            let jmult = height::jiggle_from_x100(*scale_x100);
+                            let (body_m, head_m, _) = self.effective_scales(slot);
+                            if commit {
+                                self.native_jiggle_preview = None;
+                                self.sliders.leads[slot].set_breast_jiggle(jmult);
+                                self.write_sliders(g);
+                                let _ = self.apply_scales_now(g, slot, body_m, head_m, jmult, true);
+                                let who_name = if slot == 0 { "Jason" } else { "Lucia" };
+                                if height::is_vanilla_jiggle(jmult) {
+                                    if !self.sliders.leads[slot].has_any_scale_override() {
+                                        self.height_apply_logged[slot] = false;
+                                    }
+                                    say(g, &format!("Wardrobe: restored {who_name}'s breast jiggle to Vanilla (100%)"));
+                                } else {
+                                    say(
+                                        g,
+                                        &format!(
+                                            "Wardrobe: {who_name} breast jiggle set to {}%",
+                                            height::jiggle_to_x100(jmult)
+                                        ),
+                                    );
+                                }
+                            } else {
+                                self.native_jiggle_preview = Some((slot, jmult));
+                                let _ = self.apply_scales_now(g, slot, body_m, head_m, jmult, true);
+                            }
+                            continue;
+                        }
+                        wardrobe_native::NativeEntry::ToggleYieldIntimacy { .. } => {
+                            if commit {
+                                let next_on = !self.sliders.yield_scale_in_intimacy;
+                                self.sliders.yield_scale_in_intimacy = next_on;
+                                self.sliders.sync_atomics();
+                                if !next_on {
+                                    for sl in 0..2 {
+                                        self.height_lock_guards[sl].reset();
+                                        height::set_slot_yielding(sl, false);
+                                    }
+                                }
+                                self.write_sliders(g);
+                                self.sync_native_wardrobe(g);
+                                say(
+                                    g,
+                                    if next_on {
+                                        "Wardrobe: Reset scale during intimacy ON"
+                                    } else {
+                                        "Wardrobe: Reset scale during intimacy OFF (keeps custom scale)"
+                                    },
+                                );
+                            }
+                            continue;
+                        }
+                        _ => {}
                     }
                     let _ = self.load(g);
                     // Capture clean preview base ONCE on first hover so scrolling across items
@@ -6616,6 +7132,45 @@ impl Wardrobe {
                         .unwrap_or(0);
 
                     match entry {
+                        wardrobe_native::NativeEntry::RemovePiece { label, hash } => {
+                            if commit {
+                                let items: Vec<Item> =
+                                    base.iter().copied().filter(|old| old.hash != hash).collect();
+                                let filtered = self.apply_cbbe_compat_filter(&base, items);
+                                let clean = label.strip_prefix("Remove: ").unwrap_or(&label);
+                                let what = format!("Wardrobe: removed {clean}");
+                                self.native_preview_base = Some((who, filtered.clone()));
+                                if model != 0 {
+                                    self.native_committed = Some((model, filtered.clone()));
+                                }
+                                let _ = self.change(g, who, &base, filtered, what);
+                            }
+                        }
+                        wardrobe_native::NativeEntry::StripAllClothing { .. } => {
+                            if commit {
+                                let items: Vec<Item> = base
+                                    .iter()
+                                    .copied()
+                                    .filter(|old| {
+                                        self.by_hash
+                                            .get(&old.hash)
+                                            .is_none_or(|&pi| self.pieces[pi].body)
+                                    })
+                                    .collect();
+                                let filtered = self.apply_cbbe_compat_filter(&base, items);
+                                self.native_preview_base = Some((who, filtered.clone()));
+                                if model != 0 {
+                                    self.native_committed = Some((model, filtered.clone()));
+                                }
+                                let _ = self.change(
+                                    g,
+                                    who,
+                                    &base,
+                                    filtered,
+                                    String::from("Wardrobe: stripped all clothing"),
+                                );
+                            }
+                        }
                         wardrobe_native::NativeEntry::ClearBodyShapeMorphs { .. } => {
                             if commit {
                                 self.clear_body_shape_morphs(g);
@@ -6718,7 +7273,10 @@ impl Wardrobe {
                                 }
                             }
                         }
-                        wardrobe_native::NativeEntry::HeightScale { .. } => {}
+                        wardrobe_native::NativeEntry::HeightScale { .. }
+                        | wardrobe_native::NativeEntry::HeadScale { .. }
+                        | wardrobe_native::NativeEntry::BreastJiggle { .. }
+                        | wardrobe_native::NativeEntry::ToggleYieldIntimacy { .. } => {}
                         wardrobe_native::NativeEntry::RestoreOriginal { .. } => {
                             if commit {
                                 self.native_preview_base = None;
@@ -6797,6 +7355,8 @@ impl MenuHandler for Wardrobe {
             }
             Event::Selected { page: SLIDER_EDIT, row } => self.slider_edit_event(g, menu, row),
             Event::Selected { page: HEIGHT_EDIT, row } => self.height_edit_event(g, menu, row),
+            Event::Selected { page: HEAD_SCALE_EDIT, row } => self.head_scale_edit_event(g, menu, row),
+            Event::Selected { page: JIGGLE_EDIT, row } => self.jiggle_edit_event(g, menu, row),
             Event::Selected { page: at, row } if (CUSTOM..CUSTOM_END).contains(&at) => {
                 self.custom_event(g, menu, (at - CUSTOM) as usize, row)?;
             }
@@ -7866,7 +8426,7 @@ FC5DB08D||clothes
 
         w.pieces = vec![p_shared, p_woman, p_man, p_morph];
 
-        let list = w.collect_native_pieces(Who::Woman, true, 16, |_| true);
+        let list = w.collect_native_pieces(Who::Woman, true, &BTreeSet::new(), 16, |_| true);
         // Exact-gender woman piece MUST come before Who::Anyone; man piece & CBBE morph excluded!
         assert_eq!(list.len(), 2);
         match &list[0] {
