@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.1.22-beta.10
+
+- **Fixed Native Safehouse Wardrobe Routing Hijack When Coexisting With `bbc-mods` (`Mandy and Vicki` / `Body Studio`) & Across Save Reloads**:
+  - Diagnosed why putting on an item from `Mandy and Vicki` and then equipping a piece under `Appearance Menu` caused every option (even `Height Scale`!) to open GTA VI's native item/store interface (and persist across save reloads):
+    1. Background `GET_CATALOG_SUBCATEGORIES(count == 2)` catalog refreshes triggered immediately after equipping a piece of clothing were unconditionally clearing `ACTIVE_CAT`, causing subsequent leaf clicks to leak through to GTA VI's borrowed `ItemRef` store screen.
+    2. Entering a native subcategory left `TAB_BAR_VISIBLE` stuck `false` on Back without a tab switch, and `ACTIVE_CAT` drill-down was gated on `ON_AM_TAB == true` — so any tab/cache desync or save reload prevented `EV_ITEM_SELECTED` from being swallowed.
+  - Added Scaleform live text-lookup self-healing (`hook_text_lookup` observing live rendered `0xA99E_3010..` category & `0xA99E_3100..` leaf hashes), preserved `ACTIVE_CAT` across non-Back background catalog refreshes, added a 200 ms category-entry debounce + unconditional Select swallowing inside every Appearance Menu leaf submenu, re-spliced tab visibility after chained external hooks, and wired clean Wardrobe session reset on save reloads / character switches.
+- **Faster Post-Intimacy Anti-Reset Anchor Protection + Lucia-Scoped `req_add` Shave Guard**:
+  - Reduced the post-scripted-camera settle delay on an already-settled live player ped from `4.5s` to `750ms` (keeping `4.5s` for save loads/cutscenes/switches) and ranked always-resident base accessories first in `catalog_anchor_fallback`, so `Keep anchor accessory (anti-reset)` protects a naked Lucia right after `bbc-mods` Intimacy before walking out of a motel/interior doorway.
+  - Scoped `hook_req_add` (`0x1058_A252` pubic hair shave guard) strictly to Lucia player sessions so it never filters while playing as Jason.
+
 ## v0.1.22-beta.9
 
 - **Native Ped Height Slider (`0.50x` to `2.00x` + `Restore Height to Vanilla (1.00x)`)**:

@@ -23,8 +23,12 @@ const PINS: &str = "preset_pins.txt";
 /// Persisted preset application options (e.g. `clothing_only`).
 const OPTIONS: &str = "preset_options.txt";
 /// How long a player ped must stay continuously alive and settled (out of loading,
-/// cutscenes, scripted cameras, and autosaves) before auto-presets may fire.
+/// cutscenes, and autosaves) before auto-presets may fire.
 const PIN_SETTLE_MS: u64 = 4_500;
+/// Shorter settle window after a temporary scripted camera (e.g. `bbc-mods` Intimacy scene) ends
+/// on the SAME already-settled live player ped so anti-reset anchor protection engages before the
+/// player walks out of an interior/motel lobby naked.
+const CAMERA_SETTLE_MS: u64 = 750;
 pub const KEY_COUNT: usize = 5;
 /// Keeps a folder without presets.
 const FOLDER: &str = "_folder.txt";
@@ -1564,22 +1568,30 @@ impl Wardrobe {
                 && p.z.is_finite()
                 && (p.x != 0.0 || p.y != 0.0 || p.z != 0.0)
         });
-        if !pos_ok
-            || g.cutscene_active()
-            || g.cameras_rendering()
-            || viper::stats::is_saving(g)
-        {
+        let now = g.now_ms();
+        if !pos_ok || g.cutscene_active() || viper::stats::is_saving(g) {
             self.pin_seen_who = None;
             self.pin_seen_since = 0;
             return;
         }
+        if g.cameras_rendering() {
+            // Keep `pin_seen_who` for an already-settled live ped across temporary scripted cameras
+            // (e.g. `bbc-mods` Intimacy), applying a brief `CAMERA_SETTLE_MS` post-camera settle
+            // instead of a full 4.5s blind window so anti-reset anchor protection engages before
+            // the player steps out of a motel/interior doorway naked.
+            if self.pin_seen_who == Some(who) {
+                self.pin_seen_since = now.saturating_sub(PIN_SETTLE_MS.saturating_sub(CAMERA_SETTLE_MS));
+            }
+            return;
+        }
 
-        let now = g.now_ms();
         if self.pin_seen_who != Some(who) {
             if self.pin_seen_who.is_some() {
-                // Another character (or the same one after a save load): pins & hair restore apply again.
+                // Another character (or the same one after a save load): reset Wardrobe session
+                // state so zero stale navigation flags leak across saves, and re-arm pins/hair.
                 self.pin_paused_for = [None, None];
                 self.hair_guard.reset();
+                crate::wardrobe_native::reset_session_state();
             }
             self.pin_seen_who = Some(who);
             self.pin_seen_since = now;
@@ -1633,6 +1645,8 @@ impl Wardrobe {
             return;
         }
         let Ok(model) = me.model() else { return };
+        let is_lucia_active = model == LEAD_WOMAN || self.lead_redirects[1] == Some(model);
+        crate::wardrobe_native::set_player_is_lucia(is_lucia_active);
         let Some(slot) = self.active_lead_slot(model) else {
             let _ = self.try_restore_body_hair(g, &me, model, false);
             return;

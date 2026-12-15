@@ -4190,7 +4190,7 @@ impl Wardrobe {
         } else {
             None
         };
-        let mut best: Option<(u8, u8, Item)> = None;
+        let mut best: Option<(u8, u8, u8, Item)> = None;
         for p in &self.pieces {
             let Some(prio) = anchor::anchor_priority(p.kind_hash, bbc_safe_only) else { continue };
             if prio > 5 {
@@ -4206,14 +4206,16 @@ impl Wardrobe {
             if refused.contains(&item) {
                 continue;
             }
-            // Prefer gender-matched pieces over `Who::Anyone` and lower priority first.
+            // Prefer always-resident native base accessories (`source_of == None`) first so
+            // anti-reset anchors apply immediately without streaming NPC sets, then priority & gender.
+            let resident_rank = if self.source_of(p.hash).is_none() { 0 } else { 1 };
             let who_rank = if want_who.is_some_and(|w| p.who == w) { 0 } else { 1 };
-            let cand = (prio, who_rank, item);
-            if best.is_none_or(|b| (cand.0, cand.1, cand.2.hash) < (b.0, b.1, b.2.hash)) {
+            let cand = (resident_rank, prio, who_rank, item);
+            if best.is_none_or(|b| (cand.0, cand.1, cand.2, cand.3.hash) < (b.0, b.1, b.2, b.3.hash)) {
                 best = Some(cand);
             }
         }
-        best.map(|(_, _, it)| it)
+        best.map(|(_, _, _, it)| it)
     }
 
     /// Ensures `target` carries at least 1 tiny wearable anti-reset accessory when

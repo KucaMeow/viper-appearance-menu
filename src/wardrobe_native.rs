@@ -86,6 +86,20 @@ pub const fn leaf_hash(cat_idx: usize, item_idx: usize) -> u32 {
     TXT_LEAF_BASE + (cat_idx * MAX_LEAVES_PER_CAT + item_idx) as u32
 }
 
+/// Decodes a leaf `CatalogNode` / `CTheText` hash back to `(cat_idx, item_idx)`.
+#[inline]
+pub const fn decode_leaf_hash(hash: u32) -> Option<(usize, usize)> {
+    if hash >= TXT_LEAF_BASE {
+        let off = (hash - TXT_LEAF_BASE) as usize;
+        let cat = off / MAX_LEAVES_PER_CAT;
+        let idx = off % MAX_LEAVES_PER_CAT;
+        if cat < MAX_CATS && idx < MAX_LEAVES_PER_CAT {
+            return Some((cat, idx));
+        }
+    }
+    None
+}
+
 #[inline]
 const fn pack_idx(cat: u32, idx: u32) -> u32 {
     ((cat & 0xFFFF) << 16) | (idx & 0xFFFF)
@@ -283,10 +297,11 @@ static PENDING_IDX: AtomicU32 = AtomicU32::new(0);
 static PENDING_AT_MS: AtomicU64 = AtomicU64::new(0);
 static HAS_PENDING: AtomicBool = AtomicBool::new(false);
 
-// Wardrobe UI state tracked across `hook_cat_subcats` and `hook_ui_push_event`.
+// Wardrobe UI state tracked across `hook_cat_subcats`, `hook_ui_push_event`, and `hook_text_lookup`.
 static IN_WARDROBE: AtomicBool = AtomicBool::new(false);
 static ON_AM_TAB: AtomicBool = AtomicBool::new(false);
 static ACTIVE_CAT: AtomicU32 = AtomicU32::new(u32::MAX);
+static PENDING_DRILL_CAT: AtomicU32 = AtomicU32::new(u32::MAX);
 static TAB_BAR_VISIBLE: AtomicBool = AtomicBool::new(true);
 static PREVIEW_DIRTY: AtomicBool = AtomicBool::new(false);
 static FOCUSED_IDX: AtomicU32 = AtomicU32::new(0);
@@ -298,14 +313,25 @@ static AM_TAB_NODE_PTR: AtomicUsize = AtomicUsize::new(0);
 static TREE_INJECTED: AtomicBool = AtomicBool::new(false);
 static LAST_TAB_SWITCH_MS: AtomicU64 = AtomicU64::new(0);
 static LAST_SELECT_MS: AtomicU64 = AtomicU64::new(0);
+static LAST_ANY_SELECT_MS: AtomicU64 = AtomicU64::new(0);
 static LAST_CAT_SELECT_MS: AtomicU64 = AtomicU64::new(0);
+static LAST_BACK_MS: AtomicU64 = AtomicU64::new(0);
+static ENTERED_CAT_AT_MS: AtomicU64 = AtomicU64::new(0);
+// Scaleform live text-render ground truth (self-heals `ON_AM_TAB` / `ACTIVE_CAT` across cached
+// submenus, external mod tab shifts, and save reloads).
+static LAST_LEAF_RENDER_CAT: AtomicU32 = AtomicU32::new(u32::MAX);
+static LAST_LEAF_RENDER_MS: AtomicU64 = AtomicU64::new(0);
+static LAST_CAT_RENDER_HASH: AtomicU32 = AtomicU32::new(0);
+static LAST_CAT_RENDER_MS: AtomicU64 = AtomicU64::new(0);
 
-/// When `true` (Lucia's `KIND_BODY_HAIR` is persisted as `Removed` and `persist_body_hair` is On),
-/// `hook_req_add` (`0x141D8E120`) cleanly skips adding `ITEM_FR1_PUBIC_HAIR` (`0x1058_A252`),
-/// preventing `bbc-mods` (`wardrobe_naked` / `undress` / `intimacy`), GTA VI's Wardrobe mirror
-/// clone builder, and other mods from re-applying pubic hair onto a shaved Lucia.
+/// When `true` (Lucia's `KIND_BODY_HAIR` is persisted as `Removed`, `persist_body_hair` is On,
+/// and the active player is on Lucia's model), `hook_req_add` (`0x141D8E120`) cleanly skips adding
+/// `ITEM_FR1_PUBIC_HAIR` (`0x1058_A252`), preventing `bbc-mods` (`wardrobe_naked` / `undress` /
+/// `intimacy`), GTA VI's Wardrobe mirror clone builder, and other mods from re-applying pubic hair
+/// onto a shaved Lucia.
 pub const ITEM_FR1_PUBIC_HAIR: u32 = 0x1058_A252;
 static SHAVE_BLOCK_FR1_PUBIC: AtomicBool = AtomicBool::new(false);
+static PLAYER_IS_LUCIA: AtomicBool = AtomicBool::new(true);
 static REQ_ADD_INSTALLED: AtomicBool = AtomicBool::new(false);
 static REQ_ADD_BLOCKED_COUNT: AtomicU32 = AtomicU32::new(0);
 
@@ -314,10 +340,41 @@ pub fn set_shave_block_fr1_pubic(block: bool) {
     SHAVE_BLOCK_FR1_PUBIC.store(block, Ordering::Release);
 }
 
+/// Tracks whether the active player is currently on Lucia's model so `hook_req_add` never filters
+/// `0x1058_A252` while playing as Jason.
+pub fn set_player_is_lucia(is_lucia: bool) {
+    PLAYER_IS_LUCIA.store(is_lucia, Ordering::Release);
+}
+
 /// Pure helper deciding whether `req_add` should drop `piece_hash`.
 #[inline]
 pub fn should_block_req_add(piece_hash: u32) -> bool {
-    piece_hash == ITEM_FR1_PUBIC_HAIR && SHAVE_BLOCK_FR1_PUBIC.load(Ordering::Acquire)
+    piece_hash == ITEM_FR1_PUBIC_HAIR
+        && SHAVE_BLOCK_FR1_PUBIC.load(Ordering::Acquire)
+        && PLAYER_IS_LUCIA.load(Ordering::Acquire)
+}
+
+/// Clears transient Safehouse Wardrobe session/navigation state (called on save reloads, character
+/// switches, and Wardrobe close) while preserving the injected `CatalogNode` tree and labels.
+pub fn reset_session_state() {
+    IN_WARDROBE.store(false, Ordering::Release);
+    ON_AM_TAB.store(false, Ordering::Release);
+    ACTIVE_CAT.store(u32::MAX, Ordering::Release);
+    PENDING_DRILL_CAT.store(u32::MAX, Ordering::Release);
+    TAB_BAR_VISIBLE.store(true, Ordering::Release);
+    PREVIEW_DIRTY.store(false, Ordering::Release);
+    FOCUSED_IDX.store(0, Ordering::Release);
+    CUR_TAB.store(u32::MAX, Ordering::Release);
+    LAST_TAB_SWITCH_MS.store(0, Ordering::Release);
+    LAST_SELECT_MS.store(0, Ordering::Release);
+    LAST_ANY_SELECT_MS.store(0, Ordering::Release);
+    LAST_CAT_SELECT_MS.store(0, Ordering::Release);
+    LAST_BACK_MS.store(0, Ordering::Release);
+    ENTERED_CAT_AT_MS.store(0, Ordering::Release);
+    LAST_LEAF_RENDER_CAT.store(u32::MAX, Ordering::Release);
+    LAST_LEAF_RENDER_MS.store(0, Ordering::Release);
+    LAST_CAT_RENDER_HASH.store(0, Ordering::Release);
+    LAST_CAT_RENDER_MS.store(0, Ordering::Release);
 }
 
 // Static UTF-8 null-terminated label table served lock-free by `hook_text_lookup` (.bss, 0 bytes on disk).
@@ -560,13 +617,384 @@ fn update_injected_counts(cat_count: usize) {
 pub fn shutdown() {
     ENABLED.store(false, Ordering::Release);
     SHAVE_BLOCK_FR1_PUBIC.store(false, Ordering::Release);
-    ON_AM_TAB.store(false, Ordering::Release);
-    ACTIVE_CAT.store(u32::MAX, Ordering::Release);
-    IN_WARDROBE.store(false, Ordering::Release);
+    reset_session_state();
     HAS_PENDING.store(false, Ordering::Release);
     WARDROBE_OPENED_PENDING.store(false, Ordering::Release);
     WARDROBE_EXITED_PENDING.store(false, Ordering::Release);
     set_tab_visibility(false);
+}
+
+// Catalog & SHOP_MENU event hashes shared by runtime hooks and state-machine unit tests.
+const CAT_WARDROBE: u32 = 0xD1F7_F979;
+const NODE_WARDROBE: u32 = 0x8B4A_FEEF;
+const CHAN_SHOP_MENU: u32 = 0x4CE0_2008;
+const EV_ITEM_FOCUSED: u32 = 0x9847_50E7;
+const EV_ITEM_SELECTED: u32 = 0xB841_988C;
+const EV_SCREEN_HOTKEY: u32 = 0x7344_6E9B;
+const EV_HOTKEY_ACTION: u32 = 0x3710_4AFD;
+const EV_TAB_NEXT: u32 = 0x29EB_385C;
+const EV_TAB_PREV: u32 = 0xD4E9_057D;
+const TAB_GROUP_ID: u32 = 0x26D9_6F23;
+const HK_SELECT_LO: u32 = 0xAE6E_6837;
+const HK_SELECT_KEPT: u32 = 0x8D53_25BC;
+const HK_BACK_LO: u32 = 0x32CE_DAF3;
+const HK_BACK_KEPT: u32 = 0xD27D_430A;
+const HK_EXIT_LO: u32 = 0x728E_4B44;
+const HK_EXIT_KEPT: u32 = 0x7D8F_BFBA;
+
+#[inline]
+fn is_select_hk(h: u32) -> bool {
+    matches!(h, HK_SELECT_LO | HK_SELECT_KEPT)
+}
+
+#[inline]
+fn is_back_hk(h: u32) -> bool {
+    matches!(h, HK_BACK_LO | HK_BACK_KEPT)
+}
+
+#[inline]
+fn is_exit_hk(h: u32) -> bool {
+    matches!(h, HK_EXIT_LO | HK_EXIT_KEPT)
+}
+
+fn leave_am_tab_at(restore_if_dirty: bool, now: u64) {
+    ACTIVE_CAT.store(u32::MAX, Ordering::Release);
+    PENDING_DRILL_CAT.store(u32::MAX, Ordering::Release);
+    LAST_LEAF_RENDER_CAT.store(u32::MAX, Ordering::Release);
+    if ON_AM_TAB.swap(false, Ordering::AcqRel) {
+        if restore_if_dirty && PREVIEW_DIRTY.swap(false, Ordering::AcqRel) {
+            post_command(CMD_RESTORE, 0, now.saturating_add(120));
+        } else {
+            PREVIEW_DIRTY.store(false, Ordering::Release);
+        }
+    }
+}
+
+/// Self-heals `ON_AM_TAB` and `ACTIVE_CAT` directly from Scaleform's live `CTheText::Lookup`
+/// requests whenever our synthetic category (`0xA99E_3010..`) or leaf (`0xA99E_3100..`) labels
+/// are rendered on screen. Because `GET_CATALOG_SUBCATEGORIES` never calls `CTheText::Lookup`,
+/// seeing our leaf hashes rendered guarantees the player is viewing that Appearance Menu submenu —
+/// even across cached submenus, external `bbc-mods` tab shifts, or save reloads.
+fn observe_text_lookup(hash: u32, now: u64) {
+    if !ENABLED.load(Ordering::Acquire) || !IN_WARDROBE.load(Ordering::Acquire) {
+        return;
+    }
+    if let Some((ci, li)) = decode_leaf_hash(hash) {
+        let cat_u32 = ci as u32;
+        LAST_LEAF_RENDER_CAT.store(cat_u32, Ordering::Release);
+        LAST_LEAF_RENDER_MS.store(now, Ordering::Release);
+        let prev = ACTIVE_CAT.load(Ordering::Acquire);
+        if prev != cat_u32 {
+            // Confirm this is a genuine rendered leaf list (either multiple rows rendered,
+            // matches a pending drill-down, or arrived shortly after a user Select press).
+            let recent_select = now.saturating_sub(LAST_ANY_SELECT_MS.load(Ordering::Acquire)) <= 2000;
+            let matches_pending = PENDING_DRILL_CAT.load(Ordering::Acquire) == cat_u32;
+            if li > 0 || recent_select || matches_pending {
+                ON_AM_TAB.store(true, Ordering::Release);
+                ACTIVE_CAT.store(cat_u32, Ordering::Release);
+                PENDING_DRILL_CAT.store(u32::MAX, Ordering::Release);
+                TAB_BAR_VISIBLE.store(false, Ordering::Release);
+                PREVIEW_DIRTY.store(false, Ordering::Release);
+                if prev == u32::MAX {
+                    ENTERED_CAT_AT_MS.store(now, Ordering::Release);
+                    FOCUSED_IDX.store(0, Ordering::Release);
+                }
+            }
+        }
+    } else if decode_cat_hash(hash).is_some() {
+        // Inside a leaf submenu, GTA VI's header breadcrumb only looks up ONE `cat_hash`
+        // (the active category's title). On the top-level Category list, Scaleform looks up
+        // MULTIPLE distinct `cat_hash`es within a few milliseconds!
+        let prev_h = LAST_CAT_RENDER_HASH.swap(hash, Ordering::AcqRel);
+        let prev_ms = LAST_CAT_RENDER_MS.swap(now, Ordering::AcqRel);
+        if prev_h != 0 && prev_h != hash && now.saturating_sub(prev_ms) <= 250 {
+            let cur_active = ACTIVE_CAT.load(Ordering::Acquire);
+            if cur_active == u32::MAX {
+                ON_AM_TAB.store(true, Ordering::Release);
+                TAB_BAR_VISIBLE.store(true, Ordering::Release);
+                let am_idx = AM_TAB_IDX.load(Ordering::Acquire);
+                if am_idx != u32::MAX {
+                    CUR_TAB.store(am_idx, Ordering::Release);
+                }
+            } else if now.saturating_sub(LAST_LEAF_RENDER_MS.load(Ordering::Acquire)) > 300
+                && now.saturating_sub(LAST_BACK_MS.load(Ordering::Acquire)) <= 1500
+            {
+                // Confirmed backed out to the top-level Category list.
+                ACTIVE_CAT.store(u32::MAX, Ordering::Release);
+                PENDING_DRILL_CAT.store(u32::MAX, Ordering::Release);
+                LAST_LEAF_RENDER_CAT.store(u32::MAX, Ordering::Release);
+                ON_AM_TAB.store(true, Ordering::Release);
+                TAB_BAR_VISIBLE.store(true, Ordering::Release);
+            }
+        }
+    }
+}
+
+/// Core state transition for `GET_CATALOG_SUBCATEGORIES(catalog, path, flags)`.
+/// Returns `true` when the caller should re-sync live tab indices & visibility after `orig(...)`.
+fn handle_cat_subcats(catalog: u32, count: u32, elems: [u32; 3], now: u64, show: bool) -> bool {
+    if catalog == CAT_WARDROBE {
+        if count == 1 && elems[0] == NODE_WARDROBE {
+            let was_in = IN_WARDROBE.swap(true, Ordering::AcqRel);
+            TAB_BAR_VISIBLE.store(true, Ordering::Release);
+            CUR_TAB.store(0, Ordering::Release);
+            ENTERED_CAT_AT_MS.store(0, Ordering::Release);
+            LAST_LEAF_RENDER_MS.store(0, Ordering::Release);
+            LAST_CAT_RENDER_HASH.store(0, Ordering::Release);
+            leave_am_tab_at(true, now);
+            let prev_open = LAST_OPEN_MS.load(Ordering::Acquire);
+            if !was_in || now.saturating_sub(prev_open) >= 2500 {
+                LAST_OPEN_MS.store(now, Ordering::Release);
+                WARDROBE_OPENED_PENDING.store(true, Ordering::Release);
+            }
+            return true;
+        } else if count == 2 && elems[0] == NODE_WARDROBE && elems[1] == TXT_TAB_AM {
+            let cur_cat = ACTIVE_CAT.load(Ordering::Acquire);
+            let last_sw = LAST_TAB_SWITCH_MS.load(Ordering::Acquire);
+            let last_back = LAST_BACK_MS.load(Ordering::Acquire);
+            if cur_cat != u32::MAX {
+                // CRITICAL: only leave `ACTIVE_CAT` if the user actually pressed Back or switched
+                // tabs! Background `SHOP_MENU` refreshes right after equipping a piece of clothing
+                // must NEVER wipe `ACTIVE_CAT` while the user is still inside a submenu.
+                if now.saturating_sub(last_back) <= 1000 || now.saturating_sub(last_sw) <= 600 {
+                    ACTIVE_CAT.store(u32::MAX, Ordering::Release);
+                    PENDING_DRILL_CAT.store(u32::MAX, Ordering::Release);
+                    LAST_LEAF_RENDER_CAT.store(u32::MAX, Ordering::Release);
+                    TAB_BAR_VISIBLE.store(true, Ordering::Release);
+                    ON_AM_TAB.store(true, Ordering::Release);
+                    if PREVIEW_DIRTY.swap(false, Ordering::AcqRel) {
+                        post_command(CMD_RESTORE, 0, now.saturating_add(100));
+                    }
+                }
+            } else if show
+                && IN_WARDROBE.load(Ordering::Acquire)
+                && (now.saturating_sub(last_sw) <= 1000
+                    || (AM_TAB_IDX.load(Ordering::Acquire) != u32::MAX
+                        && CUR_TAB.load(Ordering::Acquire) == AM_TAB_IDX.load(Ordering::Acquire)))
+            {
+                let am_idx = AM_TAB_IDX.load(Ordering::Acquire);
+                if am_idx != u32::MAX {
+                    CUR_TAB.store(am_idx, Ordering::Release);
+                }
+                TAB_BAR_VISIBLE.store(true, Ordering::Release);
+                ON_AM_TAB.store(true, Ordering::Release);
+                FOCUSED_IDX.store(0, Ordering::Release);
+            }
+        } else if count >= 3 && elems[0] == NODE_WARDROBE && elems[1] == TXT_TAB_AM {
+            // Enter category `ci` whenever the user recently pressed Select (even if `ON_AM_TAB`
+            // had drifted after switching from `Mandy and Vicki`) or `PENDING_DRILL_CAT` matches,
+            // while still ignoring background tab pre-scans where no Select occurred.
+            let last_sel = LAST_ANY_SELECT_MS
+                .load(Ordering::Acquire)
+                .max(LAST_CAT_SELECT_MS.load(Ordering::Acquire));
+            if let Some(cat_idx) = decode_cat_hash(elems[2]) {
+                let pending_ok = PENDING_DRILL_CAT.load(Ordering::Acquire) == cat_idx as u32;
+                if pending_ok || now.saturating_sub(last_sel) <= 1500 {
+                    let prev = ACTIVE_CAT.swap(cat_idx as u32, Ordering::AcqRel);
+                    ON_AM_TAB.store(true, Ordering::Release);
+                    PENDING_DRILL_CAT.store(u32::MAX, Ordering::Release);
+                    TAB_BAR_VISIBLE.store(false, Ordering::Release);
+                    FOCUSED_IDX.store(0, Ordering::Release);
+                    PREVIEW_DIRTY.store(false, Ordering::Release);
+                    if prev != cat_idx as u32 {
+                        ENTERED_CAT_AT_MS.store(now, Ordering::Release);
+                    }
+                }
+            }
+        } else if count >= 2 && elems[0] == NODE_WARDROBE && elems[1] != TXT_TAB_AM {
+            let last_sw = LAST_TAB_SWITCH_MS.load(Ordering::Acquire);
+            let last_back = LAST_BACK_MS.load(Ordering::Acquire);
+            let last_sel = LAST_ANY_SELECT_MS.load(Ordering::Acquire);
+            if count >= 3 {
+                // Only hide tab bar / leave AM on user-driven native drill-down (ignore pre-scans).
+                if now.saturating_sub(last_sel) <= 1500 {
+                    TAB_BAR_VISIBLE.store(false, Ordering::Release);
+                    leave_am_tab_at(true, now);
+                }
+            } else if now.saturating_sub(last_sw) <= 1000 || now.saturating_sub(last_back) <= 1000 {
+                TAB_BAR_VISIBLE.store(true, Ordering::Release);
+                leave_am_tab_at(true, now);
+            }
+        }
+    } else if !ON_AM_TAB.load(Ordering::Acquire) && IN_WARDROBE.swap(false, Ordering::AcqRel) {
+        TAB_BAR_VISIBLE.store(true, Ordering::Release);
+        leave_am_tab_at(false, now);
+    }
+    false
+}
+
+/// Core `CHAN_SHOP_MENU` event handler shared by `hook_ui_push_event` and unit tests.
+/// Returns `true` if the event MUST be swallowed (never forwarded to GTA VI's `SHOP_MENU` or
+/// downstream hooks), `false` to pass through.
+fn handle_shop_menu_event(ev: [u32; 6], now: u64, refresh_tabs: impl FnOnce()) -> bool {
+    if !ENABLED.load(Ordering::Acquire) {
+        return false;
+    }
+
+    // 1. Exit hotkey always closes our Wardrobe session cleanly.
+    if (ev[0] == EV_ITEM_SELECTED && is_exit_hk(ev[2]))
+        || (matches!(ev[0], EV_SCREEN_HOTKEY | EV_HOTKEY_ACTION)
+            && (is_exit_hk(ev[1]) || is_exit_hk(ev[2])))
+    {
+        let was_in = IN_WARDROBE.swap(false, Ordering::AcqRel);
+        reset_session_state();
+        if was_in {
+            WARDROBE_EXITED_PENDING.store(true, Ordering::Release);
+        }
+        return false;
+    }
+
+    // 2. Top-level tab bar direct click/focus.
+    if matches!(ev[0], EV_ITEM_SELECTED | EV_ITEM_FOCUSED) && ev[2] == TAB_GROUP_ID {
+        LAST_TAB_SWITCH_MS.store(now, Ordering::Release);
+        refresh_tabs();
+        let am_idx = AM_TAB_IDX.load(Ordering::Acquire);
+        TAB_BAR_VISIBLE.store(true, Ordering::Release);
+        CUR_TAB.store(ev[1], Ordering::Release);
+        if am_idx != u32::MAX && IN_WARDROBE.load(Ordering::Acquire) {
+            if ev[1] == am_idx {
+                ON_AM_TAB.store(true, Ordering::Release);
+                ACTIVE_CAT.store(u32::MAX, Ordering::Release);
+                PENDING_DRILL_CAT.store(u32::MAX, Ordering::Release);
+                LAST_LEAF_RENDER_CAT.store(u32::MAX, Ordering::Release);
+                FOCUSED_IDX.store(0, Ordering::Release);
+            } else {
+                leave_am_tab_at(true, now);
+            }
+        }
+        return false;
+    }
+
+    // 3. RB / LB tab switching.
+    if matches!(ev[0], EV_TAB_NEXT | EV_TAB_PREV) {
+        LAST_TAB_SWITCH_MS.store(now, Ordering::Release);
+        refresh_tabs();
+        let am_idx = AM_TAB_IDX.load(Ordering::Acquire);
+        let total = TOTAL_TABS.load(Ordering::Acquire);
+        let prev = CUR_TAB.load(Ordering::Acquire);
+        if IN_WARDROBE.load(Ordering::Acquire)
+            && TAB_BAR_VISIBLE.load(Ordering::Acquire)
+            && total > 1
+            && prev < total
+        {
+            let next = if ev[0] == EV_TAB_NEXT {
+                (prev + 1) % total
+            } else {
+                (prev + total - 1) % total
+            };
+            CUR_TAB.store(next, Ordering::Release);
+            if am_idx != u32::MAX && next == am_idx {
+                ON_AM_TAB.store(true, Ordering::Release);
+                ACTIVE_CAT.store(u32::MAX, Ordering::Release);
+                PENDING_DRILL_CAT.store(u32::MAX, Ordering::Release);
+                LAST_LEAF_RENDER_CAT.store(u32::MAX, Ordering::Release);
+                FOCUSED_IDX.store(0, Ordering::Release);
+            } else {
+                leave_am_tab_at(true, now);
+            }
+        }
+        return false;
+    }
+
+    let is_back = (ev[0] == EV_ITEM_SELECTED && is_back_hk(ev[2]))
+        || (matches!(ev[0], EV_SCREEN_HOTKEY | EV_HOTKEY_ACTION)
+            && (is_back_hk(ev[1]) || is_back_hk(ev[2])));
+    let is_select = (ev[0] == EV_ITEM_SELECTED && !is_back && ev[2] != TAB_GROUP_ID)
+        || (matches!(ev[0], EV_SCREEN_HOTKEY | EV_HOTKEY_ACTION)
+            && (is_select_hk(ev[1]) || is_select_hk(ev[2])));
+
+    if IN_WARDROBE.load(Ordering::Acquire) {
+        if is_back {
+            LAST_BACK_MS.store(now, Ordering::Release);
+            if !ON_AM_TAB.load(Ordering::Acquire) {
+                // Never leave `TAB_BAR_VISIBLE` stuck `false` after backing out of a native tab!
+                TAB_BAR_VISIBLE.store(true, Ordering::Release);
+            }
+        } else if is_select {
+            LAST_ANY_SELECT_MS.store(now, Ordering::Release);
+        }
+    }
+
+    if !ON_AM_TAB.load(Ordering::Acquire) {
+        return false;
+    }
+
+    let active_cat = ACTIVE_CAT.load(Ordering::Acquire);
+    if active_cat == u32::MAX {
+        // Top-level Category list inside `"Appearance Menu"`:
+        // record the category index being opened and pass Select through so GTA VI opens the submenu.
+        match ev[0] {
+            EV_ITEM_FOCUSED if ev[2] != TAB_GROUP_ID => {
+                FOCUSED_IDX.store(ev[1], Ordering::Release);
+            }
+            _ if is_back => {
+                leave_am_tab_at(true, now);
+            }
+            _ if is_select => {
+                let cat_n = CAT_COUNT.load(Ordering::Acquire);
+                let ci = if ev[0] == EV_ITEM_SELECTED && ev[1] < cat_n {
+                    ev[1]
+                } else {
+                    FOCUSED_IDX.load(Ordering::Acquire)
+                };
+                if ci < cat_n {
+                    PENDING_DRILL_CAT.store(ci, Ordering::Release);
+                }
+                LAST_CAT_SELECT_MS.store(now, Ordering::Release);
+            }
+            _ => {}
+        }
+        return false;
+    }
+
+    if (active_cat as usize) < MAX_CATS {
+        // Inside a browsable Category submenu (`active_cat`):
+        // Hover previews live on the Wardrobe clone ped; Select ALWAYS swallows so GTA VI's
+        // `SHOP_MENU` can NEVER drill into our synthetic leaf's borrowed `pool_ptr` store screen!
+        let count = CAT_LEAF_COUNTS[active_cat as usize].load(Ordering::Acquire);
+        match ev[0] {
+            EV_ITEM_FOCUSED if ev[2] != TAB_GROUP_ID => {
+                if ev[1] < count {
+                    FOCUSED_IDX.store(ev[1], Ordering::Release);
+                    PREVIEW_DIRTY.store(true, Ordering::Release);
+                    post_command(
+                        CMD_PREVIEW,
+                        pack_idx(active_cat, ev[1]),
+                        now.saturating_add(120),
+                    );
+                }
+            }
+            _ if is_back => {
+                ACTIVE_CAT.store(u32::MAX, Ordering::Release);
+                PENDING_DRILL_CAT.store(u32::MAX, Ordering::Release);
+                LAST_LEAF_RENDER_CAT.store(u32::MAX, Ordering::Release);
+                TAB_BAR_VISIBLE.store(true, Ordering::Release);
+                FOCUSED_IDX.store(0, Ordering::Release);
+                if PREVIEW_DIRTY.swap(false, Ordering::AcqRel) {
+                    post_command(CMD_RESTORE, 0, now.saturating_add(100));
+                }
+            }
+            _ if is_select => {
+                let entered_at = ENTERED_CAT_AT_MS.load(Ordering::Acquire);
+                let since_enter = now.saturating_sub(entered_at);
+                let since_sel = now.saturating_sub(LAST_SELECT_MS.load(Ordering::Acquire));
+                let idx = if ev[0] == EV_ITEM_SELECTED && ev[1] < count {
+                    ev[1]
+                } else {
+                    FOCUSED_IDX.load(Ordering::Acquire)
+                };
+                if since_enter >= 200 && since_sel >= 160 && idx < count {
+                    LAST_SELECT_MS.store(now, Ordering::Release);
+                    PREVIEW_DIRTY.store(false, Ordering::Release);
+                    post_command(CMD_COMMIT, pack_idx(active_cat, idx), now);
+                }
+                // Always swallow Select inside any Appearance Menu leaf submenu!
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Pure label lookup helper shared by `hook_text_lookup` and unit tests.
@@ -649,27 +1077,9 @@ mod runtime {
     const FALLBACK_SUBCAT_META: [u8; 13] = [0x34, 0xE4, 0xFD, 0xB9, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     const FALLBACK_LEAF_META: [u8; 13] = [0x9A, 0x4F, 0xBA, 0x89, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
-    // Catalog & SHOP_MENU hashes verified against GTA VI 1.0.2.1.
-    const CAT_WARDROBE: u32 = 0xD1F7_F979;
-    const NODE_WARDROBE: u32 = 0x8B4A_FEEF;
+    // Donor vanilla node hashes verified against GTA VI 1.0.2.1.
     const NODE_OUTFITS: u32 = 0x0EBA_FD9B;
     const NODE_TOPS: u32 = 0xF037_FB2C;
-
-    const CHAN_SHOP_MENU: u32 = 0x4CE0_2008;
-    const EV_ITEM_FOCUSED: u32 = 0x9847_50E7;
-    const EV_ITEM_SELECTED: u32 = 0xB841_988C;
-    const EV_SCREEN_HOTKEY: u32 = 0x7344_6E9B;
-    const EV_HOTKEY_ACTION: u32 = 0x3710_4AFD;
-    const EV_TAB_NEXT: u32 = 0x29EB_385C;
-    const EV_TAB_PREV: u32 = 0xD4E9_057D;
-    const TAB_GROUP_ID: u32 = 0x26D9_6F23;
-
-    const HK_SELECT_LO: u32 = 0xAE6E_6837;
-    const HK_SELECT_KEPT: u32 = 0x8D53_25BC;
-    const HK_BACK_LO: u32 = 0x32CE_DAF3;
-    const HK_BACK_KEPT: u32 = 0xD27D_430A;
-    const HK_EXIT_LO: u32 = 0x728E_4B44;
-    const HK_EXIT_KEPT: u32 = 0x7D8F_BFBA;
 
     static ORIG_CAT_SUBCATS: AtomicUsize = AtomicUsize::new(0);
     static ORIG_UI_PUSH_EVENT: AtomicUsize = AtomicUsize::new(0);
@@ -911,10 +1321,12 @@ mod runtime {
     }
 
     /// Chained `CTheText` lookup hook (`0x0375_D280`): resolves our disjoint `0xA99E_3xxx`
-    /// labels lock-free and forwards all other hashes (including `bbc-mods`'s `0xBEBE_xxxx`
-    /// and stock GTA VI strings) to the previous hook or stock trampoline.
+    /// labels lock-free, self-heals `ON_AM_TAB`/`ACTIVE_CAT` from Scaleform's live rendered rows,
+    /// and forwards all other hashes (including `bbc-mods`'s `0xBEBE_xxxx` and stock GTA VI strings)
+    /// to the previous hook or stock trampoline.
     unsafe extern "win64" fn hook_text_lookup(ctx: usize, hash: u32, flag: u32) -> *const u8 {
         if (hash & TXT_NAMESPACE_MASK) == TXT_TAB_AM {
+            observe_text_lookup(hash, sys::now_ms());
             let p = lookup_local_label(hash);
             if !p.is_null() {
                 return p;
@@ -1205,108 +1617,29 @@ mod runtime {
         (count, elems)
     }
 
-    fn leave_am_tab(restore_if_dirty: bool) {
-        ACTIVE_CAT.store(u32::MAX, Ordering::Release);
-        if ON_AM_TAB.swap(false, Ordering::AcqRel) {
-            if restore_if_dirty && PREVIEW_DIRTY.swap(false, Ordering::AcqRel) {
-                post_command(CMD_RESTORE, 0, sys::now_ms().saturating_add(120));
-            } else {
-                PREVIEW_DIRTY.store(false, Ordering::Release);
-            }
-        }
-    }
-
     unsafe extern "win64" fn hook_cat_subcats(catalog: u32, path_arr: usize, flags: u32) -> usize {
-        let mut resync_tabs = false;
-        if catalog == CAT_WARDROBE {
-            let show = ENABLED.load(Ordering::Acquire);
+        let show = ENABLED.load(Ordering::Acquire);
+        let (count, elems) = if catalog == CAT_WARDROBE {
             sync_wardrobe_tree(show);
-            let (count, elems) = read_path(path_arr);
-            let now = sys::now_ms();
-            if count == 1 && elems[0] == NODE_WARDROBE {
-                resync_tabs = true;
-                let was_in = IN_WARDROBE.swap(true, Ordering::AcqRel);
-                TAB_BAR_VISIBLE.store(true, Ordering::Release);
-                CUR_TAB.store(0, Ordering::Release);
-                leave_am_tab(true);
-                let prev_open = LAST_OPEN_MS.load(Ordering::Acquire);
-                if !was_in || now.saturating_sub(prev_open) >= 2500 {
-                    LAST_OPEN_MS.store(now, Ordering::Release);
-                    WARDROBE_OPENED_PENDING.store(true, Ordering::Release);
-                }
-            } else if count == 2 && elems[0] == NODE_WARDROBE && elems[1] == TXT_TAB_AM {
-                let prev_cat = ACTIVE_CAT.swap(u32::MAX, Ordering::AcqRel);
-                let last_sw = LAST_TAB_SWITCH_MS.load(Ordering::Acquire);
-                if prev_cat != u32::MAX {
-                    // Backed out of one of our category submenus to the top-level Category list.
-                    TAB_BAR_VISIBLE.store(true, Ordering::Release);
-                    ON_AM_TAB.store(true, Ordering::Release);
-                    if PREVIEW_DIRTY.swap(false, Ordering::AcqRel) {
-                        post_command(CMD_RESTORE, 0, now.saturating_add(100));
-                    }
-                } else if show
-                    && IN_WARDROBE.load(Ordering::Acquire)
-                    && now.saturating_sub(last_sw) <= 250
-                {
-                    refresh_live_tab_indices();
-                    let am_idx = AM_TAB_IDX.load(Ordering::Acquire);
-                    if am_idx != u32::MAX {
-                        CUR_TAB.store(am_idx, Ordering::Release);
-                    }
-                    TAB_BAR_VISIBLE.store(true, Ordering::Release);
-                    ON_AM_TAB.store(true, Ordering::Release);
-                    FOCUSED_IDX.store(0, Ordering::Release);
-                }
-            } else if count >= 3 && elems[0] == NODE_WARDROBE && elems[1] == TXT_TAB_AM {
-                // Only treat depth-3 queries as user drill-down when the user just pressed Select
-                // on a category row (within 600 ms); ignore background SHOP_MENU tab pre-scans!
-                let last_cat_sel = LAST_CAT_SELECT_MS.load(Ordering::Acquire);
-                if now.saturating_sub(last_cat_sel) <= 600 {
-                    if let Some(cat_idx) = decode_cat_hash(elems[2]) {
-                        ON_AM_TAB.store(true, Ordering::Release);
-                        ACTIVE_CAT.store(cat_idx as u32, Ordering::Release);
-                        TAB_BAR_VISIBLE.store(false, Ordering::Release);
-                        FOCUSED_IDX.store(0, Ordering::Release);
-                        PREVIEW_DIRTY.store(false, Ordering::Release);
-                    }
-                }
-            } else if count >= 2 && elems[0] == NODE_WARDROBE && elems[1] != TXT_TAB_AM {
-                let last_sw = LAST_TAB_SWITCH_MS.load(Ordering::Acquire);
-                if count >= 3 {
-                    TAB_BAR_VISIBLE.store(false, Ordering::Release);
-                    leave_am_tab(true);
-                } else if now.saturating_sub(last_sw) <= 250 {
-                    TAB_BAR_VISIBLE.store(true, Ordering::Release);
-                    leave_am_tab(true);
-                }
-            }
-        } else if !ON_AM_TAB.load(Ordering::Acquire) && IN_WARDROBE.swap(false, Ordering::AcqRel) {
-            TAB_BAR_VISIBLE.store(true, Ordering::Release);
-            leave_am_tab(false);
-        }
+            read_path(path_arr)
+        } else {
+            (0, [0; 3])
+        };
+        let now = sys::now_ms();
+        let resync_tabs = handle_cat_subcats(catalog, count, elems, now, show);
 
         let orig: extern "win64" fn(u32, usize, u32) -> usize =
             core::mem::transmute(ORIG_CAT_SUBCATS.load(Ordering::Acquire));
         let ret = orig(catalog, path_arr, flags);
         if resync_tabs {
+            // Re-ensure our tab stays spliced cleanly even if a downstream chained mod rewrote
+            // `NODE_WARDROBE.num_kids`, then refresh live `AM_TAB_IDX` & `TOTAL_TABS`.
+            if show && CAT_COUNT.load(Ordering::Acquire) > 0 {
+                set_tab_visibility(true);
+            }
             refresh_live_tab_indices();
         }
         ret
-    }
-
-    #[inline]
-    fn is_select_hk(h: u32) -> bool {
-        matches!(h, HK_SELECT_LO | HK_SELECT_KEPT)
-    }
-
-    #[inline]
-    fn is_back_hk(h: u32) -> bool {
-        matches!(h, HK_BACK_LO | HK_BACK_KEPT)
-    }
-
-    #[inline]
-    fn is_exit_hk(h: u32) -> bool {
-        matches!(h, HK_EXIT_LO | HK_EXIT_KEPT)
     }
 
     unsafe extern "win64" fn hook_ui_push_event(
@@ -1314,155 +1647,10 @@ mod runtime {
         channel: u32,
         ev_ptr: *const [u32; 6],
     ) {
-        if channel == CHAN_SHOP_MENU && ENABLED.load(Ordering::Acquire) && valid_ptr(ev_ptr as usize)
-        {
+        if channel == CHAN_SHOP_MENU && valid_ptr(ev_ptr as usize) {
             if let Some(ev) = rd::<[u32; 6]>(ev_ptr as usize) {
-                let now = sys::now_ms();
-                if (ev[0] == EV_ITEM_SELECTED && is_exit_hk(ev[2]))
-                    || (matches!(ev[0], EV_SCREEN_HOTKEY | EV_HOTKEY_ACTION)
-                        && (is_exit_hk(ev[1]) || is_exit_hk(ev[2])))
-                {
-                    let was_in = IN_WARDROBE.swap(false, Ordering::AcqRel);
-                    TAB_BAR_VISIBLE.store(true, Ordering::Release);
-                    leave_am_tab(true);
-                    if was_in {
-                        WARDROBE_EXITED_PENDING.store(true, Ordering::Release);
-                    }
-                } else if matches!(ev[0], EV_ITEM_SELECTED | EV_ITEM_FOCUSED)
-                    && ev[2] == TAB_GROUP_ID
-                {
-                    LAST_TAB_SWITCH_MS.store(now, Ordering::Release);
-                    refresh_live_tab_indices();
-                    let am_idx = AM_TAB_IDX.load(Ordering::Acquire);
-                    TAB_BAR_VISIBLE.store(true, Ordering::Release);
-                    CUR_TAB.store(ev[1], Ordering::Release);
-                    if am_idx != u32::MAX && IN_WARDROBE.load(Ordering::Acquire) {
-                        if ev[1] == am_idx {
-                            ON_AM_TAB.store(true, Ordering::Release);
-                            ACTIVE_CAT.store(u32::MAX, Ordering::Release);
-                            FOCUSED_IDX.store(0, Ordering::Release);
-                        } else {
-                            leave_am_tab(true);
-                        }
-                    }
-                } else if matches!(ev[0], EV_TAB_NEXT | EV_TAB_PREV) {
-                    LAST_TAB_SWITCH_MS.store(now, Ordering::Release);
-                    refresh_live_tab_indices();
-                    let am_idx = AM_TAB_IDX.load(Ordering::Acquire);
-                    let total = TOTAL_TABS.load(Ordering::Acquire);
-                    let prev = CUR_TAB.load(Ordering::Acquire);
-                    if IN_WARDROBE.load(Ordering::Acquire)
-                        && TAB_BAR_VISIBLE.load(Ordering::Acquire)
-                        && total > 1
-                        && prev < total
-                    {
-                        let next = if ev[0] == EV_TAB_NEXT {
-                            (prev + 1) % total
-                        } else {
-                            (prev + total - 1) % total
-                        };
-                        CUR_TAB.store(next, Ordering::Release);
-                        if am_idx != u32::MAX && next == am_idx {
-                            ON_AM_TAB.store(true, Ordering::Release);
-                            ACTIVE_CAT.store(u32::MAX, Ordering::Release);
-                            FOCUSED_IDX.store(0, Ordering::Release);
-                        } else {
-                            leave_am_tab(true);
-                        }
-                    }
-                } else if ON_AM_TAB.load(Ordering::Acquire) {
-                    let active_cat = ACTIVE_CAT.load(Ordering::Acquire);
-                    if active_cat == u32::MAX {
-                        // Top-level Category list inside `"Appearance Menu"`:
-                        // mark `LAST_CAT_SELECT_MS` and pass Select through so GTA VI natively opens
-                        // the category submenu (`count == 3`) without mistaking tab pre-scans for drill-downs!
-                        match ev[0] {
-                            EV_ITEM_FOCUSED if ev[2] != TAB_GROUP_ID => {
-                                FOCUSED_IDX.store(ev[1], Ordering::Release);
-                            }
-                            EV_ITEM_SELECTED if is_back_hk(ev[2]) => {
-                                leave_am_tab(true);
-                            }
-                            EV_ITEM_SELECTED => {
-                                LAST_CAT_SELECT_MS.store(now, Ordering::Release);
-                            }
-                            EV_SCREEN_HOTKEY | EV_HOTKEY_ACTION
-                                if is_select_hk(ev[1]) || is_select_hk(ev[2]) =>
-                            {
-                                LAST_CAT_SELECT_MS.store(now, Ordering::Release);
-                            }
-                            EV_SCREEN_HOTKEY | EV_HOTKEY_ACTION
-                                if is_back_hk(ev[1]) || is_back_hk(ev[2]) =>
-                            {
-                                leave_am_tab(true);
-                            }
-                            _ => {}
-                        }
-                    } else if (active_cat as usize) < MAX_CATS {
-                        // Inside a browsable Category submenu (`active_cat`):
-                        // Hover previews live on the Wardrobe clone ped; Select commits & swallows!
-                        let count = CAT_LEAF_COUNTS[active_cat as usize].load(Ordering::Acquire);
-                        match ev[0] {
-                            EV_ITEM_FOCUSED if ev[2] != TAB_GROUP_ID => {
-                                if ev[1] < count {
-                                    FOCUSED_IDX.store(ev[1], Ordering::Release);
-                                    PREVIEW_DIRTY.store(true, Ordering::Release);
-                                    post_command(
-                                        CMD_PREVIEW,
-                                        pack_idx(active_cat, ev[1]),
-                                        now.saturating_add(120),
-                                    );
-                                }
-                            }
-                            EV_ITEM_SELECTED if is_back_hk(ev[2]) => {
-                                ACTIVE_CAT.store(u32::MAX, Ordering::Release);
-                                TAB_BAR_VISIBLE.store(true, Ordering::Release);
-                                FOCUSED_IDX.store(0, Ordering::Release);
-                                if PREVIEW_DIRTY.swap(false, Ordering::AcqRel) {
-                                    post_command(CMD_RESTORE, 0, now.saturating_add(100));
-                                }
-                            }
-                            EV_ITEM_SELECTED => {
-                                let idx = if ev[1] < count {
-                                    ev[1]
-                                } else {
-                                    FOCUSED_IDX.load(Ordering::Acquire)
-                                };
-                                if idx < count {
-                                    if now.saturating_sub(LAST_SELECT_MS.load(Ordering::Acquire)) >= 160 {
-                                        LAST_SELECT_MS.store(now, Ordering::Release);
-                                        PREVIEW_DIRTY.store(false, Ordering::Release);
-                                        post_command(CMD_COMMIT, pack_idx(active_cat, idx), now);
-                                    }
-                                    return;
-                                }
-                            }
-                            EV_SCREEN_HOTKEY | EV_HOTKEY_ACTION
-                                if is_select_hk(ev[1]) || is_select_hk(ev[2]) =>
-                            {
-                                let idx = FOCUSED_IDX.load(Ordering::Acquire);
-                                if idx < count {
-                                    if now.saturating_sub(LAST_SELECT_MS.load(Ordering::Acquire)) >= 160 {
-                                        LAST_SELECT_MS.store(now, Ordering::Release);
-                                        PREVIEW_DIRTY.store(false, Ordering::Release);
-                                        post_command(CMD_COMMIT, pack_idx(active_cat, idx), now);
-                                    }
-                                    return;
-                                }
-                            }
-                            EV_SCREEN_HOTKEY | EV_HOTKEY_ACTION
-                                if is_back_hk(ev[1]) || is_back_hk(ev[2]) =>
-                            {
-                                ACTIVE_CAT.store(u32::MAX, Ordering::Release);
-                                TAB_BAR_VISIBLE.store(true, Ordering::Release);
-                                FOCUSED_IDX.store(0, Ordering::Release);
-                                if PREVIEW_DIRTY.swap(false, Ordering::AcqRel) {
-                                    post_command(CMD_RESTORE, 0, now.saturating_add(100));
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
+                if handle_shop_menu_event(ev, sys::now_ms(), refresh_live_tab_indices) {
+                    return;
                 }
             }
         }
@@ -1730,13 +1918,107 @@ mod tests {
         assert_eq!(poll_command(510), Some(PendingCommand::WardrobeExited));
         assert!(!has_pending());
 
-        // Verify `req_add` shave guard blocks ONLY `ITEM_FR1_PUBIC_HAIR` (`0x1058_A252`) when armed.
+        // Verify `req_add` shave guard blocks ONLY `ITEM_FR1_PUBIC_HAIR` (`0x1058_A252`) when armed
+        // and playing as Lucia (never while playing as Jason).
+        set_player_is_lucia(true);
         set_shave_block_fr1_pubic(false);
         assert!(!should_block_req_add(ITEM_FR1_PUBIC_HAIR));
         set_shave_block_fr1_pubic(true);
         assert!(should_block_req_add(ITEM_FR1_PUBIC_HAIR));
         assert!(!should_block_req_add(0x5BA5_864B)); // genitals never blocked!
         assert!(!should_block_req_add(0xC4A5_0FF5)); // nipples never blocked!
+        set_player_is_lucia(false);
+        assert!(!should_block_req_add(ITEM_FR1_PUBIC_HAIR)); // Jason never blocked!
+        set_player_is_lucia(true);
         set_shave_block_fr1_pubic(false);
+    }
+
+    #[test]
+    fn leaf_hash_decode_and_wardrobe_state_machine_prevent_store_hijack_and_recover_across_reloads() {
+        for c in 0..MAX_CATS {
+            for li in [0usize, 1, 17, MAX_LEAVES_PER_CAT - 1] {
+                assert_eq!(decode_leaf_hash(leaf_hash(c, li)), Some((c, li)));
+            }
+        }
+        assert_eq!(decode_leaf_hash(TXT_TAB_AM), None);
+        assert_eq!(decode_leaf_hash(cat_hash(0)), None);
+        assert_eq!(decode_leaf_hash(0xBEBE_4000), None);
+
+        // Set up 3 categories (0=Body Hair, 1=Height Scale, 2=Tops).
+        ENABLED.store(true, Ordering::Release);
+        reset_session_state();
+        AM_TAB_IDX.store(6, Ordering::Release);
+        TOTAL_TABS.store(8, Ordering::Release); // 0..5 vanilla, 6=Appearance Menu, 7=Mandy & Vicki
+        CAT_COUNT.store(3, Ordering::Release);
+        CAT_LEAF_COUNTS[0].store(4, Ordering::Release);
+        CAT_LEAF_COUNTS[1].store(22, Ordering::Release);
+        CAT_LEAF_COUNTS[2].store(12, Ordering::Release);
+
+        // 1. Open Wardrobe (`count == 1`).
+        assert!(handle_cat_subcats(CAT_WARDROBE, 1, [NODE_WARDROBE, 0, 0], 1000, true));
+        assert!(is_in_wardrobe());
+        assert_eq!(poll_command(1000), Some(PendingCommand::WardrobeOpened));
+
+        // 2. Simulate putting on an item in Mandy & Vicki (tab 7), then switching to Appearance Menu
+        //    even when `ON_AM_TAB` had drifted false (e.g. cached tab / external tab count shift).
+        assert!(!handle_shop_menu_event([EV_ITEM_SELECTED, 7, TAB_GROUP_ID, 0, 0, 0], 1200, || {}));
+        assert!(!ON_AM_TAB.load(Ordering::Acquire));
+
+        // 3. Player opens Appearance Menu -> Tops (cat 2): Scaleform renders cat labels, self-healing ON_AM_TAB.
+        observe_text_lookup(cat_hash(0), 1500);
+        observe_text_lookup(cat_hash(1), 1501);
+        assert!(ON_AM_TAB.load(Ordering::Acquire));
+        assert_eq!(ACTIVE_CAT.load(Ordering::Acquire), u32::MAX);
+
+        // Select category 2 (Tops) -> passed through so GTA VI opens Tops submenu.
+        assert!(!handle_shop_menu_event([EV_ITEM_SELECTED, 2, 0, 0, 0, 0], 1600, || {}));
+        handle_cat_subcats(CAT_WARDROBE, 3, [NODE_WARDROBE, TXT_TAB_AM, cat_hash(2)], 1620, true);
+        assert_eq!(ACTIVE_CAT.load(Ordering::Acquire), 2);
+
+        // Stray duplicate Select hotkey 10 ms after entering category 2 MUST be swallowed WITHOUT committing!
+        assert!(handle_shop_menu_event(
+            [EV_SCREEN_HOTKEY, HK_SELECT_LO, 0, 0, 0, 0],
+            1630,
+            || {},
+        ));
+        assert_eq!(poll_command(1630), None);
+
+        // Real click on leaf 5 in Tops at t=2000 -> SWALLOWED and posts Commit(2, 5).
+        assert!(handle_shop_menu_event([EV_ITEM_SELECTED, 5, 0, 0, 0, 0], 2000, || {}));
+        assert_eq!(poll_command(2000), Some(PendingCommand::Commit { cat: 2, idx: 5 }));
+
+        // 4. REGRESSION TEST FOR BUG 1: equipping a clothing item triggers a background
+        //    `count == 2` (`[NODE_WARDROBE, TXT_TAB_AM]`) catalog refresh WITHOUT pressing Back!
+        //    `ACTIVE_CAT` MUST NOT be wiped to `u32::MAX`!
+        handle_cat_subcats(CAT_WARDROBE, 2, [NODE_WARDROBE, TXT_TAB_AM, 0], 2100, true);
+        assert_eq!(ACTIVE_CAT.load(Ordering::Acquire), 2);
+        // Next click inside Tops MUST still be swallowed (never leaks to native store screen)!
+        assert!(handle_shop_menu_event([EV_ITEM_SELECTED, 6, 0, 0, 0, 0], 2300, || {}));
+        assert_eq!(poll_command(2300), Some(PendingCommand::Commit { cat: 2, idx: 6 }));
+
+        // 5. Press Back -> cleanly returns to Category list.
+        assert!(!handle_shop_menu_event([EV_SCREEN_HOTKEY, HK_BACK_LO, 0, 0, 0, 0], 2500, || {}));
+        assert_eq!(ACTIVE_CAT.load(Ordering::Acquire), u32::MAX);
+        assert!(TAB_BAR_VISIBLE.load(Ordering::Acquire));
+
+        // 6. Drill into Height Scale (cat 1) EVEN IF GTA VI cached `GET_CATALOG_SUBCATEGORIES`
+        //    and NEVER re-called `hook_cat_subcats(count == 3)`! Scaleform's `hook_text_lookup`
+        //    on `leaf_hash(1, 0)` + `leaf_hash(1, 1)` MUST self-heal `ACTIVE_CAT = 1`!
+        assert!(!handle_shop_menu_event([EV_ITEM_SELECTED, 1, 0, 0, 0, 0], 3000, || {}));
+        observe_text_lookup(leaf_hash(1, 0), 3020);
+        observe_text_lookup(leaf_hash(1, 1), 3021);
+        assert!(ON_AM_TAB.load(Ordering::Acquire));
+        assert_eq!(ACTIVE_CAT.load(Ordering::Acquire), 1);
+
+        // Selecting Height Scale option 17 (1.50x) MUST be swallowed and commit (1, 17)!
+        assert!(handle_shop_menu_event([EV_ITEM_SELECTED, 17, 0, 0, 0, 0], 3400, || {}));
+        assert_eq!(poll_command(3400), Some(PendingCommand::Commit { cat: 1, idx: 17 }));
+
+        // 7. Save reload calls `reset_session_state()` -> zero stale state leaks across saves.
+        reset_session_state();
+        assert!(!is_in_wardrobe());
+        assert!(!ON_AM_TAB.load(Ordering::Acquire));
+        assert_eq!(ACTIVE_CAT.load(Ordering::Acquire), u32::MAX);
+        assert!(TAB_BAR_VISIBLE.load(Ordering::Acquire));
     }
 }
