@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.1.22-beta.14
+
+- **Fixed Walking in the Air at Smaller Body Scales (`0.50x–0.95x`) & Sinking at Larger Scales (`>1.00x`) (`height.rs`)**:
+  - Added exact local-skeleton foot-grounding Z offset (`dz_local = Z_SOLE_LOCAL * (1 / mult - 1)`, where `Z_SOLE_LOCAL = -0.985 m` from GTA VI's verified capsule-to-sole plane) applied inside our chained `crSkeleton` post-hook whenever the ped is upright and on foot (automatically disabled inside vehicles or when ragdolling/lying horizontal), planting Lucia's and Jason's feet cleanly on the ground at `60%`, `70%`, and giant scales without touching physics capsule collision!
+- **Fixed Breast Jiggle Physics Stretching Breasts on Wardrobe Exit (`height.rs`)**:
+  - Fixed two root causes behind the breast stretch spike seen after exiting Wardrobe:
+    1. `crSkeletonData + 0x28` uses `0x50`-byte `crBoneData` records (not `0x30`-byte `TransformV`), and raw vanilla bind poses also diverge from `vi_body` CBBE static breast shapes.
+    2. Replaced static bind-pose subtraction with a lock-free per-bone **EMA rest-pose tracker (`BreastJiggleState`)** with a same-frame duplicate-`Update` guard and `Full -> Mid` parent-first ordering: static CBBE/Wardrobe shapes now produce **zero static stretch (`< 0.1 mm`)** at every jiggle setting (`0%–250%`), while live high-frequency dynamic bounce scales cleanly in both free roam and intimacy!
+  - Also made `SKEL_Head` scaling idempotent (`[hscale, hscale, hscale]`) so repeated `crSkeleton::Update` calls on the same frame never compound.
+- **Fixed Native Wardrobe `"Black Halterneck Mini Dress"` Redirect & Second-Select Removal (`wardrobe_native.rs`, `lib.rs`)**:
+  - Diagnosed from live logs why every Appearance Menu Wardrobe item started opening `"Black Halterneck Mini Dress"` (`borrowed_refs[0]`): equipping an outfit inside `Outfits` (like `vi_body`'s `Naked`) auto-returned to the tab bar without sending `Back`, leaving `TAB_BAR_VISIBLE == false`, which froze `CUR_TAB` on `RB`/`LB` and made `observe_text_lookup` reject Appearance Menu's live labels so Select leaked through to GTA VI's borrowed `ItemRef`!
+  - Always advance `CUR_TAB` on `EV_TAB_NEXT`/`EV_TAB_PREV` whenever `ACTIVE_CAT == u32::MAX`, added 3-category-burst self-healing in `observe_text_lookup` + 2-leaf-burst fallback entry after Category Select, and upgraded `apply_native_single_item` & `RemovePiece` to check both `base` and live `Outfit::of(g, &me)` (fixing second-select removal on fallback pieces and after exiting/re-entering Wardrobe!) with instant in-place `[Worn]` / `Removed:` label updates.
+- **Smart VIper Phone OS -> Preview/Wardrobe View Transition (`lib.rs`)**:
+  - Opening Appearance Menu from **VIper Phone OS** keeps Lucia/Jason's 3D phone camera on top-level menus, and now automatically switches into the character framing / Wardrobe preview view the moment you enter **Clothes** or **Body editor** (and cleanly returns to the 3D phone when you back out to Main or close!).
+- **NEW — Scene / Intimacy Manual Alignment Offset (`Body editor > Scene / intimacy alignment` + Bindable Hotkeys)**:
+  - Added per-protagonist X/Y/Z alignment controls (`±50 cm` in `2 cm` / `5 cm` steps + `Reset to 0 cm`) and 7 bindable hotkeys (`align_up`, `align_down`, `align_fwd`, `align_back`, `align_left`, `align_right`, `align_reset`) so scaled characters can be lined up cleanly during `bbc-mods` intimacy scenes or photos!
+
 ## v0.1.22-beta.13
 
 - **Zero-Flicker Body Height Scaling (`CPed::SetMatrix` + `crSkeleton` Lockstep Hooks, `height.rs`)**:

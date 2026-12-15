@@ -238,7 +238,31 @@ fn register(m: &mut Mod) {
         mesh::undo(&w.mesh);
         Ok(())
     });
-    m.unbound_action("restore", move |g| wardrobe.borrow_mut().put_back(g));
+    {
+        let w = wardrobe.clone();
+        m.unbound_action("restore", move |g| w.borrow_mut().put_back(g));
+    }
+    for &(key_name, axis, delta_mm) in &[
+        ("align_up", 2usize, 20i32),
+        ("align_down", 2, -20),
+        ("align_fwd", 1, 20),
+        ("align_back", 1, -20),
+        ("align_left", 0, -20),
+        ("align_right", 0, 20),
+    ] {
+        let w = wardrobe.clone();
+        m.unbound_action(key_name, move |g| {
+            w.borrow_mut().nudge_scene_align(g, axis, delta_mm);
+            Ok(())
+        });
+    }
+    {
+        let w = wardrobe.clone();
+        m.unbound_action("align_reset", move |g| {
+            w.borrow_mut().reset_scene_align(g);
+            Ok(())
+        });
+    }
 }
 
 /// What the player reads before a rescan.
@@ -269,9 +293,10 @@ impl MenuHandler for SharedMenu {
         let mut w = self.0.borrow_mut();
         w.menu_open = true;
         w.opened_on_phone = height::is_cellphone_active();
+        w.phone_in_visual = false;
         if w.opened_on_phone {
             viper::log!(
-                "appearance: opened while native cellphone / Phone OS is active — keeping phone camera & plain list mode"
+                "appearance: opened while native cellphone / Phone OS is active — phone camera on top menu, switching to preview/wardrobe view inside Clothes & Body editor"
             );
         }
         let reopen = w.reopen.take();
@@ -302,6 +327,7 @@ impl MenuHandler for SharedMenu {
         let mut w = self.0.borrow_mut();
         w.menu_open = false;
         w.opened_on_phone = false;
+        w.phone_in_visual = false;
         w.leave_shop(g);
         w.camera.off(g);
         w.free_other(g);
@@ -851,8 +877,12 @@ struct Wardrobe {
     /// Active uncommitted hover breast-jiggle preview inside the native Safehouse Wardrobe `(slot, mult)`.
     native_jiggle_preview: Option<(usize, f32)>,
     /// `true` when Appearance Menu was opened while GTA VI's native 3D cellphone (e.g. VIper Phone OS)
-    /// is active, so we NEVER hijack the camera or fullscreen wardrobe overlay away from the phone!
+    /// is active, so top-level pages keep the 3D phone camera while entering Clothes / Body editor
+    /// switches cleanly to the Wardrobe/preview camera (`phone_in_visual`).
     opened_on_phone: bool,
+    /// `true` while navigating inside a visual editing submenu (`Clothes` / `Body editor` / scales)
+    /// after opening from VIper Phone OS so the player can see live changes on their character.
+    phone_in_visual: bool,
     /// One-shot log guard per protagonist slot (`[Jason, Lucia]`) when custom height applies live.
     height_apply_logged: [bool; 2],
     /// Per-protagonist external matrix-lock yield guard (detects VISF/intimacy `anchor_ped_matrix`
@@ -943,6 +973,7 @@ const MOVED_FROM_BODY: u32 = 28;
 const HEIGHT_EDIT: u32 = 29;
 const HEAD_SCALE_EDIT: u32 = 30;
 const JIGGLE_EDIT: u32 = 31;
+const ALIGN_EDIT: u32 = 32;
 const TREE_END: u32 = 120;
 
 /// What a row of the menu tree does.
@@ -974,6 +1005,7 @@ enum Go {
     HeightScale,
     HeadScale,
     BreastJiggle,
+    SceneAlign,
     ClearBodyShapeMorphs,
     ShaveBodyHair,
     ClearBodyHair,
@@ -1031,7 +1063,8 @@ const BODY_ROWS: Branch = &[
     (Go::BodySliders, "Body sliders (Beta)", "36 real-time continuous native body sliders + CBBE-compatible starter presets. Smooth Left/Right adjustment with zero outfit rebuild; automatically yields if vi_body / CBBE is installed."),
     (Go::HeightScale, "Height scale", "Scale character height cleanly from 0.50x to 2.00x (or restore to exact Vanilla 1.00x) with zero frame flicker — locks CPed::SetMatrix, ApplyScale, and crSkeleton::m_Parent together so body & head stay in lockstep alongside CBBE / bbc-mods."),
     (Go::HeadScale, "Head size scale", "Scale head size independently from 25% (Pinhead) to 300% (Donkey Kong Mode), or restore to Vanilla (100%). Scales SKEL_Head and all face/eye/hair descendants cleanly after CBBE / vi_body."),
-    (Go::BreastJiggle, "Breast jiggle physics", "Tune live breast jiggle motion from 0% (Frozen/Off) to 250% (Maximum), with 100% = Vanilla. Scales GTA VI's native SEC_L/R_Full_Breast & SEC_L/R_Mid_Breast secondary motion in free roam and intimacy (100% CBBE / vi_body compatible)."),
+    (Go::BreastJiggle, "Breast jiggle physics", "Tune live dynamic breast jiggle motion from 0% (Frozen/Off) to 250% (Maximum), with 100% = Vanilla. Uses EMA rest-pose tracking so static CBBE/Wardrobe breast shapes NEVER stretch while dynamic bounce scales cleanly."),
+    (Go::SceneAlign, "Scene / intimacy alignment", "Fine-tune X/Y/Z character offset (±50 cm in 2 cm steps, plus bindable align_* hotkeys) to line up scaled characters cleanly during bbc-mods intimacy scenes or photo poses."),
     (Go::ClearBodyShapeMorphs, "Clear Body Shape morphs (for CBBE)", "Removes any old MetaPed Body Shape morph pieces (e.g. Overall override, Breast/Butt/Hip morphs from prior presets) currently worn on this character and in saved Body Only profiles so CBBE / vi_body presets never flash or fight them. Keeps all clothes, hair, face, tattoos, and piercings."),
     (Go::OwnBody, "Parts that fit", "Only the kinds of body parts this body has now, and only those made for a man or a woman, whichever you are."),
     (Go::BodyAll, "All body parts", "Every body part in the game (head, hair, skin, makeup, tattoos, marks). Parts made for another body may look wrong or not show."),
@@ -1896,6 +1929,10 @@ impl Wardrobe {
                         let slot = self.offline_slot.or_else(|| self.target.lead_slot()).unwrap_or(self.last_lead_slot.min(1));
                         Row::submenu(label).detail(height::format_jiggle_scale(self.sliders.leads[slot].breast_jiggle()))
                     }
+                    Go::SceneAlign => {
+                        let slot = self.offline_slot.or_else(|| self.target.lead_slot()).unwrap_or(self.last_lead_slot.min(1));
+                        Row::submenu(label).detail(height::format_align_cm(height::get_align_mm(slot)))
+                    }
                     _ => Row::submenu(label),
                 };
                 match go {
@@ -1980,6 +2017,7 @@ impl Wardrobe {
             Go::HeightScale => menu.push(self.height_edit_page(g)),
             Go::HeadScale => menu.push(self.head_scale_edit_page(g)),
             Go::BreastJiggle => menu.push(self.jiggle_edit_page(g)),
+            Go::SceneAlign => menu.push(self.align_edit_page(g)),
             Go::ClearBodyShapeMorphs => {
                 self.clear_body_shape_morphs(g);
             }
@@ -3955,11 +3993,39 @@ impl Wardrobe {
         self.draw_shop(g, menu);
     }
 
-    /// True when GTA VI's native 3D cellphone (e.g. VIper Phone OS) is active, so we must NOT
-    /// hijack the camera or draw a fullscreen wardrobe overlay over Lucia's/Jason's phone screen.
+    /// Returns `true` for visual editing pages where opening from VIper Phone OS should switch
+    /// from the 3D phone camera into the character framing / Wardrobe preview view.
+    #[inline]
+    fn is_visual_page(id: u32) -> bool {
+        matches!(
+            id,
+            CLOTHES
+                | BODY_MENU
+                | BODY_EDITOR
+                | BODY_PIECE
+                | WORN
+                | SETS
+                | LIST
+                | PREVIEW
+                | SHOP
+                | BODY_SLIDERS
+                | SLIDER_PRESETS
+                | SLIDER_CAT
+                | SLIDER_EDIT
+                | HEIGHT_EDIT
+                | HEAD_SCALE_EDIT
+                | JIGGLE_EDIT
+                | ALIGN_EDIT
+        ) || (TREE..TREE_END).contains(&id)
+            || (CUSTOM..CUSTOM_END).contains(&id)
+    }
+
+    /// True when GTA VI's native 3D cellphone (e.g. VIper Phone OS) is active AND we are on a
+    /// top-level/non-visual menu page (so we keep the 3D phone camera on top-level menus, then
+    /// smoothly switch to Wardrobe/preview framing as soon as the player enters Clothes or Body editor!).
     #[inline]
     fn on_cellphone(&self) -> bool {
-        self.opened_on_phone || height::is_cellphone_active()
+        (self.opened_on_phone || height::is_cellphone_active()) && !self.phone_in_visual
     }
 
     /// True when the fullscreen wardrobe screen (`screen.gfx`) should be used instead of plain lists.
@@ -5811,10 +5877,12 @@ impl Wardrobe {
         let s1 = self.effective_scales(1);
         let active0 = !height::is_vanilla(s0.0)
             || !height::is_vanilla_head(s0.1)
-            || !height::is_vanilla_jiggle(s0.2);
+            || !height::is_vanilla_jiggle(s0.2)
+            || height::has_align_offset(0);
         let active1 = !height::is_vanilla(s1.0)
             || !height::is_vanilla_head(s1.1)
-            || !height::is_vanilla_jiggle(s1.2);
+            || !height::is_vanilla_jiggle(s1.2)
+            || height::has_align_offset(1);
         if !active0 && !active1 {
             return;
         }
@@ -5824,6 +5892,20 @@ impl Wardrobe {
         {
             if !active {
                 continue;
+            }
+            // Disable foot-grounding Z shift while seated inside a vehicle (seat anchor owns Z!).
+            if let Ok(me) = g.player() {
+                let lead_model = if slot == 0 { LEAD_MAN } else { LEAD_WOMAN };
+                let target_model = self.lead_redirects[slot].unwrap_or(lead_model);
+                if me.is_alive()
+                    && me
+                        .model()
+                        .ok()
+                        .is_some_and(|md| md == lead_model || md == target_model)
+                {
+                    let on_foot = me.vehicle().ok().flatten().is_none();
+                    height::set_slot_ground_enabled(slot, on_foot);
+                }
             }
             if !allow_yield {
                 if self.height_lock_guards[slot].is_yielding() {
@@ -6122,6 +6204,67 @@ impl Wardrobe {
             say(g, &format!("{who} breast jiggle: {}%", height::jiggle_to_x100(next)));
         }
         let updated = self.jiggle_edit_page(g);
+        if let Some(p) = menu.page_mut() {
+            p.set_rows(updated.rows);
+        }
+    }
+
+    fn nudge_scene_align(&mut self, g: &Game<'_>, axis: usize, delta_mm: i32) {
+        let slot = self.slider_slot(g);
+        let who = if slot == 0 { "Jason" } else { "Lucia" };
+        let mm = height::nudge_align_mm(slot, axis, delta_mm);
+        let (body_m, head_m, jig_m) = self.effective_scales(slot);
+        let _ = self.apply_scales_now(g, slot, body_m, head_m, jig_m, true);
+        say(g, &format!("{who} alignment: {}", height::format_align_cm(mm)));
+    }
+
+    fn reset_scene_align(&mut self, g: &Game<'_>) {
+        let slot = self.slider_slot(g);
+        let who = if slot == 0 { "Jason" } else { "Lucia" };
+        height::reset_align(slot);
+        let (body_m, head_m, jig_m) = self.effective_scales(slot);
+        let _ = self.apply_scales_now(g, slot, body_m, head_m, jig_m, true);
+        say(g, &format!("Reset {who}'s scene alignment to 0 cm"));
+    }
+
+    fn align_edit_page(&self, g: &Game<'_>) -> Page {
+        let slot = self.slider_slot(g);
+        let who = if slot == 0 { "Jason" } else { "Lucia" };
+        let mm = height::get_align_mm(slot);
+        let txt = height::format_align_cm(mm);
+        let desc = format!(
+            "Current alignment offset for {who}: {txt} (range ±50 cm). Useful for lining up scaled characters in bbc-mods intimacy scenes or photos. Also bindable live via align_up/down/fwd/back/left/right/reset hotkeys!"
+        );
+        let rows = alloc::vec![
+            Row::action("Height Up +2 cm (Z+)").detail(txt.clone()).description(desc.clone()),
+            Row::action("Height Down -2 cm (Z-)").detail(txt.clone()).description(desc.clone()),
+            Row::action("Height Up +5 cm (fast)").detail(txt.clone()).description(desc.clone()),
+            Row::action("Height Down -5 cm (fast)").detail(txt.clone()).description(desc.clone()),
+            Row::action("Forward +2 cm (Y+)").detail(txt.clone()).description(desc.clone()),
+            Row::action("Back -2 cm (Y-)").detail(txt.clone()).description(desc.clone()),
+            Row::action("Right +2 cm (X+)").detail(txt.clone()).description(desc.clone()),
+            Row::action("Left -2 cm (X-)").detail(txt.clone()).description(desc.clone()),
+            Row::action("Reset Alignment to 0 cm")
+                .detail(if mm == [0, 0, 0] { String::from("Active") } else { txt })
+                .description(format!("Clears all X/Y/Z alignment offsets for {who}.")),
+        ];
+        page(ALIGN_EDIT, &format!("Scene alignment: {who}"), rows)
+    }
+
+    fn align_edit_event(&mut self, g: &Game<'_>, menu: &mut Menu, row: usize) {
+        match row {
+            0 => self.nudge_scene_align(g, 2, 20),
+            1 => self.nudge_scene_align(g, 2, -20),
+            2 => self.nudge_scene_align(g, 2, 50),
+            3 => self.nudge_scene_align(g, 2, -50),
+            4 => self.nudge_scene_align(g, 1, 20),
+            5 => self.nudge_scene_align(g, 1, -20),
+            6 => self.nudge_scene_align(g, 0, 20),
+            7 => self.nudge_scene_align(g, 0, -20),
+            8 => self.reset_scene_align(g),
+            _ => return,
+        }
+        let updated = self.align_edit_page(g);
         if let Some(p) = menu.page_mut() {
             p.set_rows(updated.rows);
         }
@@ -6790,6 +6933,8 @@ impl Wardrobe {
     fn apply_native_single_item(
         &mut self,
         g: &Game<'_>,
+        cat: usize,
+        idx: usize,
         who: ScriptHandle,
         base: &[Item],
         label: &str,
@@ -6805,26 +6950,49 @@ impl Wardrobe {
             .by_hash
             .get(&item.hash)
             .is_some_and(|&pi| self.pieces[pi].body);
-        let already_worn = base.iter().any(|it| it.hash == item.hash);
+        // Check BOTH `base` AND the actual live ped `Outfit` so fallback outfit pieces and items
+        // worn prior to re-entering the Wardrobe ALWAYS match and toggle OFF reliably on Select!
+        let live_items: Vec<Item> = g
+            .ped_from_handle(who)
+            .and_then(|p| Outfit::of(g, &p).ok())
+            .map(|o| {
+                let items = o.items(g);
+                o.release(g);
+                items
+            })
+            .unwrap_or_default();
+        let effective_base: &[Item] = if !base.is_empty() && (base.iter().any(|it| it.hash == item.hash) || !live_items.iter().any(|it| it.hash == item.hash)) {
+            base
+        } else if !live_items.is_empty() {
+            &live_items
+        } else {
+            base
+        };
+        let already_worn = effective_base.iter().any(|it| it.hash == item.hash);
 
         // Selecting an already-worn clothing/accessory piece takes it off cleanly!
         if commit && !is_body_piece && already_worn {
-            let items: Vec<Item> = base.iter().copied().filter(|old| old.hash != item.hash).collect();
-            let filtered = self.apply_cbbe_compat_filter(base, items);
+            let items: Vec<Item> = effective_base
+                .iter()
+                .copied()
+                .filter(|old| old.hash != item.hash)
+                .collect();
+            let filtered = self.apply_cbbe_compat_filter(effective_base, items);
             let clean_lbl = label.strip_prefix("[Worn] ").unwrap_or(label);
             let what = format!("Wardrobe: removed {clean_lbl}");
             self.native_preview_base = Some((who, filtered.clone()));
             if model != 0 {
                 self.native_committed = Some((model, filtered.clone()));
             }
-            let _ = self.change(g, who, base, filtered, what);
+            wardrobe_native::set_label(wardrobe_native::leaf_hash(cat, idx), clean_lbl);
+            let _ = self.change(g, who, effective_base, filtered, what);
             return;
         }
 
         // For body/hair pieces with multiple variants, selecting again cycles its style/color.
         let mut style_suffix = String::new();
         if commit {
-            if let Some(cur_item) = base.iter().find(|it| it.hash == item.hash) {
+            if let Some(cur_item) = effective_base.iter().find(|it| it.hash == item.hash) {
                 if let Some(&pi) = self.by_hash.get(&item.hash) {
                     let p = &self.pieces[pi];
                     if p.variants.len() > 1 {
@@ -6836,7 +7004,7 @@ impl Wardrobe {
                 }
             }
         }
-        let mut items = base.to_vec();
+        let mut items = effective_base.to_vec();
         if let Some(&pi) = self.by_hash.get(&item.hash) {
             let new_p = &self.pieces[pi];
             let kind_hash = new_p.kind_hash;
@@ -6856,7 +7024,7 @@ impl Wardrobe {
             items.retain(|old| old.hash != item.hash);
         }
         items.push(item);
-        let filtered = self.apply_cbbe_compat_filter(base, items);
+        let filtered = self.apply_cbbe_compat_filter(effective_base, items);
         let clean_lbl = label.strip_prefix("[Worn] ").unwrap_or(label);
         let what = format!("Wardrobe: {clean_lbl}{style_suffix}");
         if commit {
@@ -6864,9 +7032,13 @@ impl Wardrobe {
             if model != 0 {
                 self.native_committed = Some((model, filtered.clone()));
             }
-            let _ = self.change(g, who, base, filtered, what);
+            if !is_body_piece {
+                let worn_lbl = wardrobe_native::format_row_label("", &format!("[Worn] {clean_lbl}"));
+                wardrobe_native::set_label(wardrobe_native::leaf_hash(cat, idx), &worn_lbl);
+            }
+            let _ = self.change(g, who, effective_base, filtered, what);
         } else {
-            let _ = self.change_from_restore_silent(g, who, base, filtered, what, None);
+            let _ = self.change_from_restore_silent(g, who, effective_base, filtered, what, None);
         }
     }
 
@@ -7134,16 +7306,32 @@ impl Wardrobe {
                     match entry {
                         wardrobe_native::NativeEntry::RemovePiece { label, hash } => {
                             if commit {
+                                let live_items: Vec<Item> = g
+                                    .ped_from_handle(who)
+                                    .and_then(|p| Outfit::of(g, &p).ok())
+                                    .map(|o| {
+                                        let items = o.items(g);
+                                        o.release(g);
+                                        items
+                                    })
+                                    .unwrap_or_default();
+                                let src: &[Item] = if base.iter().any(|old| old.hash == hash) || live_items.is_empty() {
+                                    &base
+                                } else {
+                                    &live_items
+                                };
                                 let items: Vec<Item> =
-                                    base.iter().copied().filter(|old| old.hash != hash).collect();
-                                let filtered = self.apply_cbbe_compat_filter(&base, items);
+                                    src.iter().copied().filter(|old| old.hash != hash).collect();
+                                let filtered = self.apply_cbbe_compat_filter(src, items);
                                 let clean = label.strip_prefix("Remove: ").unwrap_or(&label);
                                 let what = format!("Wardrobe: removed {clean}");
                                 self.native_preview_base = Some((who, filtered.clone()));
                                 if model != 0 {
                                     self.native_committed = Some((model, filtered.clone()));
                                 }
-                                let _ = self.change(g, who, &base, filtered, what);
+                                let done_lbl = wardrobe_native::format_row_label("Removed", clean);
+                                wardrobe_native::set_label(wardrobe_native::leaf_hash(cat, idx), &done_lbl);
+                                let _ = self.change(g, who, src, filtered, what);
                             }
                         }
                         wardrobe_native::NativeEntry::StripAllClothing { .. } => {
@@ -7195,11 +7383,11 @@ impl Wardrobe {
                         wardrobe_native::NativeEntry::Piece { label, piece_idx, variant } => {
                             if let Some(p) = self.pieces.get(piece_idx) {
                                 let item = Item { hash: p.hash, variant };
-                                self.apply_native_single_item(g, who, &base, &label, item, commit);
+                                self.apply_native_single_item(g, cat, idx, who, &base, &label, item, commit);
                             }
                         }
                         wardrobe_native::NativeEntry::FavoriteItem { label, item } => {
-                            self.apply_native_single_item(g, who, &base, &label, item, commit);
+                            self.apply_native_single_item(g, cat, idx, who, &base, &label, item, commit);
                         }
                         wardrobe_native::NativeEntry::Preset { path, launcher_idx, .. } => {
                             let preset = launcher_idx
@@ -7357,6 +7545,7 @@ impl MenuHandler for Wardrobe {
             Event::Selected { page: HEIGHT_EDIT, row } => self.height_edit_event(g, menu, row),
             Event::Selected { page: HEAD_SCALE_EDIT, row } => self.head_scale_edit_event(g, menu, row),
             Event::Selected { page: JIGGLE_EDIT, row } => self.jiggle_edit_event(g, menu, row),
+            Event::Selected { page: ALIGN_EDIT, row } => self.align_edit_event(g, menu, row),
             Event::Selected { page: at, row } if (CUSTOM..CUSTOM_END).contains(&at) => {
                 self.custom_event(g, menu, (at - CUSTOM) as usize, row)?;
             }
@@ -7550,6 +7739,18 @@ impl MenuHandler for Wardrobe {
                 }
             }
             _ => {}
+        }
+        // When launched from VIper Phone OS / native cellphone: stay on the 3D phone camera at the
+        // top-level menu, and smoothly switch into Wardrobe/character preview view as soon as the
+        // player enters Clothes or Body editor (returning to the 3D phone when backing out to Main!).
+        if self.opened_on_phone {
+            let want_visual = menu.page().is_some_and(|p| Self::is_visual_page(p.id));
+            if want_visual != self.phone_in_visual {
+                self.phone_in_visual = want_visual;
+                if self.shop.is_none() {
+                    self.rest_camera(g);
+                }
+            }
         }
         Ok(())
     }

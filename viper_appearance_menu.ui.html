@@ -172,7 +172,7 @@
 <body>
   <div class="stack">
     <div class="card">
-      <div class="section-title">Appearance Menu v0.1.22-beta.13 (Beta Channel)</div>
+      <div class="section-title">Appearance Menu v0.1.22-beta.14 (Beta Channel)</div>
       <div class="status">Beta build with native Mat34V Ped Height Slider (0.50x to 2.00x + Restore to Vanilla 1.00x, 100% CBBE / bbc-mods compatible, live-previewable in both Body editor and the native Safehouse Wardrobe), 12 browsable Native Safehouse Wardrobe submenus mirroring live onto the Wardrobe mirror ped + sticking on exit, full bbc-mods v0.7.28 coexistence, 36 continuous Body Sliders + CBBE starter presets, bbc-mods-safe Anti-Outfit-Reset Anchor protection, and unbreakable Body &amp; Genital Hair persistence.</div>
     </div>
     <div class="card">
@@ -336,6 +336,13 @@
         <div class="field"><label for="preset_3">Wear Preset 3</label><input id="preset_3" type="text" class="mono" /></div>
         <div class="field"><label for="preset_4">Wear Preset 4</label><input id="preset_4" type="text" class="mono" /></div>
         <div class="field"><label for="preset_5">Wear Preset 5</label><input id="preset_5" type="text" class="mono" /></div>
+        <div class="field"><label for="align_up">Align Up +2cm</label><input id="align_up" type="text" class="mono" /></div>
+        <div class="field"><label for="align_down">Align Down -2cm</label><input id="align_down" type="text" class="mono" /></div>
+        <div class="field"><label for="align_fwd">Align Fwd +2cm</label><input id="align_fwd" type="text" class="mono" /></div>
+        <div class="field"><label for="align_back">Align Back -2cm</label><input id="align_back" type="text" class="mono" /></div>
+        <div class="field"><label for="align_left">Align Left -2cm</label><input id="align_left" type="text" class="mono" /></div>
+        <div class="field"><label for="align_right">Align Right +2cm</label><input id="align_right" type="text" class="mono" /></div>
+        <div class="field"><label for="align_reset">Align Reset</label><input id="align_reset" type="text" class="mono" /></div>
       </div>
       <div class="status gap">Examples: F8, Shift+F8, Ctrl+K, none. The emulator uses F1. The trainer uses F8 for Never Wanted.</div>
     </details>
@@ -348,7 +355,7 @@
     </div>
   </div>
 <script>
-  const KEYS = { menu: "F8", restore: "none", rescan: "none", animal_attack: "none", preset_1: "none", preset_2: "none", preset_3: "none", preset_4: "none", preset_5: "none" };
+  const KEYS = { menu: "F8", restore: "none", rescan: "none", animal_attack: "none", preset_1: "none", preset_2: "none", preset_3: "none", preset_4: "none", preset_5: "none", align_up: "none", align_down: "none", align_fwd: "none", align_back: "none", align_left: "none", align_right: "none", align_reset: "none" };
   const FLAGS = { preview: true, wardrobe_screen: true, menu_camera: true, only_my_character: true, replace_same_place: true, keep_lower_details: false, no_tights_cull: false, native_wardrobe: true, sliders_uncapped: false, keep_anchor_accessory: true, persist_body_hair: true, yield_scale_in_intimacy: true, leg_holster_first: true, animals_attack: true, show_unsorted: true, show_codes: true, notifications: false };
   const SECONDS = 20, MAX_PRESETS = 20, MAX_BYTES = 3900, MAX_RESULTS = 60;
   const IDLE = "Changes apply the next time you start the game";

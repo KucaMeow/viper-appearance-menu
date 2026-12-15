@@ -318,25 +318,157 @@ pub fn parse_jiggle_value(s: &str) -> Option<f32> {
     Some(if v > 3.5 { clamp_jiggle(v / 100.0) } else { clamp_jiggle(v) })
 }
 
-/// Pure quaternion + translation scaling helper for breast secondary-motion (`SEC_*_Breast`)
-/// bones relative to their rest bind pose `(dq, dt)`. Clamps output strictly inside safe physical
-/// bounds (`±3.5 cm` translation, `±25°` rotation) so meshes never explode or tear.
+/// Verified GTA VI 1.0.2.1 unscaled capsule-origin-to-sole vertical distance (`SKEL_L_Toe0` is at
+/// `-0.968 m` below entity origin + `~0.017 m` sole thickness -> `-0.985 m` ground contact plane).
+pub const Z_SOLE_LOCAL: f32 = -0.985;
+
+/// Computes the exact local-skeleton Z shift (`dz_local`) so that a ped scaled by `mult` around
+/// its pelvis/capsule origin plants its feet cleanly on the ground instead of walking in the air
+/// (`mult < 1.0`) or sinking into the floor (`mult > 1.0`):
+///
+/// `WorldZ_sole = ped.z + (natural * mult) * (Z_SOLE_LOCAL + dz_local) == ped.z + natural * Z_SOLE_LOCAL`
+/// `=> dz_local = Z_SOLE_LOCAL * (1.0 / mult - 1.0)`.
+#[inline]
+pub fn foot_ground_local_dz(mult: f32) -> f32 {
+    let m = clamp(mult);
+    if is_vanilla(m) {
+        0.0
+    } else {
+        (Z_SOLE_LOCAL * (1.0 / m - 1.0)).clamp(-1.05, 0.55)
+    }
+}
+
+/// Lock-free per-bone EMA dynamic breast jiggle tracker:
+/// separates high-frequency jiggle oscillation `(lt - base_t, lq * base_q^-1)` from static rest
+/// posture and `vi_body`/CBBE breast shape offsets, eliminating ALL static stretching on Wardrobe
+/// exit, naked swaps, and CBBE presets while amplifying (`>100%`) or damping (`<100%`) live bounce!
+#[derive(Clone, Copy, Debug)]
+pub struct BreastJiggleState {
+    pub init: bool,
+    pub skel: usize,
+    pub base_q: [f32; 4],
+    pub base_t: [f32; 3],
+    pub last_out_q: [f32; 4],
+    pub last_out_t: [f32; 3],
+}
+
+impl BreastJiggleState {
+    pub const fn empty() -> Self {
+        Self {
+            init: false,
+            skel: 0,
+            base_q: [0.0, 0.0, 0.0, 1.0],
+            base_t: [0.0; 3],
+            last_out_q: [0.0, 0.0, 0.0, 1.0],
+            last_out_t: [0.0; 3],
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.init = false;
+        self.skel = 0;
+    }
+
+    /// Processes one live `pose_buf` breast bone `(lq, lt)` sample with multiplier `jiggle_mult`.
+    /// Returns `Some((new_q, new_t))` when the bone should be written, or `None` if this sample is
+    /// already our own output (e.g. a second `crSkeleton::Update` call on the same frame) or invalid.
+    pub fn step(
+        &mut self,
+        skel: usize,
+        lq: [f32; 4],
+        lt: [f32; 3],
+        jiggle_mult: f32,
+    ) -> Option<([f32; 4], [f32; 3])> {
+        if !lt[0].is_finite()
+            || !lt[1].is_finite()
+            || !lt[2].is_finite()
+            || lt[0].abs() > 2.0
+            || lt[1].abs() > 2.0
+            || lt[2].abs() > 2.0
+        {
+            return None;
+        }
+        let lq_n = quat_norm(lq);
+
+        // Guard against double-processing when `crSkeleton::Update` runs immediately after
+        // `crSkeleton::PoseAndUpdateFused` on the exact same `pose_buf` frame!
+        if self.init && self.skel == skel {
+            let dt_prev = (lt[0] - self.last_out_t[0]).abs()
+                + (lt[1] - self.last_out_t[1]).abs()
+                + (lt[2] - self.last_out_t[2]).abs();
+            let dq_prev = (lq_n[0] - self.last_out_q[0]).abs()
+                + (lq_n[1] - self.last_out_q[1]).abs()
+                + (lq_n[2] - self.last_out_q[2]).abs()
+                + (lq_n[3] - self.last_out_q[3]).abs();
+            if dt_prev < 1e-4 && dq_prev < 1e-4 {
+                return None;
+            }
+        }
+
+        // First observation, skeleton rebuild/Wardrobe swap, or large >8 cm discontinuity:
+        // latch exact rest pose immediately so static CBBE shape has ZERO stretch!
+        let jump_sq = if self.init && self.skel == skel {
+            let dx = lt[0] - self.base_t[0];
+            let dy = lt[1] - self.base_t[1];
+            let dz = lt[2] - self.base_t[2];
+            dx * dx + dy * dy + dz * dz
+        } else {
+            f32::INFINITY
+        };
+        if !self.init || self.skel != skel || jump_sq > 0.08 * 0.08 {
+            self.init = true;
+            self.skel = skel;
+            self.base_q = lq_n;
+            self.base_t = lt;
+            self.last_out_q = lq_n;
+            self.last_out_t = lt;
+            return None;
+        }
+
+        // Scale ONLY the high-frequency dynamic displacement relative to our smooth EMA rest pose!
+        let (nq, nt) = scale_jiggle_delta(self.base_q, self.base_t, lq_n, lt, jiggle_mult);
+
+        // Smoothly track slow posture/CBBE-preset shifts into the baseline (~0.2 s settling time)
+        // while preserving 3–10 Hz dynamic breast bounce as pure oscillation delta.
+        const ALPHA: f32 = 0.08;
+        self.base_t[0] += (lt[0] - self.base_t[0]) * ALPHA;
+        self.base_t[1] += (lt[1] - self.base_t[1]) * ALPHA;
+        self.base_t[2] += (lt[2] - self.base_t[2]) * ALPHA;
+        let dot = self.base_q[0] * lq_n[0]
+            + self.base_q[1] * lq_n[1]
+            + self.base_q[2] * lq_n[2]
+            + self.base_q[3] * lq_n[3];
+        let sign = if dot < 0.0 { -1.0 } else { 1.0 };
+        self.base_q = quat_norm([
+            self.base_q[0] + (lq_n[0] * sign - self.base_q[0]) * ALPHA,
+            self.base_q[1] + (lq_n[1] * sign - self.base_q[1]) * ALPHA,
+            self.base_q[2] + (lq_n[2] * sign - self.base_q[2]) * ALPHA,
+            self.base_q[3] + (lq_n[3] * sign - self.base_q[3]) * ALPHA,
+        ]);
+
+        self.last_out_q = nq;
+        self.last_out_t = nt;
+        Some((nq, nt))
+    }
+}
+
+/// Pure helper scaling dynamic breast displacement relative to a smooth rest baseline `(dq, dt)`.
+/// Translation delta is clamped strictly within `±2.5 cm` and rotation within `±18°`.
 #[inline]
 pub fn scale_jiggle_delta(
     dq: [f32; 4],
     dt: [f32; 3],
     lq: [f32; 4],
     lt: [f32; 3],
-    mult: f32,
+    jiggle_mult: f32,
 ) -> ([f32; 4], [f32; 3]) {
-    let m = clamp_jiggle(mult);
-    const MAX_TRANS_M: f32 = 0.035;
-    let dx = ((lt[0] - dt[0]) * m).clamp(-MAX_TRANS_M, MAX_TRANS_M);
-    let dy = ((lt[1] - dt[1]) * m).clamp(-MAX_TRANS_M, MAX_TRANS_M);
-    let dz = ((lt[2] - dt[2]) * m).clamp(-MAX_TRANS_M, MAX_TRANS_M);
-    let new_t = [dt[0] + dx, dt[1] + dy, dt[2] + dz];
-
-    // Relative rotation delta `delta_q = conj(dq) * lq` (shortest-arc hemisphere).
+    let m = clamp_jiggle(jiggle_mult);
+    let max_t = 0.025f32;
+    let new_t = [
+        dt[0] + ((lt[0] - dt[0]) * m).clamp(-max_t, max_t),
+        dt[1] + ((lt[1] - dt[1]) * m).clamp(-max_t, max_t),
+        dt[2] + ((lt[2] - dt[2]) * m).clamp(-max_t, max_t),
+    ];
     let dq_n = quat_norm(dq);
     let lq_n = quat_norm(lq);
     let dq_inv = [-dq_n[0], -dq_n[1], -dq_n[2], dq_n[3]];
@@ -344,12 +476,11 @@ pub fn scale_jiggle_delta(
     if rel[3] < 0.0 {
         rel = [-rel[0], -rel[1], -rel[2], -rel[3]];
     }
-    // Small-angle vector scaling clamped to sin(25 deg / 2) ≈ 0.2164.
     let mut vx = rel[0] * m;
     let mut vy = rel[1] * m;
     let mut vz = rel[2] * m;
     let v2 = vx * vx + vy * vy + vz * vz;
-    const MAX_SIN_HALF: f32 = 0.2164;
+    const MAX_SIN_HALF: f32 = 0.1564; // sin(9 deg) -> max 18 deg rotational bounce
     if v2 > MAX_SIN_HALF * MAX_SIN_HALF {
         let inv = MAX_SIN_HALF / sqrt_f32(v2);
         vx *= inv;
@@ -473,9 +604,77 @@ static TRACKED_SEC_BREAST_IDX: [AtomicI32; MAX_TRACKED_PEDS * 4] = [
 ];
 
 static SLOT_YIELDING: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+/// Enables automatic foot-grounding Z offset per slot (`true` on foot / in Wardrobe; `false` in vehicle).
+static SLOT_GROUND_ENABLE: [AtomicBool; 2] = [AtomicBool::new(true), AtomicBool::new(true)];
+/// Optional manual scene / intimacy alignment offset in millimetres (`[left/right X, fwd/back Y, up/down Z]`,
+/// clamped to `±500 mm` = `±50 cm`) per protagonist slot (`[0] = Jason`, `[1] = Lucia`).
+static SLOT_ALIGN_MM: [[AtomicI32; 3]; 2] = [
+    [AtomicI32::new(0), AtomicI32::new(0), AtomicI32::new(0)],
+    [AtomicI32::new(0), AtomicI32::new(0), AtomicI32::new(0)],
+];
+/// Per-tracked-entry (`4`) × 4 breast-bone (`SEC_L/R_Full/Mid_Breast`) EMA rest-pose trackers.
+static mut BREAST_EMA: [BreastJiggleState; MAX_TRACKED_PEDS * 4] =
+    [BreastJiggleState::empty(); MAX_TRACKED_PEDS * 4];
 static APPLY_SCALE_HITS: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
 static SET_MATRIX_HITS: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
 static SKEL_HOOK_HITS: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
+
+/// Sets whether automatic foot-grounding Z offset should be applied for `slot` (`false` in vehicles).
+pub fn set_slot_ground_enabled(slot: usize, on_foot: bool) {
+    if slot < 2 {
+        SLOT_GROUND_ENABLE[slot].store(on_foot, Ordering::Release);
+    }
+}
+
+/// Returns the manual scene/intimacy alignment offset in millimetres `[x, y, z]` for `slot`.
+pub fn get_align_mm(slot: usize) -> [i32; 3] {
+    if slot >= 2 {
+        return [0; 3];
+    }
+    [
+        SLOT_ALIGN_MM[slot][0].load(Ordering::Acquire),
+        SLOT_ALIGN_MM[slot][1].load(Ordering::Acquire),
+        SLOT_ALIGN_MM[slot][2].load(Ordering::Acquire),
+    ]
+}
+
+/// Nudges one alignment axis (`0=X left/right`, `1=Y fwd/back`, `2=Z up/down`) by `delta_mm` (clamped `±500 mm`).
+pub fn nudge_align_mm(slot: usize, axis: usize, delta_mm: i32) -> [i32; 3] {
+    if slot < 2 && axis < 3 {
+        let cur = SLOT_ALIGN_MM[slot][axis].load(Ordering::Acquire);
+        let next = cur.saturating_add(delta_mm).clamp(-500, 500);
+        SLOT_ALIGN_MM[slot][axis].store(next, Ordering::Release);
+    }
+    get_align_mm(slot)
+}
+
+/// Resets manual scene/intimacy alignment offset for `slot` back to `(0, 0, 0)`.
+pub fn reset_align(slot: usize) {
+    if slot < 2 {
+        for ax in 0..3 {
+            SLOT_ALIGN_MM[slot][ax].store(0, Ordering::Release);
+        }
+    }
+}
+
+/// Returns `true` if `slot` has any non-zero manual scene/intimacy alignment offset.
+pub fn has_align_offset(slot: usize) -> bool {
+    let a = get_align_mm(slot);
+    a[0] != 0 || a[1] != 0 || a[2] != 0
+}
+
+pub fn format_align_cm(mm: [i32; 3]) -> String {
+    if mm == [0, 0, 0] {
+        String::from("0 cm (Default)")
+    } else {
+        format!(
+            "X{:+.0} Y{:+.0} Z{:+.0} cm",
+            mm[0] as f32 / 10.0,
+            mm[1] as f32 / 10.0,
+            mm[2] as f32 / 10.0
+        )
+    }
+}
 
 fn cached_natural_scale(slot: usize) -> Option<f32> {
     if slot >= 2 {
@@ -627,8 +826,11 @@ pub fn clear_tracked_peds() {
         TRACKED_HEAD_IDX[i].store(-2, Ordering::Release);
         for k in 0..4 {
             TRACKED_SEC_BREAST_IDX[i * 4 + k].store(-2, Ordering::Release);
+            unsafe { (*core::ptr::addr_of_mut!(BREAST_EMA))[i * 4 + k].reset() };
         }
     }
+    reset_align(0);
+    reset_align(1);
 }
 
 #[inline]
@@ -1099,7 +1301,9 @@ mod runtime {
         let want_height = mult_x100 != VANILLA_X100 && !yielding;
         let want_head = head_x100 != VANILLA_X100 && !yielding;
         let want_jiggle = jiggle_x100 != VANILLA_X100;
-        if !want_height && !want_head && !want_jiggle {
+        let align_mm = get_align_mm(slot);
+        let want_align = align_mm[0] != 0 || align_mm[1] != 0 || align_mm[2] != 0;
+        if !want_height && !want_head && !want_jiggle && !want_align {
             return;
         }
         SKEL_HOOK_HITS[slot].fetch_add(1, Ordering::AcqRel);
@@ -1128,10 +1332,6 @@ mod runtime {
             }
         }
 
-        if !want_head && !want_jiggle {
-            return;
-        }
-
         let (Some(pose_buf), Some(part0_count), Some(total_bones), Some(active_slots)) = (
             rd::<usize>(skel),
             rd::<i32>(skel + 0x1D0),
@@ -1151,102 +1351,137 @@ mod runtime {
         let extra_parents = rd::<usize>(skel + 0x198).unwrap_or(0);
 
         // 2. Independent Head Size Scale (`25%`–`300%`) on `SKEL_Head` + full descendant propagation.
-        if want_head {
-            let mut head_idx = TRACKED_HEAD_IDX[entry_i].load(Ordering::Acquire);
-            if head_idx == -2 {
-                head_idx = bone_index_from_tag(skel, SKEL_HEAD_TAG);
-                TRACKED_HEAD_IDX[entry_i].store(head_idx, Ordering::Release);
-            }
-            if head_idx >= 0 && head_idx < total_bones {
-                let hsl = rd::<i16>(remap_base + (head_idx as usize) * 2).unwrap_or(-1);
-                if hsl >= 0 && (hsl as i32) < active_slots {
-                    let hscale = head_from_x100(head_x100);
-                    let lp = pose_buf + (hsl as usize) * 0x30;
-                    let ls = rd::<[f32; 4]>(lp + 0x20).unwrap_or([1.0, 1.0, 1.0, 0.0]);
-                    let new_ls = [
-                        (ls[0] * hscale).clamp(0.20, 3.20),
-                        (ls[1] * hscale).clamp(0.20, 3.20),
-                        (ls[2] * hscale).clamp(0.20, 3.20),
-                        ls[3],
-                    ];
-                    wr(lp + 0x20, new_ls);
-                    recompute_obj_from_parent(
-                        pose_buf, obj_base, remap_base, total_bones, active_slots,
-                        part0_count, part0_parents, extra_parents, head_idx,
-                    );
+        //    Idempotent direct `[hscale, hscale, hscale]` write so repeated `crSkeleton::Update`
+        //    passes on the same frame never compound!
+        let mut head_idx = TRACKED_HEAD_IDX[entry_i].load(Ordering::Acquire);
+        if (want_head || want_height) && head_idx == -2 {
+            head_idx = bone_index_from_tag(skel, SKEL_HEAD_TAG);
+            TRACKED_HEAD_IDX[entry_i].store(head_idx, Ordering::Release);
+        }
+        if want_head && head_idx >= 0 && head_idx < total_bones {
+            let hsl = rd::<i16>(remap_base + (head_idx as usize) * 2).unwrap_or(-1);
+            if hsl >= 0 && (hsl as i32) < active_slots {
+                let hscale = head_from_x100(head_x100).clamp(0.25, 3.00);
+                let lp = pose_buf + (hsl as usize) * 0x30;
+                let ls = rd::<[f32; 4]>(lp + 0x20).unwrap_or([1.0, 1.0, 1.0, 0.0]);
+                let new_ls = [hscale, hscale, hscale, ls[3]];
+                wr(lp + 0x20, new_ls);
+                recompute_obj_from_parent(
+                    pose_buf, obj_base, remap_base, total_bones, active_slots,
+                    part0_count, part0_parents, extra_parents, head_idx,
+                );
 
-                    // Stack-only dirty bitset (zero heap allocation!) to propagate `SKEL_Head`
-                    // scale cleanly down to every `part0` + `part1+` face/eye/jaw/hair descendant.
-                    let mut dirty = [0u64; 32];
-                    let set_dirty = |bits: &mut [u64; 32], idx: i32| {
-                        let u = idx as usize;
-                        if u < 2048 {
-                            bits[u >> 6] |= 1u64 << (u & 63);
-                        }
-                    };
-                    let is_dirty = |bits: &[u64; 32], idx: i32| -> bool {
-                        if idx < 0 {
-                            return false;
-                        }
-                        let u = idx as usize;
-                        u < 2048 && (bits[u >> 6] & (1u64 << (u & 63))) != 0
-                    };
-                    set_dirty(&mut dirty, head_idx);
+                // Stack-only dirty bitset (zero heap allocation!) to propagate `SKEL_Head`
+                // scale cleanly down to every `part0` + `part1+` face/eye/jaw/hair descendant.
+                let mut dirty = [0u64; 32];
+                let set_dirty = |bits: &mut [u64; 32], idx: i32| {
+                    let u = idx as usize;
+                    if u < 2048 {
+                        bits[u >> 6] |= 1u64 << (u & 63);
+                    }
+                };
+                let is_dirty = |bits: &[u64; 32], idx: i32| -> bool {
+                    if idx < 0 {
+                        return false;
+                    }
+                    let u = idx as usize;
+                    u < 2048 && (bits[u >> 6] & (1u64 << (u & 63))) != 0
+                };
+                set_dirty(&mut dirty, head_idx);
 
-                    // Two passes ensure even out-of-order `part1+` attachment chains propagate completely.
-                    for _pass in 0..2 {
-                        for bidx in 0..total_bones {
-                            if bidx == head_idx || is_dirty(&dirty, bidx) {
-                                continue;
-                            }
-                            let pidx = get_bone_parent(bidx, part0_count, part0_parents, extra_parents);
-                            if is_dirty(&dirty, pidx) {
-                                set_dirty(&mut dirty, bidx);
-                                recompute_obj_from_parent(
-                                    pose_buf, obj_base, remap_base, total_bones, active_slots,
-                                    part0_count, part0_parents, extra_parents, bidx,
-                                );
-                            }
+                for _pass in 0..2 {
+                    for bidx in 0..total_bones {
+                        if bidx == head_idx || is_dirty(&dirty, bidx) {
+                            continue;
+                        }
+                        let pidx = get_bone_parent(bidx, part0_count, part0_parents, extra_parents);
+                        if is_dirty(&dirty, pidx) {
+                            set_dirty(&mut dirty, bidx);
+                            recompute_obj_from_parent(
+                                pose_buf, obj_base, remap_base, total_bones, active_slots,
+                                part0_count, part0_parents, extra_parents, bidx,
+                            );
                         }
                     }
                 }
             }
         }
 
-        // 3. Breast Jiggle Physics Scaling (`0%`–`250%`) on `SEC_L/R_Full/Mid_Breast`.
-        if want_jiggle && valid_ptr(sd0) {
-            let bones_ptr = rd::<usize>(sd0 + 0x28).unwrap_or(0);
-            if valid_ptr(bones_ptr) {
-                let jmult = jiggle_from_x100(jiggle_x100);
-                for k in 0..4 {
-                    let slot_k = entry_i * 4 + k;
-                    let mut bidx = TRACKED_SEC_BREAST_IDX[slot_k].load(Ordering::Acquire);
-                    if bidx == -2 {
-                        bidx = bone_index_from_tag(skel, SEC_BREAST_TAGS[k]);
-                        TRACKED_SEC_BREAST_IDX[slot_k].store(bidx, Ordering::Release);
-                    }
-                    if bidx < 0 || bidx >= part0_count {
-                        continue;
-                    }
-                    let sl = rd::<i16>(remap_base + (bidx as usize) * 2).unwrap_or(-1);
-                    if sl < 0 || (sl as i32) >= active_slots {
-                        continue;
-                    }
-                    let bp = bones_ptr + (bidx as usize) * 0x30;
-                    let dq = rd::<[f32; 4]>(bp).unwrap_or([0.0, 0.0, 0.0, 1.0]);
-                    let dt = rd::<[f32; 3]>(bp + 0x10).unwrap_or([0.0; 3]);
-
-                    let lp = pose_buf + (sl as usize) * 0x30;
-                    let lq = rd::<[f32; 4]>(lp).unwrap_or([0.0, 0.0, 0.0, 1.0]);
-                    let lt = rd::<[f32; 3]>(lp + 0x10).unwrap_or([0.0; 3]);
-
-                    let (nq, nt) = scale_jiggle_delta(dq, dt, lq, lt, jmult);
+        // 3. ZERO-Stretch EMA Breast Jiggle Physics (`0%`–`250%`) on `SEC_L/R_Full/Mid_Breast`:
+        //    scales ONLY high-frequency dynamic motion relative to each bone's live EMA rest pose,
+        //    never reading raw `crSkeletonData` offsets or stretching static CBBE/Wardrobe shapes!
+        if want_jiggle {
+            let jmult = jiggle_from_x100(jiggle_x100);
+            // Order `Full` (0, 2) before `Mid` (1, 3) so parent transforms update before children.
+            for k in [0usize, 2, 1, 3] {
+                let slot_k = entry_i * 4 + k;
+                let mut bidx = TRACKED_SEC_BREAST_IDX[slot_k].load(Ordering::Acquire);
+                if bidx == -2 {
+                    bidx = bone_index_from_tag(skel, SEC_BREAST_TAGS[k]);
+                    TRACKED_SEC_BREAST_IDX[slot_k].store(bidx, Ordering::Release);
+                }
+                if bidx < 0 || bidx >= part0_count {
+                    continue;
+                }
+                let sl = rd::<i16>(remap_base + (bidx as usize) * 2).unwrap_or(-1);
+                if sl < 0 || (sl as i32) >= active_slots {
+                    continue;
+                }
+                let lp = pose_buf + (sl as usize) * 0x30;
+                let lq = rd::<[f32; 4]>(lp).unwrap_or([0.0, 0.0, 0.0, 1.0]);
+                let lt = rd::<[f32; 3]>(lp + 0x10).unwrap_or([0.0; 3]);
+                // SAFETY: `apply_skel_postpass` runs per-skeleton on the pose/render worker thread;
+                // each tracked entry `entry_i` owns its disjoint `[slot_k]` EMA state.
+                let step_out = unsafe {
+                    (*core::ptr::addr_of_mut!(BREAST_EMA))[slot_k].step(skel, lq, lt, jmult)
+                };
+                if let Some((nq, nt)) = step_out {
                     wr(lp, nq);
                     wr(lp + 0x10, [nt[0], nt[1], nt[2], 0.0f32]);
                     recompute_obj_from_parent(
                         pose_buf, obj_base, remap_base, total_bones, active_slots,
                         part0_count, part0_parents, extra_parents, bidx,
                     );
+                }
+            }
+        }
+
+        // 4. Foot-Grounding Z Offset (eliminates walking in the air at 0.50x–0.95x and sinking at
+        //    >1.00x!) + Optional Manual Scene / Intimacy Alignment Offset (X/Y/Z in local space).
+        let mut shift_x = 0.0f32;
+        let mut shift_y = 0.0f32;
+        let mut shift_z = 0.0f32;
+        if want_height && SLOT_GROUND_ENABLE[slot].load(Ordering::Acquire) {
+            // Confirm ped is upright (not ragdolling/lying flat/diving horizontal) before grounding!
+            let upright = if head_idx >= 0 && head_idx < total_bones {
+                let hsl = rd::<i16>(remap_base + (head_idx as usize) * 2).unwrap_or(-1);
+                if hsl >= 0 && (hsl as i32) < active_slots {
+                    let hz = rd::<f32>(obj_base + (hsl as usize) * 0x30 + 0x18).unwrap_or(0.6);
+                    hz.is_finite() && hz > 0.15
+                } else {
+                    true
+                }
+            } else {
+                true
+            };
+            if upright {
+                shift_z += foot_ground_local_dz(from_x100(mult_x100));
+            }
+        }
+        if want_align {
+            let eff_scale = if want_height { from_x100(mult_x100) } else { 1.0 };
+            let inv = (1.0 / eff_scale).clamp(0.5, 2.0);
+            shift_x += (align_mm[0] as f32 * 0.001) * inv;
+            shift_y += (align_mm[1] as f32 * 0.001) * inv;
+            shift_z += (align_mm[2] as f32 * 0.001) * inv;
+        }
+        if shift_x.abs() > 1e-4 || shift_y.abs() > 1e-4 || shift_z.abs() > 1e-4 {
+            for sl in 0..n {
+                let dst = obj_base + sl * 0x30 + 0x10;
+                if let Some(t) = rd::<[f32; 4]>(dst) {
+                    if t[0].is_finite() && t[1].is_finite() && t[2].is_finite() {
+                        wr(dst, [t[0] + shift_x, t[1] + shift_y, t[2] + shift_z, t[3]]);
+                    }
                 }
             }
         }
@@ -1664,9 +1899,70 @@ mod tests {
         assert!((t2[2] - 0.28).abs() < 1e-5);
         assert!(q2[0] > lq[0] * 1.8);
 
-        // Huge displacement clamps strictly within +-3.5cm.
+        // Huge displacement clamps strictly within +-2.5cm.
         let (_, t_huge) = scale_jiggle_delta(dq, dt, lq, [0.50, 0.20, 0.30], 2.5);
-        assert!((t_huge[0] - (dt[0] + 0.035)).abs() < 1e-5);
+        assert!((t_huge[0] - (dt[0] + 0.025)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn ema_breast_jiggle_has_zero_static_stretch_and_scales_dynamic_bounce() {
+        let mut st = BreastJiggleState::empty();
+        let skel = 0x1_133C_C860usize;
+        let cbbe_rest_q = quat_norm([0.04, -0.06, 0.02, 0.997]);
+        let cbbe_rest_t = [0.22, 0.14, -0.09]; // static CBBE breast offset away from vanilla origin
+
+        // 1. Static pose (Wardrobe exit / naked / standing): ZERO stretch across 100 frames at 250%!
+        assert!(st.step(skel, cbbe_rest_q, cbbe_rest_t, 2.50).is_none());
+        for _ in 0..100 {
+            if let Some((_, nt)) = st.step(skel, cbbe_rest_q, cbbe_rest_t, 2.50) {
+                let err = (nt[0] - cbbe_rest_t[0]).abs()
+                    + (nt[1] - cbbe_rest_t[1]).abs()
+                    + (nt[2] - cbbe_rest_t[2]).abs();
+                assert!(err < 1e-4, "static CBBE pose stretched by {err} m!");
+            }
+        }
+
+        // 2. Dynamic +8 mm bounce pulse at 200% amplifies to +16 mm without moving static center!
+        let bounced_t = [cbbe_rest_t[0] + 0.008, cbbe_rest_t[1], cbbe_rest_t[2]];
+        let (_, nt200) = st.step(skel, cbbe_rest_q, bounced_t, 2.00).expect("dynamic bounce emits");
+        assert!((nt200[0] - (cbbe_rest_t[0] + 0.016)).abs() < 1e-4);
+
+        // 3. Duplicate crSkeleton::Update call on the exact same frame is safely skipped!
+        assert!(st.step(skel, cbbe_rest_q, nt200, 2.00).is_none());
+
+        // 4. 0% freezes dynamic bounce back to rest baseline cleanly!
+        let (_, nt0) = st.step(skel, cbbe_rest_q, [cbbe_rest_t[0] - 0.008, cbbe_rest_t[1], cbbe_rest_t[2]], 0.0).unwrap();
+        assert!((nt0[0] - cbbe_rest_t[0]).abs() < 0.002);
+    }
+
+    #[test]
+    fn foot_ground_offset_plants_feet_at_all_scales() {
+        // Vanilla 1.00x -> exact 0.0 offset.
+        assert_eq!(foot_ground_local_dz(1.00), 0.0);
+        // 0.60x smaller ped shifts down in local space so world foot Z equals vanilla ground Z!
+        let dz60 = foot_ground_local_dz(0.60);
+        let world_z_60 = 0.60 * (Z_SOLE_LOCAL + dz60);
+        assert!((world_z_60 - Z_SOLE_LOCAL).abs() < 1e-4, "0.60x world foot z={world_z_60}");
+        // 0.70x smaller ped plants cleanly on ground!
+        let dz70 = foot_ground_local_dz(0.70);
+        let world_z_70 = 0.70 * (Z_SOLE_LOCAL + dz70);
+        assert!((world_z_70 - Z_SOLE_LOCAL).abs() < 1e-4, "0.70x world foot z={world_z_70}");
+        // 1.50x giant ped shifts up so feet don't sink into the floor!
+        let dz150 = foot_ground_local_dz(1.50);
+        let world_z_150 = 1.50 * (Z_SOLE_LOCAL + dz150);
+        assert!((world_z_150 - Z_SOLE_LOCAL).abs() < 1e-4, "1.50x world foot z={world_z_150}");
+    }
+
+    #[test]
+    fn manual_alignment_offset_nudges_clamps_and_resets() {
+        reset_align(1);
+        assert!(!has_align_offset(1));
+        assert_eq!(nudge_align_mm(1, 2, 20), [0, 0, 20]);
+        assert_eq!(nudge_align_mm(1, 1, -40), [0, -40, 20]);
+        assert!(has_align_offset(1));
+        assert_eq!(nudge_align_mm(1, 0, 9999), [500, -40, 20]);
+        reset_align(1);
+        assert!(!has_align_offset(1));
     }
 
     #[test]

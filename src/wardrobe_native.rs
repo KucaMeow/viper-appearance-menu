@@ -353,8 +353,11 @@ static ENTERED_CAT_AT_MS: AtomicU64 = AtomicU64::new(0);
 // submenus, external mod tab shifts, and save reloads).
 static LAST_LEAF_RENDER_CAT: AtomicU32 = AtomicU32::new(u32::MAX);
 static LAST_LEAF_RENDER_MS: AtomicU64 = AtomicU64::new(0);
+static LAST_LEAF_RENDER_HASH: AtomicU32 = AtomicU32::new(0);
 static LAST_CAT_RENDER_HASH: AtomicU32 = AtomicU32::new(0);
 static LAST_CAT_RENDER_MS: AtomicU64 = AtomicU64::new(0);
+static CAT_BURST_COUNT: AtomicU32 = AtomicU32::new(0);
+static CAT_BURST_START_MS: AtomicU64 = AtomicU64::new(0);
 /// Set whenever the user presses Select inside a NON-Appearance-Menu Safehouse Wardrobe tab
 /// (`Outfits -> Naked`, `Mandy and Vicki`, vanilla tabs, `Body Studio`) so Appearance Menu clears
 /// any earlier `native_committed` snapshot and NEVER overwrites their later external Wardrobe choice
@@ -415,8 +418,11 @@ pub fn reset_session_state() {
     ENTERED_CAT_AT_MS.store(0, Ordering::Release);
     LAST_LEAF_RENDER_CAT.store(u32::MAX, Ordering::Release);
     LAST_LEAF_RENDER_MS.store(0, Ordering::Release);
+    LAST_LEAF_RENDER_HASH.store(0, Ordering::Release);
     LAST_CAT_RENDER_HASH.store(0, Ordering::Release);
     LAST_CAT_RENDER_MS.store(0, Ordering::Release);
+    CAT_BURST_COUNT.store(0, Ordering::Release);
+    CAT_BURST_START_MS.store(0, Ordering::Release);
     EXTERNAL_WARDROBE_COMMIT.store(false, Ordering::Release);
 }
 
@@ -736,31 +742,75 @@ fn observe_text_lookup(hash: u32, now: u64) {
         let cat_u32 = ci as u32;
         let matches_pending = PENDING_DRILL_CAT.load(Ordering::Acquire) == cat_u32;
         let prev = ACTIVE_CAT.load(Ordering::Acquire);
+        let prev_leaf_cat = LAST_LEAF_RENDER_CAT.swap(cat_u32, Ordering::AcqRel);
+        let prev_leaf_hash = LAST_LEAF_RENDER_HASH.swap(hash, Ordering::AcqRel);
+        let prev_leaf_ms = LAST_LEAF_RENDER_MS.swap(now, Ordering::AcqRel);
         if prev == cat_u32 {
-            LAST_LEAF_RENDER_CAT.store(cat_u32, Ordering::Release);
-            LAST_LEAF_RENDER_MS.store(now, Ordering::Release);
-        } else if prev == u32::MAX && matches_pending {
-            // ONLY promote `ACTIVE_CAT` when the player explicitly clicked Category `ci` on the
-            // Appearance Menu tab (`PENDING_DRILL_CAT == ci`) — never from bare `li > 0`
-            // background/cached Scaleform lookups!
+            return;
+        }
+        let last_sel = LAST_CAT_SELECT_MS
+            .load(Ordering::Acquire)
+            .max(LAST_ANY_SELECT_MS.load(Ordering::Acquire));
+        let last_back = LAST_BACK_MS.load(Ordering::Acquire);
+        let recent_select_leaf_burst = prev_leaf_cat == cat_u32
+            && prev_leaf_hash != 0
+            && prev_leaf_hash != hash
+            && now.saturating_sub(prev_leaf_ms) <= 150
+            && now.saturating_sub(last_sel) <= 1500
+            && last_sel >= last_back
+            && now.saturating_sub(last_back) > 250;
+        if prev == u32::MAX && (matches_pending || recent_select_leaf_burst) {
+            // Promote `ACTIVE_CAT` either when `PENDING_DRILL_CAT == ci` OR when Scaleform renders
+            // 2+ distinct leaves of `ci` right after an explicit Category Select on `Appearance Menu`
+            // (resilient even if `FOCUSED_IDX` lagged by 1, while still blocking stale sibling-tab cache!).
             ACTIVE_CAT.store(cat_u32, Ordering::Release);
             PENDING_DRILL_CAT.store(u32::MAX, Ordering::Release);
-            LAST_LEAF_RENDER_CAT.store(cat_u32, Ordering::Release);
-            LAST_LEAF_RENDER_MS.store(now, Ordering::Release);
             TAB_BAR_VISIBLE.store(false, Ordering::Release);
             PREVIEW_DIRTY.store(false, Ordering::Release);
             ENTERED_CAT_AT_MS.store(now, Ordering::Release);
             FOCUSED_IDX.store(0, Ordering::Release);
         }
     } else if decode_cat_hash(hash).is_some() {
-        if on_different_tab {
-            return;
-        }
         // Inside a leaf submenu, GTA VI's header breadcrumb only looks up ONE `cat_hash`
         // (the active category's title). On the top-level Category list, Scaleform looks up
         // MULTIPLE distinct `cat_hash`es within a few milliseconds!
         let prev_h = LAST_CAT_RENDER_HASH.swap(hash, Ordering::AcqRel);
         let prev_ms = LAST_CAT_RENDER_MS.swap(now, Ordering::AcqRel);
+        let burst_n = if prev_h != 0 && prev_h != hash && now.saturating_sub(prev_ms) <= 150 {
+            let start = CAT_BURST_START_MS.load(Ordering::Acquire);
+            if start == 0 || now.saturating_sub(start) > 250 {
+                CAT_BURST_START_MS.store(now, Ordering::Release);
+                CAT_BURST_COUNT.store(2, Ordering::Release);
+                2
+            } else {
+                CAT_BURST_COUNT.fetch_add(1, Ordering::AcqRel).saturating_add(1)
+            }
+        } else if prev_h != hash {
+            CAT_BURST_START_MS.store(now, Ordering::Release);
+            CAT_BURST_COUNT.store(1, Ordering::Release);
+            1
+        } else {
+            CAT_BURST_COUNT.load(Ordering::Acquire)
+        };
+
+        // If `CUR_TAB` had drifted (e.g. after `Outfits -> Naked` auto-returned to the tab bar
+        // without sending `Back`), a genuine burst of >= 3 distinct `cat_hash`es right after a
+        // tab switch / Back press proves Scaleform is rendering the `Appearance Menu` Category list!
+        if on_different_tab {
+            let last_nav = LAST_TAB_SWITCH_MS
+                .load(Ordering::Acquire)
+                .max(LAST_BACK_MS.load(Ordering::Acquire));
+            if burst_n >= 3 && now.saturating_sub(last_nav) <= 2500 {
+                if am_idx != u32::MAX {
+                    CUR_TAB.store(am_idx, Ordering::Release);
+                }
+                ON_AM_TAB.store(true, Ordering::Release);
+                ACTIVE_CAT.store(u32::MAX, Ordering::Release);
+                PENDING_DRILL_CAT.store(u32::MAX, Ordering::Release);
+                TAB_BAR_VISIBLE.store(true, Ordering::Release);
+            }
+            return;
+        }
         if prev_h != 0 && prev_h != hash && now.saturating_sub(prev_ms) <= 250 {
             let cur_active = ACTIVE_CAT.load(Ordering::Acquire);
             let last_back = LAST_BACK_MS.load(Ordering::Acquire);
@@ -931,6 +981,11 @@ fn handle_shop_menu_event(ev: [u32; 6], now: u64, refresh_tabs: impl FnOnce()) -
     }
 
     // 3. RB / LB tab switching.
+    //    NOTE: Equipping an outfit inside `Outfits` (e.g. `vi_body` `Naked`) auto-returns to the
+    //    top-level tab bar WITHOUT sending a Back event, leaving `TAB_BAR_VISIBLE == false` if we
+    //    gated RB/LB on it! Whenever we are NOT inside an Appearance Menu leaf submenu
+    //    (`ACTIVE_CAT == u32::MAX`), GTA VI firing `EV_TAB_NEXT`/`EV_TAB_PREV` guarantees the tab
+    //    bar is active — always advance `CUR_TAB` so it never drifts and leaks Select to borrowed refs!
     if matches!(ev[0], EV_TAB_NEXT | EV_TAB_PREV) {
         LAST_TAB_SWITCH_MS.store(now, Ordering::Release);
         refresh_tabs();
@@ -938,10 +993,11 @@ fn handle_shop_menu_event(ev: [u32; 6], now: u64, refresh_tabs: impl FnOnce()) -
         let total = TOTAL_TABS.load(Ordering::Acquire);
         let prev = CUR_TAB.load(Ordering::Acquire);
         if IN_WARDROBE.load(Ordering::Acquire)
-            && TAB_BAR_VISIBLE.load(Ordering::Acquire)
+            && ACTIVE_CAT.load(Ordering::Acquire) == u32::MAX
             && total > 1
             && prev < total
         {
+            TAB_BAR_VISIBLE.store(true, Ordering::Release);
             let next = if ev[0] == EV_TAB_NEXT {
                 (prev + 1) % total
             } else {
@@ -2161,7 +2217,39 @@ mod tests {
         assert!(handle_shop_menu_event([EV_ITEM_SELECTED, 3, 0, 0, 0, 0], 4600, || {}));
         assert_eq!(poll_command(4600), Some(PendingCommand::Commit { cat: 2, idx: 3 }));
 
-        // 8. Save reload calls `reset_session_state()` -> zero stale state leaks across saves.
+        // 8. REGRESSION TEST FOR "BLACK HALTERNECK MINI DRESS" BORROWED-REF REDIRECT:
+        //    User equips `Naked` inside `Outfits` (tab 0 -> `count == 3` sets `TAB_BAR_VISIBLE=false`),
+        //    and GTA VI auto-returns to the top-level tab bar WITHOUT sending Back. Pressing LB/RB
+        //    MUST still switch tabs cleanly (and a 3-category burst self-heals even if `CUR_TAB` drifted!),
+        //    so clicking a category and selecting a leaf is 100% swallowed (never leaks to borrowed refs!).
+        assert!(!handle_shop_menu_event([EV_ITEM_SELECTED, 0, TAB_GROUP_ID, 0, 0, 0], 5000, || {}));
+        assert!(!handle_shop_menu_event([EV_ITEM_SELECTED, 2, 0, 0, 0, 0], 5050, || {})); // Select Naked
+        handle_cat_subcats(CAT_WARDROBE, 3, [NODE_WARDROBE, 0x0EBA_FD9B, 0xBEBE_1234], 5060, true);
+        assert!(!TAB_BAR_VISIBLE.load(Ordering::Acquire)); // Native drill hid tab bar, no Back sent!
+        // Now press LB 3 times from tab 0 -> 8 -> 7 -> 6 (Appearance Menu) across 9 tabs!
+        assert!(!handle_shop_menu_event([EV_TAB_PREV, 0, 0, 0, 0, 0], 5200, || {}));
+        assert!(!handle_shop_menu_event([EV_TAB_PREV, 0, 0, 0, 0, 0], 5300, || {}));
+        assert!(!handle_shop_menu_event([EV_TAB_PREV, 0, 0, 0, 0, 0], 5400, || {}));
+        assert!(ON_AM_TAB.load(Ordering::Acquire));
+        assert_eq!(CUR_TAB.load(Ordering::Acquire), 6);
+        // Even if `CUR_TAB` had drifted to 5, a 3-category burst right after tab switch self-heals it!
+        CUR_TAB.store(5, Ordering::Release);
+        ON_AM_TAB.store(false, Ordering::Release);
+        observe_text_lookup(cat_hash(0), 5420);
+        observe_text_lookup(cat_hash(1), 5425);
+        observe_text_lookup(cat_hash(2), 5430);
+        assert!(ON_AM_TAB.load(Ordering::Acquire));
+        assert_eq!(CUR_TAB.load(Ordering::Acquire), 6);
+        // Click category 1 even if `FOCUSED_IDX` was stale (`0` instead of `1`) -> 2-leaf burst enters cat 1!
+        assert!(!handle_shop_menu_event([EV_SCREEN_HOTKEY, HK_SELECT_LO, 0, 0, 0, 0], 5500, || {}));
+        observe_text_lookup(leaf_hash(1, 0), 5530);
+        observe_text_lookup(leaf_hash(1, 1), 5535);
+        assert_eq!(ACTIVE_CAT.load(Ordering::Acquire), 1);
+        // Select inside cat 1 MUST be swallowed (returns true, NEVER leaks to borrowed_refs[0]!).
+        assert!(handle_shop_menu_event([EV_ITEM_SELECTED, 2, 0, 0, 0, 0], 5800, || {}));
+        assert_eq!(poll_command(5800), Some(PendingCommand::Commit { cat: 1, idx: 2 }));
+
+        // 9. Save reload calls `reset_session_state()` -> zero stale state leaks across saves.
         reset_session_state();
         assert!(!is_in_wardrobe());
         assert!(!ON_AM_TAB.load(Ordering::Acquire));
