@@ -679,35 +679,40 @@ fn observe_text_lookup(hash: u32, now: u64) {
     if !ENABLED.load(Ordering::Acquire) || !IN_WARDROBE.load(Ordering::Acquire) {
         return;
     }
-    if let Some((ci, li)) = decode_leaf_hash(hash) {
-        let cat_u32 = ci as u32;
-        let matches_pending = PENDING_DRILL_CAT.load(Ordering::Acquire) == cat_u32;
-        let last_back = LAST_BACK_MS.load(Ordering::Acquire);
-        // Ignore outgoing stale leaf lookups rendered in the final frames right after pressing
-        // Back unless the player already drilled back into `cat_u32` (`matches_pending`).
-        if !matches_pending && last_back > 0 && now.saturating_sub(last_back) <= 500 {
+    let am_idx = AM_TAB_IDX.load(Ordering::Acquire);
+    let cur_tab = CUR_TAB.load(Ordering::Acquire);
+    let on_different_tab = am_idx != u32::MAX && cur_tab != am_idx;
+
+    if let Some((ci, _li)) = decode_leaf_hash(hash) {
+        if on_different_tab || !ON_AM_TAB.load(Ordering::Acquire) {
+            // Never allow cached/background Scaleform text lookups from a previously visited
+            // Appearance Menu submenu (e.g. `Height Scale`) to hijack sibling tabs like
+            // `Body Studio` (tab 7) or `Mandy and Vicki` (tab 8)!
             return;
         }
-        LAST_LEAF_RENDER_CAT.store(cat_u32, Ordering::Release);
-        LAST_LEAF_RENDER_MS.store(now, Ordering::Release);
+        let cat_u32 = ci as u32;
+        let matches_pending = PENDING_DRILL_CAT.load(Ordering::Acquire) == cat_u32;
         let prev = ACTIVE_CAT.load(Ordering::Acquire);
-        if prev != cat_u32 {
-            // Confirm this is a genuine rendered leaf list (either multiple rows rendered,
-            // matches a pending drill-down, or arrived shortly after a user Select press).
-            let recent_select = now.saturating_sub(LAST_ANY_SELECT_MS.load(Ordering::Acquire)) <= 2000;
-            if li > 0 || recent_select || matches_pending {
-                ON_AM_TAB.store(true, Ordering::Release);
-                ACTIVE_CAT.store(cat_u32, Ordering::Release);
-                PENDING_DRILL_CAT.store(u32::MAX, Ordering::Release);
-                TAB_BAR_VISIBLE.store(false, Ordering::Release);
-                PREVIEW_DIRTY.store(false, Ordering::Release);
-                if prev == u32::MAX {
-                    ENTERED_CAT_AT_MS.store(now, Ordering::Release);
-                    FOCUSED_IDX.store(0, Ordering::Release);
-                }
-            }
+        if prev == cat_u32 {
+            LAST_LEAF_RENDER_CAT.store(cat_u32, Ordering::Release);
+            LAST_LEAF_RENDER_MS.store(now, Ordering::Release);
+        } else if prev == u32::MAX && matches_pending {
+            // ONLY promote `ACTIVE_CAT` when the player explicitly clicked Category `ci` on the
+            // Appearance Menu tab (`PENDING_DRILL_CAT == ci`) — never from bare `li > 0`
+            // background/cached Scaleform lookups!
+            ACTIVE_CAT.store(cat_u32, Ordering::Release);
+            PENDING_DRILL_CAT.store(u32::MAX, Ordering::Release);
+            LAST_LEAF_RENDER_CAT.store(cat_u32, Ordering::Release);
+            LAST_LEAF_RENDER_MS.store(now, Ordering::Release);
+            TAB_BAR_VISIBLE.store(false, Ordering::Release);
+            PREVIEW_DIRTY.store(false, Ordering::Release);
+            ENTERED_CAT_AT_MS.store(now, Ordering::Release);
+            FOCUSED_IDX.store(0, Ordering::Release);
         }
     } else if decode_cat_hash(hash).is_some() {
+        if on_different_tab {
+            return;
+        }
         // Inside a leaf submenu, GTA VI's header breadcrumb only looks up ONE `cat_hash`
         // (the active category's title). On the top-level Category list, Scaleform looks up
         // MULTIPLE distinct `cat_hash`es within a few milliseconds!
@@ -723,7 +728,6 @@ fn observe_text_lookup(hash: u32, now: u64) {
             if cur_active == u32::MAX {
                 ON_AM_TAB.store(true, Ordering::Release);
                 TAB_BAR_VISIBLE.store(true, Ordering::Release);
-                let am_idx = AM_TAB_IDX.load(Ordering::Acquire);
                 if am_idx != u32::MAX {
                     CUR_TAB.store(am_idx, Ordering::Release);
                 }
@@ -737,7 +741,6 @@ fn observe_text_lookup(hash: u32, now: u64) {
                 LAST_LEAF_RENDER_CAT.store(u32::MAX, Ordering::Release);
                 ON_AM_TAB.store(true, Ordering::Release);
                 TAB_BAR_VISIBLE.store(true, Ordering::Release);
-                let am_idx = AM_TAB_IDX.load(Ordering::Acquire);
                 if am_idx != u32::MAX {
                     CUR_TAB.store(am_idx, Ordering::Release);
                 }
@@ -770,9 +773,12 @@ fn handle_cat_subcats(catalog: u32, count: u32, elems: [u32; 3], now: u64, show:
             let last_back = LAST_BACK_MS.load(Ordering::Acquire);
             if cur_cat != u32::MAX {
                 // CRITICAL: only leave `ACTIVE_CAT` if the user actually pressed Back or switched
-                // tabs! Background `SHOP_MENU` refreshes right after equipping a piece of clothing
-                // must NEVER wipe `ACTIVE_CAT` while the user is still inside a submenu.
-                if now.saturating_sub(last_back) <= 1000 || now.saturating_sub(last_sw) <= 600 {
+                // tabs *after* entering `cur_cat`! Background `SHOP_MENU` refreshes right after
+                // opening or equipping inside a category must NEVER wipe `ACTIVE_CAT`.
+                let entered_at = ENTERED_CAT_AT_MS.load(Ordering::Acquire);
+                if (last_back >= entered_at && now.saturating_sub(last_back) <= 1000)
+                    || (last_sw >= entered_at && now.saturating_sub(last_sw) <= 600)
+                {
                     ACTIVE_CAT.store(u32::MAX, Ordering::Release);
                     PENDING_DRILL_CAT.store(u32::MAX, Ordering::Release);
                     LAST_LEAF_RENDER_CAT.store(u32::MAX, Ordering::Release);
@@ -970,7 +976,9 @@ fn handle_shop_menu_event(ev: [u32; 6], now: u64, refresh_tabs: impl FnOnce()) -
         let count = CAT_LEAF_COUNTS[active_cat as usize].load(Ordering::Acquire);
         match ev[0] {
             EV_ITEM_FOCUSED if ev[2] != TAB_GROUP_ID => {
-                if ev[1] < count {
+                if ev[1] < count
+                    && now.saturating_sub(LAST_SELECT_MS.load(Ordering::Acquire)) >= 200
+                {
                     FOCUSED_IDX.store(ev[1], Ordering::Release);
                     PREVIEW_DIRTY.store(true, Ordering::Release);
                     post_command(
@@ -1676,6 +1684,21 @@ mod runtime {
         orig(mgr, channel, ev_ptr);
     }
 
+    /// Shared safe detour/chainer for other modules (e.g. `height.rs` `CPedMetaPedScale::ApplyScale`).
+    pub(crate) unsafe fn detour_or_chain_rva(
+        rva: u32,
+        expected: &[u8],
+        replacement: usize,
+        orig_out: &AtomicUsize,
+    ) -> Result<&'static str, String> {
+        let base = hooks::game_base();
+        let size = hooks::game_size();
+        if base == 0 {
+            return Err(String::from("game image base unavailable"));
+        }
+        detour_or_chain(base, size, rva, expected, replacement, orig_out)
+    }
+
     pub fn install(enabled: bool) {
         ENABLED.store(enabled, Ordering::Release);
         set_label(TXT_TAB_AM, "Appearance Menu");
@@ -1808,6 +1831,17 @@ mod runtime {
         ENABLED.store(enabled, Ordering::Release);
         set_label(TXT_TAB_AM, "Appearance Menu");
     }
+}
+
+/// Shared cross-DLL `E9`/`FF 25` detour/chainer exposed for `height.rs` (Windows runtime only).
+#[cfg(all(not(test), target_os = "windows", target_arch = "x86_64"))]
+pub(crate) unsafe fn detour_or_chain_rva(
+    rva: u32,
+    expected: &[u8],
+    replacement: usize,
+    orig_out: &AtomicUsize,
+) -> Result<&'static str, String> {
+    runtime::detour_or_chain_rva(rva, expected, replacement, orig_out)
 }
 
 /// Installs (or cleanly chains alongside `bbc-mods` / Extended Shops) the native safehouse wardrobe hooks.
@@ -1975,15 +2009,27 @@ mod tests {
         assert!(is_in_wardrobe());
         assert_eq!(poll_command(1000), Some(PendingCommand::WardrobeOpened));
 
-        // 2. Simulate putting on an item in Mandy & Vicki (tab 7), then switching to Appearance Menu
-        //    even when `ON_AM_TAB` had drifted false (e.g. cached tab / external tab count shift).
+        // 2. Simulate putting on an item in Body Studio (tab 7) / Mandy & Vicki (tab 8):
+        //    background Scaleform lookups of cached `Height Scale` (`leaf_hash(1, 5)`) or
+        //    `cat_hash(0..2)` while on tab 7/8 MUST NEVER hijack `ON_AM_TAB` or `ACTIVE_CAT`!
+        TOTAL_TABS.store(9, Ordering::Release); // 0..5 vanilla, 6=Appearance Menu, 7=Body Studio, 8=Mandy & Vicki
         assert!(!handle_shop_menu_event([EV_ITEM_SELECTED, 7, TAB_GROUP_ID, 0, 0, 0], 1200, || {}));
         assert!(!ON_AM_TAB.load(Ordering::Acquire));
+        observe_text_lookup(leaf_hash(1, 5), 1250);
+        observe_text_lookup(cat_hash(0), 1251);
+        observe_text_lookup(cat_hash(1), 1252);
+        assert!(!ON_AM_TAB.load(Ordering::Acquire));
+        assert_eq!(ACTIVE_CAT.load(Ordering::Acquire), u32::MAX);
+        // Clicking row 4 in Body Studio MUST pass through (never swallowed as Height Scale!).
+        assert!(!handle_shop_menu_event([EV_ITEM_SELECTED, 4, 0, 0, 0, 0], 1300, || {}));
+        assert_eq!(poll_command(1300), None);
 
-        // 3. Player opens Appearance Menu -> Tops (cat 2): Scaleform renders cat labels, self-healing ON_AM_TAB.
-        observe_text_lookup(cat_hash(0), 1500);
-        observe_text_lookup(cat_hash(1), 1501);
+        // 3. Switch via LB from Body Studio (tab 7) to Appearance Menu (tab 6):
+        assert!(!handle_shop_menu_event([EV_TAB_PREV, 0, 0, 0, 0, 0], 1500, || {}));
         assert!(ON_AM_TAB.load(Ordering::Acquire));
+        assert_eq!(ACTIVE_CAT.load(Ordering::Acquire), u32::MAX);
+        // Stale background `leaf_hash(1, 5)` while sitting on Category list MUST NOT hijack `ACTIVE_CAT`!
+        observe_text_lookup(leaf_hash(1, 5), 1520);
         assert_eq!(ACTIVE_CAT.load(Ordering::Acquire), u32::MAX);
 
         // Select category 2 (Tops) -> passed through so GTA VI opens Tops submenu.
@@ -2028,7 +2074,9 @@ mod tests {
 
         // Selecting Height Scale option 17 (1.50x) MUST be swallowed and commit (1, 17)!
         assert!(handle_shop_menu_event([EV_ITEM_SELECTED, 17, 0, 0, 0, 0], 3400, || {}));
-        assert_eq!(poll_command(3400), Some(PendingCommand::Commit { cat: 1, idx: 17 }));
+        // Trailing `EV_ITEM_FOCUSED` 20 ms after commit MUST NOT overwrite the commit with a stale preview!
+        assert!(!handle_shop_menu_event([EV_ITEM_FOCUSED, 4, 0, 0, 0, 0], 3420, || {}));
+        assert_eq!(poll_command(3600), Some(PendingCommand::Commit { cat: 1, idx: 17 }));
 
         // 7. REGRESSION TEST FOR BACK-PRESS SCALEFORM RACE:
         //    Inside Height Scale (cat 1), press Back at t=4000; Scaleform repaints one outgoing

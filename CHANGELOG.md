@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.1.22-beta.12
+
+- **Fixed Native Wardrobe Sibling-Tab Hijack After Visiting `Height Scale` (`wardrobe_native.rs`)**:
+  - Diagnosed from live logs why visiting `Height Scale` and then switching to `Body Studio` (tab 7) or `Mandy and Vicki` (tab 8) caused clicks in sibling tabs to change height: GTA VI's Scaleform cache continued issuing background `CTheText::Lookup` calls for `Height Scale` leaf hashes (`li > 0`), and `observe_text_lookup` promoted `ON_AM_TAB = true` and `ACTIVE_CAT = 1` without checking `CUR_TAB == AM_TAB_IDX` or `PENDING_DRILL_CAT`.
+  - Restricted `observe_text_lookup` so leaf lookups can **only** enter `ACTIVE_CAT` when `ON_AM_TAB && CUR_TAB == AM_TAB_IDX && PENDING_DRILL_CAT == ci`, blocked stale `cat_hash` lookups while on sibling tabs, and added a 200 ms post-commit focus guard so trailing `EV_ITEM_FOCUSED` events cannot overwrite a committed height with a stale hover preview.
+- **Zero-Flicker Native Height Scaling (`CPedMetaPedScale::ApplyScale` Post-Hook + 60 Hz Enforcement, `height.rs`)**:
+  - Added a chained post-hook on GTA VI 1.0.2.1's `CPedMetaPedScale::ApplyScale` (`0x140B4B010`, 13-byte PIC prologue) so whenever GTA VI or `vi_body` rebuilds a ped/preset/outfit, the user's height multiplier is re-stamped onto `Mat34V` `+0x5C`/`+0x6C` **before `ApplyScale` returns** (zero frames at the wrong scale, eliminating scale oscillation/flicker!).
+  - Upgraded `tick_live_heights` to a zero-overhead per-frame (`g.every(0)`) check when non-vanilla.
+- **Clean External Synced-Scene Yield (Prevents Floating Watches/Accessories & Scale Fighting During `bbc-mods` VISF Intimacy)**:
+  - Added `ExternalLockGuard` in `height.rs` to detect when an external synced-scene mod (`bbc-mods` VISF `anchor_ped_matrix`) locks `CPed +0x5C/+0x6C` to exact `0.0` (`1.00x`) every frame; Appearance Menu now yields cleanly for the duration of the scene (keeping paired contact alignment and preventing attached watches/accessories from detaching/floating) and automatically restores your saved height the moment the scene ends!
+
 ## v0.1.22-beta.11
 
 - **Hardened Native Safehouse Wardrobe Back-Press Submenu Transition (`observe_text_lookup`)**:

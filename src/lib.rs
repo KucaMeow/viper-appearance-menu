@@ -89,6 +89,7 @@ fn register(m: &mut Mod) {
     );
     sliders::install(sliders_store.cbbe_compat);
     wardrobe_native::install(sliders_store.native_wardrobe);
+    height::install();
     let wardrobe = Wardrobe {
         mine_only: m.setting_bool("only_my_character").unwrap_or(true),
         replace: m.setting_bool("replace_same_place").unwrap_or(true),
@@ -187,6 +188,12 @@ fn register(m: &mut Mod) {
                 if wardrobe_native::has_pending() {
                     w.tick_native_wardrobe(g);
                 }
+            }
+            Ok(Flow::Continue)
+        });
+        let w_ht = w_pin.clone();
+        g.every(0, move |g| {
+            if let Ok(mut w) = w_ht.try_borrow_mut() {
                 w.tick_live_heights(g);
             }
             Ok(Flow::Continue)
@@ -209,6 +216,7 @@ fn register(m: &mut Mod) {
         let mut w = w.borrow_mut();
         sliders::shutdown();
         wardrobe_native::shutdown();
+        height::shutdown();
         w.restore_all_heights_to_vanilla(g);
         w.details.restore_all();
         w.clear_lead_redirects(g);
@@ -821,6 +829,9 @@ struct Wardrobe {
     native_height_preview: Option<(usize, f32)>,
     /// One-shot log guard per protagonist slot (`[Jason, Lucia]`) when custom height applies live.
     height_apply_logged: [bool; 2],
+    /// Per-protagonist external matrix-lock yield guard (detects VISF/intimacy `anchor_ped_matrix`
+    /// clamping `+0x5C/+0x6C` to `0.0`, yields cleanly during the scene, and restores on exit).
+    height_lock_guards: [height::ExternalLockGuard; 2],
     /// Last outfit explicitly committed from inside the native safehouse wardrobe `"Appearance Menu"` tab,
     /// verified once right after Wardrobe exit so GTA VI's exit script cannot overwrite committed edits.
     native_committed: Option<(u64, Vec<Item>)>,
@@ -5579,9 +5590,12 @@ impl Wardrobe {
             return 0;
         }
         let m = height::clamp(mult);
+        height::set_slot_mult(slot, m);
         if height::is_vanilla(m) && !force_restore_vanilla {
             return 0;
         }
+        let now_ms = g.now_ms();
+        let apply_hits = height::apply_scale_hits(slot);
         let lead_model = if slot == 0 { LEAD_MAN } else { LEAD_WOMAN };
         let target_model = self.lead_redirects[slot].unwrap_or(lead_model);
         let mut applied = 0usize;
@@ -5602,6 +5616,17 @@ impl Wardrobe {
                     if let Some(out) = height::apply_to_ped(addr, opt_slot, m, force_restore_vanilla) {
                         seen.push(addr);
                         applied += 1;
+                        if out.wrote {
+                            if let Ok(p) = me.position() {
+                                self.height_lock_guards[slot].note_write(
+                                    addr,
+                                    [p.x, p.y, p.z],
+                                    out.encoded,
+                                    now_ms,
+                                    apply_hits,
+                                );
+                            }
+                        }
                         if out.wrote && !height::is_vanilla(m) && !self.height_apply_logged[slot] {
                             self.height_apply_logged[slot] = true;
                             let who = if slot == 0 { "Jason" } else { "Lucia" };
@@ -5650,21 +5675,81 @@ impl Wardrobe {
         applied
     }
 
-    /// Lightweight 10 Hz height keeper: zero-cost when both protagonists are at `1.00x (Vanilla)`,
-    /// and re-stamps native `Mat34V` `+0x5C`/`+0x6C` if outfit rebuilds, spawns, or Wardrobe clone
-    /// creation reset scale back to natural.
+    /// Per-frame (`g.every(0)`) height keeper: O(1) no-op when both protagonists are at `1.00x (Vanilla)`.
+    /// Works alongside our `CPedMetaPedScale::ApplyScale` post-hook to eliminate any rebuild flicker,
+    /// and yields cleanly via `ExternalLockGuard` whenever an external synced-scene mod (e.g. VISF
+    /// intimacy) locks `CPed` transform to `0.0` so watches/accessories never detach or float.
     pub(crate) fn tick_live_heights(&mut self, g: &Game<'_>) {
         if !self.sliders.loaded {
             return;
         }
-        for slot in 0..2 {
-            let desired = match self.native_height_preview {
-                Some((pslot, pmult)) if pslot == slot => pmult,
-                _ => self.sliders.leads[slot].height(),
-            };
-            if !height::is_vanilla(desired) {
-                let _ = self.apply_height_now(g, slot, desired, false);
+        let d0 = match self.native_height_preview {
+            Some((0, pmult)) => pmult,
+            _ => self.sliders.leads[0].height(),
+        };
+        let d1 = match self.native_height_preview {
+            Some((1, pmult)) => pmult,
+            _ => self.sliders.leads[1].height(),
+        };
+        if height::is_vanilla(d0) && height::is_vanilla(d1) {
+            return;
+        }
+        let now_ms = g.now_ms();
+        for (slot, desired) in [(0usize, d0), (1usize, d1)] {
+            if height::is_vanilla(desired) {
+                continue;
             }
+            // Check player ped against `ExternalLockGuard` so we yield cleanly if VISF intimacy
+            // locks `CPed +0x5C/+0x6C` to exact `0.0` every frame.
+            let lead_model = if slot == 0 { LEAD_MAN } else { LEAD_WOMAN };
+            let target_model = self.lead_redirects[slot].unwrap_or(lead_model);
+            if let Ok(me) = g.player() {
+                if me.is_alive()
+                    && me
+                        .model()
+                        .ok()
+                        .is_some_and(|md| md == lead_model || md == target_model)
+                {
+                    let addr = me.entity().address();
+                    if let (Ok(p), Some((cur_xy, cur_z))) =
+                        (me.position(), height::read_live_encoded(addr))
+                    {
+                        let nat = height::natural_scale_of(addr, Some(slot));
+                        let target_enc = height::encode_mat34v_scale(nat, desired);
+                        let hits = height::apply_scale_hits(slot);
+                        match self.height_lock_guards[slot].step(
+                            now_ms,
+                            addr,
+                            [p.x, p.y, p.z],
+                            cur_xy,
+                            cur_z,
+                            target_enc,
+                            hits,
+                        ) {
+                            height::SyncAction::EnteredYield => {
+                                height::set_slot_yielding(slot, true);
+                                let who = if slot == 0 { "Jason" } else { "Lucia" };
+                                viper::log!(
+                                    "height: external scene matrix lock detected on {who} — yielding cleanly to 1.00x until scene ends"
+                                );
+                                continue;
+                            }
+                            height::SyncAction::Yielding => {
+                                continue;
+                            }
+                            height::SyncAction::ExitedYield => {
+                                height::set_slot_yielding(slot, false);
+                                let who = if slot == 0 { "Jason" } else { "Lucia" };
+                                viper::log!(
+                                    "height: external scene ended on {who} — restoring saved height {desired:.2}x"
+                                );
+                            }
+                            height::SyncAction::Apply => {}
+                        }
+                    }
+                }
+            }
+            let _ = self.apply_height_now(g, slot, desired, false);
         }
     }
 
@@ -5725,6 +5810,8 @@ impl Wardrobe {
             _ => return,
         };
         self.native_height_preview = None;
+        self.height_lock_guards[slot].reset();
+        height::set_slot_yielding(slot, false);
         self.sliders.leads[slot].set_height(next);
         self.write_sliders(g);
         let _ = self.apply_height_now(g, slot, next, true);
@@ -6485,6 +6572,8 @@ impl Wardrobe {
                     if let wardrobe_native::NativeEntry::HeightScale { scale_x100, .. } = entry {
                         let slot = self.slider_slot(g);
                         let mult = height::from_x100(scale_x100);
+                        self.height_lock_guards[slot].reset();
+                        height::set_slot_yielding(slot, false);
                         if commit {
                             self.native_height_preview = None;
                             self.sliders.leads[slot].set_height(mult);
