@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.1.22-beta.17
+
+- CDN cache-bust rebuild of `v0.1.22-beta.16` (identical fixes & features).
+
 ## v0.1.22-beta.16
 
 - **Fixed Floating Hair & Eyelashes at Small Body Scales (`0.50x–0.95x`) + Flush Ground Contact (`height.rs`)**:
