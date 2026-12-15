@@ -15,6 +15,7 @@ mod catalog;
 mod copy;
 mod current;
 mod details;
+mod face_sculpt;
 mod guard;
 mod height;
 mod holster;
@@ -78,6 +79,8 @@ fn register(m: &mut Mod) {
     let keep_anchor_toml = m.setting_bool("keep_anchor_accessory");
     let persist_bh_toml = m.setting_bool("persist_body_hair");
     let yield_intimacy_toml = m.setting_bool("yield_scale_in_intimacy");
+    let auto_align_toml = m.setting_bool("auto_align_intimacy");
+    let align_mode_toml = m.setting("align_contact_mode").and_then(height::AlignContactMode::parse_key);
     let height_jason_toml = m.setting("height_jason").and_then(height::parse_value);
     let height_lucia_toml = m.setting("height_lucia").and_then(height::parse_value);
     let head_jason_toml = m.setting("head_jason").and_then(height::parse_head_value);
@@ -91,6 +94,8 @@ fn register(m: &mut Mod) {
         keep_anchor_toml,
         persist_bh_toml,
         yield_intimacy_toml,
+        auto_align_toml,
+        align_mode_toml,
         [height_jason_toml, height_lucia_toml],
         [head_jason_toml, head_lucia_toml],
         [jiggle_jason_toml, jiggle_lucia_toml],
@@ -876,6 +881,10 @@ struct Wardrobe {
     native_head_preview: Option<(usize, f32)>,
     /// Active uncommitted hover breast-jiggle preview inside the native Safehouse Wardrobe `(slot, mult)`.
     native_jiggle_preview: Option<(usize, f32)>,
+    /// Active uncommitted hover Face Sculptor preset preview inside the native Safehouse Wardrobe `(slot, face)`.
+    native_face_preview: Option<(usize, face_sculpt::CharacterFace)>,
+    /// Channel index currently open inside `FACE_SCULPT_EDIT`.
+    face_open_idx: usize,
     /// `true` when Appearance Menu was opened while GTA VI's native 3D cellphone (e.g. VIper Phone OS)
     /// is active, so top-level pages keep the 3D phone camera while entering Clothes / Body editor
     /// switches cleanly to the Wardrobe/preview camera (`phone_in_visual`).
@@ -974,6 +983,8 @@ const HEIGHT_EDIT: u32 = 29;
 const HEAD_SCALE_EDIT: u32 = 30;
 const JIGGLE_EDIT: u32 = 31;
 const ALIGN_EDIT: u32 = 32;
+const FACE_SCULPT: u32 = 33;
+const FACE_SCULPT_EDIT: u32 = 34;
 const TREE_END: u32 = 120;
 
 /// What a row of the menu tree does.
@@ -1004,6 +1015,7 @@ enum Go {
     BodySliders,
     HeightScale,
     HeadScale,
+    FaceSculpt,
     BreastJiggle,
     SceneAlign,
     ClearBodyShapeMorphs,
@@ -1063,8 +1075,9 @@ const BODY_ROWS: Branch = &[
     (Go::BodySliders, "Body sliders (Beta)", "36 real-time continuous native body sliders + CBBE-compatible starter presets. Smooth Left/Right adjustment with zero outfit rebuild; automatically yields if vi_body / CBBE is installed."),
     (Go::HeightScale, "Height scale", "Scale character height cleanly from 0.50x to 2.00x (or restore to exact Vanilla 1.00x) with zero frame flicker — locks CPed::SetMatrix, ApplyScale, and crSkeleton::m_Parent together so body & head stay in lockstep alongside CBBE / bbc-mods."),
     (Go::HeadScale, "Head size scale", "Scale head size independently from 25% (Pinhead) to 300% (Donkey Kong Mode), or restore to Vanilla (100%). Scales SKEL_Head and all face/eye/hair descendants cleanly after CBBE / vi_body."),
+    (Go::FaceSculpt, "Face sculptor", "Sculpt live FACIAL/FB face bones (jaw, chin, cheekbones, eyes, brows, lips, mouth width, face width/length) + starter presets. Works alongside CBBE / vi_body, Head Size Scale, and live facial expressions!"),
     (Go::BreastJiggle, "Breast jiggle physics", "Tune live dynamic breast jiggle motion from 0% (Frozen/Off) to 250% (Maximum), with 100% = Vanilla. Uses EMA rest-pose tracking so static CBBE/Wardrobe breast shapes NEVER stretch while dynamic bounce scales cleanly."),
-    (Go::SceneAlign, "Scene / intimacy alignment", "Fine-tune X/Y/Z character offset (±50 cm in 2 cm steps, plus bindable align_* hotkeys) to line up scaled characters cleanly during bbc-mods intimacy scenes or photo poses."),
+    (Go::SceneAlign, "Scene / intimacy alignment", "Auto-align scaled characters cleanly during bbc-mods intimacy (Pelvis / Oral / Hand contact detection) + manual X/Y/Z fine-tune (±50 cm in 2 cm steps, plus bindable align_* hotkeys)."),
     (Go::ClearBodyShapeMorphs, "Clear Body Shape morphs (for CBBE)", "Removes any old MetaPed Body Shape morph pieces (e.g. Overall override, Breast/Butt/Hip morphs from prior presets) currently worn on this character and in saved Body Only profiles so CBBE / vi_body presets never flash or fight them. Keeps all clothes, hair, face, tattoos, and piercings."),
     (Go::OwnBody, "Parts that fit", "Only the kinds of body parts this body has now, and only those made for a man or a woman, whichever you are."),
     (Go::BodyAll, "All body parts", "Every body part in the game (head, hair, skin, makeup, tattoos, marks). Parts made for another body may look wrong or not show."),
@@ -1925,13 +1938,30 @@ impl Wardrobe {
                         let slot = self.offline_slot.or_else(|| self.target.lead_slot()).unwrap_or(self.last_lead_slot.min(1));
                         Row::submenu(label).detail(height::format_head_scale(self.sliders.leads[slot].head_scale()))
                     }
+                    Go::FaceSculpt => {
+                        let slot = self.offline_slot.or_else(|| self.target.lead_slot()).unwrap_or(self.last_lead_slot.min(1));
+                        let n = self.sliders.leads[slot].face.active_count();
+                        Row::submenu(label).detail(if n == 0 {
+                            String::from("Vanilla")
+                        } else {
+                            format!("{n} active")
+                        })
+                    }
                     Go::BreastJiggle => {
                         let slot = self.offline_slot.or_else(|| self.target.lead_slot()).unwrap_or(self.last_lead_slot.min(1));
                         Row::submenu(label).detail(height::format_jiggle_scale(self.sliders.leads[slot].breast_jiggle()))
                     }
                     Go::SceneAlign => {
                         let slot = self.offline_slot.or_else(|| self.target.lead_slot()).unwrap_or(self.last_lead_slot.min(1));
-                        Row::submenu(label).detail(height::format_align_cm(height::get_align_mm(slot)))
+                        let manual = height::get_align_mm(slot);
+                        let detail = if manual != [0, 0, 0] {
+                            height::format_align_cm(manual)
+                        } else if self.sliders.auto_align_intimacy {
+                            String::from("Auto ON")
+                        } else {
+                            String::from("0 cm (Auto OFF)")
+                        };
+                        Row::submenu(label).detail(detail)
                     }
                     _ => Row::submenu(label),
                 };
@@ -2016,6 +2046,7 @@ impl Wardrobe {
             Go::BodySliders => menu.push(self.body_sliders_page(g)),
             Go::HeightScale => menu.push(self.height_edit_page(g)),
             Go::HeadScale => menu.push(self.head_scale_edit_page(g)),
+            Go::FaceSculpt => menu.push(self.face_sculpt_page(g)),
             Go::BreastJiggle => menu.push(self.jiggle_edit_page(g)),
             Go::SceneAlign => menu.push(self.align_edit_page(g)),
             Go::ClearBodyShapeMorphs => {
@@ -4016,6 +4047,8 @@ impl Wardrobe {
                 | HEAD_SCALE_EDIT
                 | JIGGLE_EDIT
                 | ALIGN_EDIT
+                | FACE_SCULPT
+                | FACE_SCULPT_EDIT
         ) || (TREE..TREE_END).contains(&id)
             || (CUSTOM..CUSTOM_END).contains(&id)
     }
@@ -5753,8 +5786,12 @@ impl Wardrobe {
         let hm = height::clamp_head(head_mult);
         let jm = height::clamp_jiggle(jiggle_mult);
         height::set_slot_scales(slot, m, hm, jm);
-        let all_vanilla =
-            height::is_vanilla(m) && height::is_vanilla_head(hm) && height::is_vanilla_jiggle(jm);
+        let all_vanilla = height::is_vanilla(m)
+            && height::is_vanilla_head(hm)
+            && height::is_vanilla_jiggle(jm)
+            && !face_sculpt::is_slot_active(slot)
+            && !height::has_align_offset(slot)
+            && height::get_auto_align_mm(slot) == [0, 0, 0];
         if all_vanilla && !force_restore_vanilla {
             return 0;
         }
@@ -5878,22 +5915,29 @@ impl Wardrobe {
         let active0 = !height::is_vanilla(s0.0)
             || !height::is_vanilla_head(s0.1)
             || !height::is_vanilla_jiggle(s0.2)
-            || height::has_align_offset(0);
+            || face_sculpt::is_slot_active(0)
+            || height::has_align_offset(0)
+            || height::get_auto_align_mm(0) != [0, 0, 0];
         let active1 = !height::is_vanilla(s1.0)
             || !height::is_vanilla_head(s1.1)
             || !height::is_vanilla_jiggle(s1.2)
-            || height::has_align_offset(1);
+            || face_sculpt::is_slot_active(1)
+            || height::has_align_offset(1)
+            || height::get_auto_align_mm(1) != [0, 0, 0];
         if !active0 && !active1 {
             return;
         }
         let now_ms = g.now_ms();
         let allow_yield = self.sliders.yield_scale_in_intimacy;
+        let auto_align_on = self.sliders.auto_align_intimacy && !allow_yield;
+        let in_wardrobe = wardrobe_native::is_in_wardrobe();
         for (slot, active, (desired, head_m, jig_m)) in [(0usize, active0, s0), (1usize, active1, s1)]
         {
             if !active {
                 continue;
             }
-            // Disable foot-grounding Z shift while seated inside a vehicle (seat anchor owns Z!).
+            // Disable foot-grounding Z shift while seated inside a vehicle (seat anchor owns Z!),
+            // and run context-aware intimacy auto-alignment when keeping custom scale on foot!
             if let Ok(me) = g.player() {
                 let lead_model = if slot == 0 { LEAD_MAN } else { LEAD_WOMAN };
                 let target_model = self.lead_redirects[slot].unwrap_or(lead_model);
@@ -5905,6 +5949,54 @@ impl Wardrobe {
                 {
                     let on_foot = me.vehicle().ok().flatten().is_none();
                     height::set_slot_ground_enabled(slot, on_foot);
+
+                    if auto_align_on && on_foot && !in_wardrobe && !height::is_vanilla(desired) {
+                        let me_addr = me.entity().address();
+                        let me_model = me.model().ok();
+                        if let Ok(my_pos) = me.position() {
+                            let mut best_partner: Option<(usize, Option<usize>, f32, f32)> = None;
+                            for ped in g.peds() {
+                                if !ped.is_alive() {
+                                    continue;
+                                }
+                                let p_addr = ped.entity().address();
+                                if p_addr == me_addr || p_addr < 0x1_0000 {
+                                    continue;
+                                }
+                                if ped.vehicle().ok().flatten().is_some() {
+                                    continue;
+                                }
+                                // Skip Wardrobe duplicate clones of the exact same model.
+                                let p_model = ped.model().ok();
+                                if p_model == me_model {
+                                    continue;
+                                }
+                                let Ok(pp) = ped.position() else { continue };
+                                let dx = pp.x - my_pos.x;
+                                let dy = pp.y - my_pos.y;
+                                let dz = pp.z - my_pos.z;
+                                let d2 = dx * dx + dy * dy + dz * dz;
+                                if d2 <= 1.85 * 1.85 && best_partner.is_none_or(|b| d2 < b.3) {
+                                    let p_slot = p_model.and_then(|m| self.active_lead_slot(m));
+                                    let p_mult = p_slot
+                                        .map(|ps| self.effective_scales(ps).0)
+                                        .unwrap_or(height::VANILLA_SCALE);
+                                    best_partner = Some((p_addr, p_slot, p_mult, d2));
+                                }
+                            }
+                            if let Some((p_addr, p_slot, p_mult, _)) = best_partner {
+                                let _ = height::update_intimacy_auto_align(
+                                    slot, me_addr, p_addr, desired, p_slot, p_mult,
+                                );
+                            } else {
+                                height::decay_auto_align(slot);
+                            }
+                        } else {
+                            height::decay_auto_align(slot);
+                        }
+                    } else {
+                        height::decay_auto_align(slot);
+                    }
                 }
             }
             if !allow_yield {
@@ -5973,7 +6065,10 @@ impl Wardrobe {
         self.native_height_preview = None;
         self.native_head_preview = None;
         self.native_jiggle_preview = None;
+        self.native_face_preview = None;
         for slot in 0..2 {
+            face_sculpt::publish_slot(slot, &face_sculpt::CharacterFace::default());
+            height::clear_auto_align(slot);
             if self.sliders.leads[slot].has_any_scale_override() || self.height_apply_logged[slot] {
                 let _ = self.apply_scales_now(
                     g,
@@ -6227,15 +6322,138 @@ impl Wardrobe {
         say(g, &format!("Reset {who}'s scene alignment to 0 cm"));
     }
 
+    fn face_sculpt_page(&self, g: &Game<'_>) -> Page {
+        let slot = self.slider_slot(g);
+        let who = if slot == 0 { "Jason" } else { "Lucia" };
+        let face = self.sliders.leads[slot].face;
+        let active = face.active_count();
+        let mut rows = Vec::with_capacity(face_sculpt::PRESETS.len() + face_sculpt::NUM_FACE_CHANNELS);
+        for (i, preset) in face_sculpt::PRESETS.iter().enumerate() {
+            let mut r = Row::action(preset.name).description(preset.description);
+            if i == 0 {
+                r = r.detail(if active == 0 { String::from("Active") } else { format!("{active} active") });
+            } else {
+                r = r.detail("Preset");
+            }
+            rows.push(r);
+        }
+        for (idx, ch) in face_sculpt::CHANNELS.iter().enumerate() {
+            let val = face.get(idx);
+            rows.push(
+                Row::submenu(ch.label)
+                    .detail(face_sculpt::format_val(val))
+                    .description(ch.description),
+            );
+        }
+        page(FACE_SCULPT, &format!("Face sculptor: {who}"), rows)
+    }
+
+    fn face_sculpt_event(&mut self, g: &Game<'_>, menu: &mut Menu, row: usize) {
+        let slot = self.slider_slot(g);
+        let who = if slot == 0 { "Jason" } else { "Lucia" };
+        let n_presets = face_sculpt::PRESETS.len();
+        if row < n_presets {
+            let preset = &face_sculpt::PRESETS[row];
+            self.native_face_preview = None;
+            self.sliders.leads[slot].face.apply_preset(preset);
+            self.sliders.sync_atomics();
+            self.write_sliders(g);
+            let (h, head, jig) = self.effective_scales(slot);
+            let _ = self.apply_scales_now(g, slot, h, head, jig, true);
+            say(g, &format!("{who} face: {}", preset.name));
+            let updated = self.face_sculpt_page(g);
+            if let Some(p) = menu.page_mut() {
+                p.set_rows(updated.rows);
+            }
+            return;
+        }
+        let ch_idx = row - n_presets;
+        if ch_idx < face_sculpt::NUM_FACE_CHANNELS {
+            self.face_open_idx = ch_idx;
+            menu.push(self.face_sculpt_edit_page(g, ch_idx));
+        }
+    }
+
+    fn face_sculpt_edit_page(&self, g: &Game<'_>, idx: usize) -> Page {
+        let slot = self.slider_slot(g);
+        let who = if slot == 0 { "Jason" } else { "Lucia" };
+        let ch = &face_sculpt::CHANNELS[idx];
+        let val = self.sliders.leads[slot].face.get(idx);
+        let val_txt = face_sculpt::format_val(val);
+        let desc = format!("{} (range -1.00 to +1.00, 0.00 = Vanilla). {}", ch.description, who);
+        let rows = alloc::vec![
+            Row::action("Increase +0.10").detail(val_txt.clone()).description(desc.clone()),
+            Row::action("Decrease -0.10").detail(val_txt.clone()).description(desc.clone()),
+            Row::action("Increase +0.25 (fast)").detail(val_txt.clone()).description(desc.clone()),
+            Row::action("Decrease -0.25 (fast)").detail(val_txt.clone()).description(desc.clone()),
+            Row::action("Increase +0.05 (fine)").detail(val_txt.clone()).description(desc.clone()),
+            Row::action("Decrease -0.05 (fine)").detail(val_txt.clone()).description(desc.clone()),
+            Row::action("Reset to 0.00 (Vanilla)")
+                .detail(if val.abs() < 0.005 { String::from("Active") } else { val_txt })
+                .description(format!("Resets {} back to 0.00 (Vanilla) for {who}.", ch.label)),
+        ];
+        page(FACE_SCULPT_EDIT, ch.label, rows)
+    }
+
+    fn face_sculpt_edit_event(&mut self, g: &Game<'_>, menu: &mut Menu, row: usize) {
+        let idx = self.face_open_idx;
+        if idx >= face_sculpt::NUM_FACE_CHANNELS {
+            return;
+        }
+        let slot = self.slider_slot(g);
+        let cur = self.sliders.leads[slot].face.get(idx);
+        let next = match row {
+            0 => face_sculpt::step(cur, 0.10),
+            1 => face_sculpt::step(cur, -0.10),
+            2 => face_sculpt::step(cur, 0.25),
+            3 => face_sculpt::step(cur, -0.25),
+            4 => face_sculpt::step(cur, 0.05),
+            5 => face_sculpt::step(cur, -0.05),
+            6 => 0.0,
+            _ => return,
+        };
+        self.native_face_preview = None;
+        self.sliders.leads[slot].face.set(idx, next);
+        self.sliders.sync_atomics();
+        self.write_sliders(g);
+        let (h, head, jig) = self.effective_scales(slot);
+        let _ = self.apply_scales_now(g, slot, h, head, jig, true);
+        let updated = self.face_sculpt_edit_page(g, idx);
+        if let Some(p) = menu.page_mut() {
+            p.set_rows(updated.rows);
+        }
+    }
+
     fn align_edit_page(&self, g: &Game<'_>) -> Page {
         let slot = self.slider_slot(g);
         let who = if slot == 0 { "Jason" } else { "Lucia" };
         let mm = height::get_align_mm(slot);
+        let auto_mm = height::get_auto_align_mm(slot);
         let txt = height::format_align_cm(mm);
+        let auto_on = self.sliders.auto_align_intimacy;
+        let auto_detail = if !auto_on {
+            String::from("OFF")
+        } else if self.sliders.yield_scale_in_intimacy {
+            String::from("ON (set Yield OFF)")
+        } else {
+            let contact = height::active_auto_contact(slot);
+            if contact == height::ActiveContact::None {
+                String::from("ON (Standby)")
+            } else {
+                format!("{} ({})", contact.label(), height::format_align_cm(auto_mm))
+            }
+        };
+        let mode_lbl = self.sliders.align_contact_mode.label();
         let desc = format!(
-            "Current alignment offset for {who}: {txt} (range ±50 cm). Useful for lining up scaled characters in bbc-mods intimacy scenes or photos. Also bindable live via align_up/down/fwd/back/left/right/reset hotkeys!"
+            "Manual fine-tune for {who}: {txt} (stacks additively with Auto-align!). Bindable live via align_up/down/fwd/back/left/right/reset hotkeys."
         );
         let rows = alloc::vec![
+            Row::action("Auto-align scaled peds in intimacy")
+                .detail(auto_detail)
+                .description("ON (when 'Reset scale during intimacy' is OFF): detects live Pelvis<->Pelvis, Oral (Head<->Pelvis), and Hand<->Pelvis contact in vanilla space and smoothly aligns scaled characters. Stacks with manual X/Y/Z fine-tune below!"),
+            Row::action("Auto-align contact mode")
+                .detail(mode_lbl)
+                .description("Cycles contact anchor detection: Auto (Pelvis / Oral / Hand), Pelvis<->Pelvis, Oral (Mouth<->Pelvis), or Hand<->Pelvis."),
             Row::action("Height Up +2 cm (Z+)").detail(txt.clone()).description(desc.clone()),
             Row::action("Height Down -2 cm (Z-)").detail(txt.clone()).description(desc.clone()),
             Row::action("Height Up +5 cm (fast)").detail(txt.clone()).description(desc.clone()),
@@ -6244,24 +6462,43 @@ impl Wardrobe {
             Row::action("Back -2 cm (Y-)").detail(txt.clone()).description(desc.clone()),
             Row::action("Right +2 cm (X+)").detail(txt.clone()).description(desc.clone()),
             Row::action("Left -2 cm (X-)").detail(txt.clone()).description(desc.clone()),
-            Row::action("Reset Alignment to 0 cm")
+            Row::action("Reset Manual Alignment to 0 cm")
                 .detail(if mm == [0, 0, 0] { String::from("Active") } else { txt })
-                .description(format!("Clears all X/Y/Z alignment offsets for {who}.")),
+                .description(format!("Clears all manual X/Y/Z alignment offsets for {who}.")),
         ];
         page(ALIGN_EDIT, &format!("Scene alignment: {who}"), rows)
     }
 
     fn align_edit_event(&mut self, g: &Game<'_>, menu: &mut Menu, row: usize) {
         match row {
-            0 => self.nudge_scene_align(g, 2, 20),
-            1 => self.nudge_scene_align(g, 2, -20),
-            2 => self.nudge_scene_align(g, 2, 50),
-            3 => self.nudge_scene_align(g, 2, -50),
-            4 => self.nudge_scene_align(g, 1, 20),
-            5 => self.nudge_scene_align(g, 1, -20),
-            6 => self.nudge_scene_align(g, 0, 20),
-            7 => self.nudge_scene_align(g, 0, -20),
-            8 => self.reset_scene_align(g),
+            0 => {
+                self.sliders.auto_align_intimacy = !self.sliders.auto_align_intimacy;
+                self.sliders.sync_atomics();
+                self.write_sliders(g);
+                say(
+                    g,
+                    if self.sliders.auto_align_intimacy {
+                        "Auto-align scaled peds in intimacy: ON"
+                    } else {
+                        "Auto-align scaled peds in intimacy: OFF"
+                    },
+                );
+            }
+            1 => {
+                self.sliders.align_contact_mode = self.sliders.align_contact_mode.next();
+                self.sliders.sync_atomics();
+                self.write_sliders(g);
+                say(g, &format!("Auto-align contact mode: {}", self.sliders.align_contact_mode.label()));
+            }
+            2 => self.nudge_scene_align(g, 2, 20),
+            3 => self.nudge_scene_align(g, 2, -20),
+            4 => self.nudge_scene_align(g, 2, 50),
+            5 => self.nudge_scene_align(g, 2, -50),
+            6 => self.nudge_scene_align(g, 1, 20),
+            7 => self.nudge_scene_align(g, 1, -20),
+            8 => self.nudge_scene_align(g, 0, 20),
+            9 => self.nudge_scene_align(g, 0, -20),
+            10 => self.reset_scene_align(g),
             _ => return,
         }
         let updated = self.align_edit_page(g);
@@ -6460,6 +6697,22 @@ impl Wardrobe {
                 .collect();
             categories.push(wardrobe_native::NativeCategory {
                 label: String::from("Head Size Scale"),
+                entries,
+            });
+        }
+
+        // 5. Face Sculptor (live hover preview of curated facial bone presets + Restore to Vanilla).
+        {
+            let entries: Vec<wardrobe_native::NativeEntry> = face_sculpt::PRESETS
+                .iter()
+                .enumerate()
+                .map(|(preset_idx, p)| wardrobe_native::NativeEntry::FacePreset {
+                    label: String::from(p.name),
+                    preset_idx,
+                })
+                .collect();
+            categories.push(wardrobe_native::NativeCategory {
+                label: String::from("Face Sculptor"),
                 entries,
             });
         }
@@ -7059,6 +7312,7 @@ impl Wardrobe {
                     self.native_height_preview = None;
                     self.native_head_preview = None;
                     self.native_jiggle_preview = None;
+                    self.native_face_preview = None;
                     let _ = self.load(g);
                     self.sync_native_wardrobe(g);
                     // Sync saved shaved/custom body & genital hair + custom scales ONCE onto both
@@ -7096,6 +7350,11 @@ impl Wardrobe {
                     if let Some((slot, _)) = self.native_jiggle_preview.take() {
                         restore_slots[slot.min(1)] = true;
                     }
+                    if let Some((slot, _)) = self.native_face_preview.take() {
+                        let sl = slot.min(1);
+                        face_sculpt::publish_slot(sl, &self.sliders.leads[sl].face);
+                        restore_slots[sl] = true;
+                    }
                     for slot in 0..2 {
                         if restore_slots[slot] {
                             let (h, head, jig) = self.effective_scales(slot);
@@ -7124,6 +7383,11 @@ impl Wardrobe {
                     }
                     if let Some((slot, _)) = self.native_jiggle_preview.take() {
                         restore_slots[slot.min(1)] = true;
+                    }
+                    if let Some((slot, _)) = self.native_face_preview.take() {
+                        let sl = slot.min(1);
+                        face_sculpt::publish_slot(sl, &self.sliders.leads[sl].face);
+                        restore_slots[sl] = true;
                     }
                     for slot in 0..2 {
                         if restore_slots[slot] {
@@ -7251,6 +7515,28 @@ impl Wardrobe {
                             } else {
                                 self.native_jiggle_preview = Some((slot, jmult));
                                 let _ = self.apply_scales_now(g, slot, body_m, head_m, jmult, true);
+                            }
+                            continue;
+                        }
+                        wardrobe_native::NativeEntry::FacePreset { preset_idx, .. } => {
+                            if let Some(preset) = face_sculpt::PRESETS.get(*preset_idx) {
+                                let slot = self.slider_slot(g);
+                                let mut face = face_sculpt::CharacterFace::default();
+                                face.apply_preset(preset);
+                                let (body_m, head_m, jig_m) = self.effective_scales(slot);
+                                if commit {
+                                    self.native_face_preview = None;
+                                    self.sliders.leads[slot].face = face;
+                                    self.sliders.sync_atomics();
+                                    self.write_sliders(g);
+                                    let _ = self.apply_scales_now(g, slot, body_m, head_m, jig_m, true);
+                                    let who_name = if slot == 0 { "Jason" } else { "Lucia" };
+                                    say(g, &format!("Wardrobe: {who_name} face set to {}", preset.name));
+                                } else {
+                                    self.native_face_preview = Some((slot, face));
+                                    face_sculpt::publish_slot(slot, &face);
+                                    let _ = self.apply_scales_now(g, slot, body_m, head_m, jig_m, true);
+                                }
                             }
                             continue;
                         }
@@ -7463,6 +7749,7 @@ impl Wardrobe {
                         }
                         wardrobe_native::NativeEntry::HeightScale { .. }
                         | wardrobe_native::NativeEntry::HeadScale { .. }
+                        | wardrobe_native::NativeEntry::FacePreset { .. }
                         | wardrobe_native::NativeEntry::BreastJiggle { .. }
                         | wardrobe_native::NativeEntry::ToggleYieldIntimacy { .. } => {}
                         wardrobe_native::NativeEntry::RestoreOriginal { .. } => {
@@ -7546,6 +7833,8 @@ impl MenuHandler for Wardrobe {
             Event::Selected { page: HEAD_SCALE_EDIT, row } => self.head_scale_edit_event(g, menu, row),
             Event::Selected { page: JIGGLE_EDIT, row } => self.jiggle_edit_event(g, menu, row),
             Event::Selected { page: ALIGN_EDIT, row } => self.align_edit_event(g, menu, row),
+            Event::Selected { page: FACE_SCULPT, row } => self.face_sculpt_event(g, menu, row),
+            Event::Selected { page: FACE_SCULPT_EDIT, row } => self.face_sculpt_edit_event(g, menu, row),
             Event::Selected { page: at, row } if (CUSTOM..CUSTOM_END).contains(&at) => {
                 self.custom_event(g, menu, (at - CUSTOM) as usize, row)?;
             }

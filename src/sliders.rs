@@ -859,6 +859,8 @@ pub struct CharacterSliders {
     /// Breast Jiggle Physics multiplier (`0.00..=2.50`, `1.00` = Vanilla untouched).
     /// Scales live `SEC_L/R_Full_Breast` & `SEC_L/R_Mid_Breast` displacements relative to bind pose.
     pub breast_jiggle: f32,
+    /// Bone-based Face Sculptor sliders (`10` anatomical channels, `-1.00..=+1.00`, `0.00` = Vanilla).
+    pub face: crate::face_sculpt::CharacterFace,
 }
 
 impl Default for CharacterSliders {
@@ -869,6 +871,7 @@ impl Default for CharacterSliders {
             height: crate::height::VANILLA_SCALE,
             head_scale: crate::height::VANILLA_SCALE,
             breast_jiggle: crate::height::VANILLA_SCALE,
+            face: crate::face_sculpt::CharacterFace::default(),
         }
     }
 }
@@ -936,7 +939,10 @@ impl CharacterSliders {
     }
 
     pub fn has_any_scale_override(&self) -> bool {
-        self.has_custom_height() || self.has_custom_head_scale() || self.has_custom_breast_jiggle()
+        self.has_custom_height()
+            || self.has_custom_head_scale()
+            || self.has_custom_breast_jiggle()
+            || !self.face.is_vanilla()
     }
 
     pub fn clear(&mut self) {
@@ -968,12 +974,16 @@ pub struct SliderStore {
     pub keep_anchor_accessory: bool,
     pub persist_body_hair: bool,
     pub yield_scale_in_intimacy: bool,
+    pub auto_align_intimacy: bool,
+    pub align_contact_mode: crate::height::AlignContactMode,
     pub toml_cbbe: Option<CbbeCompatMode>,
     pub toml_native_wardrobe: Option<bool>,
     pub toml_uncapped: Option<bool>,
     pub toml_keep_anchor: Option<bool>,
     pub toml_persist_body_hair: Option<bool>,
     pub toml_yield_scale_in_intimacy: Option<bool>,
+    pub toml_auto_align_intimacy: Option<bool>,
+    pub toml_align_contact_mode: Option<crate::height::AlignContactMode>,
     pub toml_height: [Option<f32>; 2],
     pub toml_head_scale: [Option<f32>; 2],
     pub toml_breast_jiggle: [Option<f32>; 2],
@@ -990,12 +1000,16 @@ impl Default for SliderStore {
             keep_anchor_accessory: true,
             persist_body_hair: true,
             yield_scale_in_intimacy: true,
+            auto_align_intimacy: true,
+            align_contact_mode: crate::height::AlignContactMode::Auto,
             toml_cbbe: None,
             toml_native_wardrobe: None,
             toml_uncapped: None,
             toml_keep_anchor: None,
             toml_persist_body_hair: None,
             toml_yield_scale_in_intimacy: None,
+            toml_auto_align_intimacy: None,
+            toml_align_contact_mode: None,
             toml_height: [None, None],
             toml_head_scale: [None, None],
             toml_breast_jiggle: [None, None],
@@ -1013,6 +1027,8 @@ impl SliderStore {
         toml_keep_anchor: Option<bool>,
         toml_persist_body_hair: Option<bool>,
         toml_yield_scale_in_intimacy: Option<bool>,
+        toml_auto_align_intimacy: Option<bool>,
+        toml_align_contact_mode: Option<crate::height::AlignContactMode>,
         toml_height: [Option<f32>; 2],
         toml_head_scale: [Option<f32>; 2],
         toml_breast_jiggle: [Option<f32>; 2],
@@ -1037,12 +1053,16 @@ impl SliderStore {
             keep_anchor_accessory: toml_keep_anchor.unwrap_or(true),
             persist_body_hair: toml_persist_body_hair.unwrap_or(true),
             yield_scale_in_intimacy: toml_yield_scale_in_intimacy.unwrap_or(true),
+            auto_align_intimacy: toml_auto_align_intimacy.unwrap_or(true),
+            align_contact_mode: toml_align_contact_mode.unwrap_or(crate::height::AlignContactMode::Auto),
             toml_cbbe,
             toml_native_wardrobe,
             toml_uncapped,
             toml_keep_anchor,
             toml_persist_body_hair,
             toml_yield_scale_in_intimacy,
+            toml_auto_align_intimacy,
+            toml_align_contact_mode,
             toml_height: [
                 toml_height[0].map(crate::height::clamp),
                 toml_height[1].map(crate::height::clamp),
@@ -1058,6 +1078,7 @@ impl SliderStore {
             loaded: false,
         };
         crate::height::set_yield_in_intimacy(store.yield_scale_in_intimacy);
+        crate::height::set_auto_align_config(store.auto_align_intimacy, store.align_contact_mode);
         store
     }
 
@@ -1085,6 +1106,10 @@ impl SliderStore {
         let mut seen_toml_bh: Option<Option<bool>> = None;
         let mut stored_yield_intimacy: Option<bool> = None;
         let mut seen_toml_yield_intimacy: Option<Option<bool>> = None;
+        let mut stored_auto_align: Option<bool> = None;
+        let mut seen_toml_auto_align: Option<Option<bool>> = None;
+        let mut stored_align_mode: Option<crate::height::AlignContactMode> = None;
+        let mut seen_toml_align_mode: Option<Option<crate::height::AlignContactMode>> = None;
         let mut stored_height: [Option<f32>; 2] = [None, None];
         let mut seen_toml_height: [Option<Option<f32>>; 2] = [None, None];
         let mut stored_head: [Option<f32>; 2] = [None, None];
@@ -1163,6 +1188,22 @@ impl SliderStore {
                             parse_bool(v)
                         });
                     }
+                    "auto_align_intimacy" => stored_auto_align = parse_bool(v),
+                    "toml_auto_align_intimacy" => {
+                        seen_toml_auto_align = Some(if v.eq_ignore_ascii_case("none") {
+                            None
+                        } else {
+                            parse_bool(v)
+                        });
+                    }
+                    "align_contact_mode" => stored_align_mode = crate::height::AlignContactMode::parse_key(v),
+                    "toml_align_contact_mode" => {
+                        seen_toml_align_mode = Some(if v.eq_ignore_ascii_case("none") {
+                            None
+                        } else {
+                            crate::height::AlignContactMode::parse_key(v)
+                        });
+                    }
                     "toml_height_jason" => {
                         seen_toml_height[0] = Some(if v.eq_ignore_ascii_case("none") {
                             None
@@ -1221,6 +1262,12 @@ impl SliderStore {
                     } else if k == "breast_jiggle" {
                         if let Some(bj) = crate::height::parse_jiggle_value(v) {
                             stored_jiggle[slot] = Some(bj);
+                        }
+                    } else if let Some(fi) = crate::face_sculpt::channel_index(k) {
+                        if let Ok(val) = v.parse::<f32>() {
+                            if val.is_finite() {
+                                self.leads[slot].face.set(fi, val);
+                            }
                         }
                     } else if channel_index(k).is_some() {
                         if let Ok(val) = v.parse::<f32>() {
@@ -1298,6 +1345,30 @@ impl SliderStore {
             }
         } else if let Some(s) = stored_yield_intimacy {
             self.yield_scale_in_intimacy = s;
+        }
+
+        if let Some(prev) = seen_toml_auto_align {
+            if prev != self.toml_auto_align_intimacy {
+                self.auto_align_intimacy = self.toml_auto_align_intimacy.unwrap_or(true);
+                rewrite = true;
+            } else if let Some(s) = stored_auto_align {
+                self.auto_align_intimacy = s;
+            }
+        } else if let Some(s) = stored_auto_align {
+            self.auto_align_intimacy = s;
+        }
+
+        if let Some(prev) = seen_toml_align_mode {
+            if prev != self.toml_align_contact_mode {
+                self.align_contact_mode = self
+                    .toml_align_contact_mode
+                    .unwrap_or(crate::height::AlignContactMode::Auto);
+                rewrite = true;
+            } else if let Some(s) = stored_align_mode {
+                self.align_contact_mode = s;
+            }
+        } else if let Some(s) = stored_align_mode {
+            self.align_contact_mode = s;
         }
 
         for slot in 0..2 {
@@ -1413,6 +1484,21 @@ impl SliderStore {
                 None => "none",
             }
         ));
+        out.push_str(&format!("auto_align_intimacy={}\n", self.auto_align_intimacy));
+        out.push_str(&format!(
+            "toml_auto_align_intimacy={}\n",
+            match self.toml_auto_align_intimacy {
+                Some(true) => "true",
+                Some(false) => "false",
+                None => "none",
+            }
+        ));
+        out.push_str(&format!("align_contact_mode={}\n", self.align_contact_mode.as_key()));
+        out.push_str(&format!(
+            "toml_align_contact_mode={}\n",
+            self.toml_align_contact_mode
+                .map_or("none", crate::height::AlignContactMode::as_key)
+        ));
         for (slot, key) in [(0usize, "toml_height_jason"), (1usize, "toml_height_lucia")] {
             match self.toml_height[slot] {
                 Some(h) => out.push_str(&format!("{key}={:.2}\n", crate::height::clamp(h))),
@@ -1448,6 +1534,12 @@ impl SliderStore {
             if lead.has_custom_breast_jiggle() {
                 out.push_str(&format!("breast_jiggle={:.2}\n", lead.breast_jiggle()));
             }
+            for (i, ch) in crate::face_sculpt::CHANNELS.iter().enumerate() {
+                let fv = lead.face.get(i);
+                if fv.abs() >= 0.005 {
+                    out.push_str(&format!("face_sculpt_{}={fv:.2}\n", ch.id));
+                }
+            }
             for (k, v) in &lead.values {
                 if v.is_finite() && v.abs() >= 0.001 {
                     out.push_str(&format!("{k}={v:.2}\n"));
@@ -1457,13 +1549,15 @@ impl SliderStore {
         out
     }
 
-    /// Publishes lock-free atomic slider snapshots for `hook_apply_bodyshape` & `height`.
+    /// Publishes lock-free atomic slider snapshots for `hook_apply_bodyshape`, `height`, and `face_sculpt`.
     pub fn sync_atomics(&self) {
         SLIDERS_YIELDING.store(self.cbbe_yielding(), Ordering::Release);
         SLIDERS_UNCAPPED.store(self.uncapped, Ordering::Release);
         crate::height::set_yield_in_intimacy(self.yield_scale_in_intimacy);
+        crate::height::set_auto_align_config(self.auto_align_intimacy, self.align_contact_mode);
         for slot in 0..2 {
             let lead = &self.leads[slot];
+            crate::face_sculpt::publish_slot(slot, &lead.face);
             let active = !lead.is_empty();
             for (i, ch) in CHANNELS.iter().enumerate() {
                 let v = lead.get(ch.id);
@@ -1870,20 +1964,25 @@ mod tests {
 
     #[test]
     fn slider_store_round_trip_and_toml_reconcile() {
-        let mut s = SliderStore::new(None, None, None, None, None, None, [None, None], [None, None], [None, None]);
+        let mut s = SliderStore::new(None, None, None, None, None, None, None, None, [None, None], [None, None], [None, None]);
         s.cbbe_compat = CbbeCompatMode::On;
         s.native_wardrobe = false;
         s.uncapped = true;
         s.keep_anchor_accessory = false;
         s.persist_body_hair = false;
         s.yield_scale_in_intimacy = false;
+        s.auto_align_intimacy = false;
+        s.align_contact_mode = crate::height::AlignContactMode::Oral;
         s.leads[1].apply_starter(&STARTER_PRESETS[0]);
         s.leads[1].set_height(1.35);
         s.leads[1].set_head_scale(2.50);
         s.leads[1].set_breast_jiggle(1.75);
+        s.leads[1].face.set(crate::face_sculpt::IDX_CHEEKBONES, 0.65);
+        s.leads[1].face.set(crate::face_sculpt::IDX_LIP_FULLNESS, 0.40);
         s.leads[0].set("gcmusclechest", 0.75);
         s.leads[0].set_height(0.75);
         s.leads[0].set_head_scale(0.35);
+        s.leads[0].face.set(crate::face_sculpt::IDX_JAW_SIZE, 0.50);
 
         let text = s.format_text();
         assert!(text.contains("height=0.75"));
@@ -1892,7 +1991,11 @@ mod tests {
         assert!(text.contains("head_scale=2.50"));
         assert!(text.contains("breast_jiggle=1.75"));
         assert!(text.contains("yield_scale_in_intimacy=false"));
-        let mut loaded = SliderStore::new(None, None, None, None, None, None, [None, None], [None, None], [None, None]);
+        assert!(text.contains("auto_align_intimacy=false"));
+        assert!(text.contains("align_contact_mode=oral"));
+        assert!(text.contains("face_sculpt_cheekbones=0.65"));
+        assert!(text.contains("face_sculpt_jaw_size=0.50"));
+        let mut loaded = SliderStore::new(None, None, None, None, None, None, None, None, [None, None], [None, None], [None, None]);
         assert!(!loaded.load_text(&text));
         assert_eq!(loaded.cbbe_compat, CbbeCompatMode::On);
         assert!(!loaded.native_wardrobe);
@@ -1900,25 +2003,33 @@ mod tests {
         assert!(!loaded.keep_anchor_accessory);
         assert!(!loaded.persist_body_hair);
         assert!(!loaded.yield_scale_in_intimacy);
+        assert!(!loaded.auto_align_intimacy);
+        assert_eq!(loaded.align_contact_mode, crate::height::AlignContactMode::Oral);
         assert_eq!(loaded.leads[1].active_preset, "CBBE Curvy Hourglass");
         assert!((loaded.leads[1].get("gcbreasts") - 0.85).abs() < 0.01);
         assert!((loaded.leads[1].height() - 1.35).abs() < 0.005);
         assert!((loaded.leads[1].head_scale() - 2.50).abs() < 0.005);
         assert!((loaded.leads[1].breast_jiggle() - 1.75).abs() < 0.005);
+        assert!((loaded.leads[1].face.get(crate::face_sculpt::IDX_CHEEKBONES) - 0.65).abs() < 0.005);
+        assert!((loaded.leads[1].face.get(crate::face_sculpt::IDX_LIP_FULLNESS) - 0.40).abs() < 0.005);
         assert!((loaded.leads[0].get("gcmusclechest") - 0.75).abs() < 0.01);
         assert!((loaded.leads[0].height() - 0.75).abs() < 0.005);
         assert!((loaded.leads[0].head_scale() - 0.35).abs() < 0.005);
+        assert!((loaded.leads[0].face.get(crate::face_sculpt::IDX_JAW_SIZE) - 0.50).abs() < 0.005);
 
-        // Resetting height/head/jiggle to vanilla omits their lines cleanly.
+        // Resetting height/head/jiggle/face to vanilla omits their lines cleanly.
         loaded.leads[0].reset_height();
         loaded.leads[0].reset_head_scale();
+        loaded.leads[0].face.reset();
         loaded.leads[1].reset_breast_jiggle();
         assert!(!loaded.leads[0].has_custom_height());
         assert!(!loaded.leads[0].has_custom_head_scale());
+        assert!(loaded.leads[0].face.is_vanilla());
         assert!(!loaded.leads[1].has_custom_breast_jiggle());
         let text2 = loaded.format_text();
         assert!(!text2.contains("height=0.75"));
         assert!(!text2.contains("head_scale=0.35"));
+        assert!(!text2.contains("face_sculpt_jaw_size=0.50"));
         assert!(!text2.contains("breast_jiggle=1.75"));
         assert!(text2.contains("height=1.35"));
         assert!(text2.contains("head_scale=2.50"));
@@ -1931,6 +2042,8 @@ mod tests {
             Some(true),
             Some(true),
             Some(true),
+            Some(true),
+            Some(crate::height::AlignContactMode::Pelvis),
             [Some(1.50), Some(1.00)],
             [Some(1.00), Some(3.00)],
             [None, Some(2.00)],
@@ -1942,6 +2055,8 @@ mod tests {
         assert!(from_toml.keep_anchor_accessory);
         assert!(from_toml.persist_body_hair);
         assert!(from_toml.yield_scale_in_intimacy);
+        assert!(from_toml.auto_align_intimacy);
+        assert_eq!(from_toml.align_contact_mode, crate::height::AlignContactMode::Pelvis);
         assert!((from_toml.leads[0].height() - 1.50).abs() < 0.005);
         assert!((from_toml.leads[1].height() - 1.00).abs() < 0.005);
         assert!((from_toml.leads[1].head_scale() - 3.00).abs() < 0.005);
@@ -1951,7 +2066,7 @@ mod tests {
     #[test]
     fn cbbe_compat_auto_detects_and_protects_body_kinds() {
         set_external_body_mod_for_test(false);
-        let mut s = SliderStore::new(None, None, None, None, None, None, [None, None], [None, None], [None, None]);
+        let mut s = SliderStore::new(None, None, None, None, None, None, None, None, [None, None], [None, None], [None, None]);
         assert!(!s.cbbe_yielding());
 
         set_external_body_mod_for_test(true);

@@ -602,6 +602,15 @@ static TRACKED_SEC_BREAST_IDX: [AtomicI32; MAX_TRACKED_PEDS * 4] = [
     AtomicI32::new(-2), AtomicI32::new(-2), AtomicI32::new(-2), AtomicI32::new(-2),
     AtomicI32::new(-2), AtomicI32::new(-2), AtomicI32::new(-2), AtomicI32::new(-2),
 ];
+/// Cached live facial bone indices per tracked entry (`24` primary + `4` extra lip = `28`).
+const TOTAL_FACE_BONES: usize = crate::face_sculpt::NUM_FACE_BONES + 4;
+static TRACKED_FACE_IDX: [AtomicI32; MAX_TRACKED_PEDS * TOTAL_FACE_BONES] =
+    [const { AtomicI32::new(-2) }; MAX_TRACKED_PEDS * TOTAL_FACE_BONES];
+/// Last `total_bones` observed when resolving `TRACKED_FACE_IDX` for each tracked entry.
+/// Invalidates & re-resolves automatically the instant `sub[3]` (the head/facial sub-skeleton)
+/// streams in and grows `total_bones` past `part0_count`!
+static TRACKED_FACE_TOTAL: [AtomicI32; MAX_TRACKED_PEDS] =
+    [const { AtomicI32::new(-1) }; MAX_TRACKED_PEDS];
 
 static SLOT_YIELDING: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
 /// Enables automatic foot-grounding Z offset per slot (`true` on foot / in Wardrobe; `false` in vehicle).
@@ -612,6 +621,393 @@ static SLOT_ALIGN_MM: [[AtomicI32; 3]; 2] = [
     [AtomicI32::new(0), AtomicI32::new(0), AtomicI32::new(0)],
     [AtomicI32::new(0), AtomicI32::new(0), AtomicI32::new(0)],
 ];
+/// Smooth context-aware intimacy auto-alignment offset in millimetres (`[X, Y, Z]` in entity local space,
+/// clamped to `±650 mm`). Stacks additively with the user's manual `SLOT_ALIGN_MM` fine-tune!
+static SLOT_AUTO_ALIGN_MM: [[AtomicI32; 3]; 2] = [
+    [AtomicI32::new(0), AtomicI32::new(0), AtomicI32::new(0)],
+    [AtomicI32::new(0), AtomicI32::new(0), AtomicI32::new(0)],
+];
+/// Last local-space shift `[x, y, z]` (in `mm`) stamped onto `obj[]` in `apply_skel_postpass`,
+/// subtracted when reading live bone anchors so auto-alignment never feeds back on itself!
+static SLOT_LAST_SHIFT_MM: [[AtomicI32; 3]; 2] = [
+    [AtomicI32::new(0), AtomicI32::new(0), AtomicI32::new(0)],
+    [AtomicI32::new(0), AtomicI32::new(0), AtomicI32::new(0)],
+];
+static AUTO_ALIGN_ENABLED: AtomicBool = AtomicBool::new(true);
+/// Encoded `AlignContactMode` (`0=Auto, 1=Pelvis, 2=Oral, 3=Hand`).
+static AUTO_ALIGN_MODE: AtomicU32 = AtomicU32::new(0);
+/// Encoded currently active `ActiveContact` per protagonist slot (`0=None, 1=Pelvis, 2=OralTo, 3=OralFrom, 4=HandTo, 5=HandFrom`).
+static AUTO_ALIGN_ACTIVE_CONTACT: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
+
+/// Contact-anchor selection mode for context-aware intimacy auto-alignment.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AlignContactMode {
+    /// Automatically detects Pelvis↔Pelvis, Mouth/Head↔Pelvis, or Hand↔Pelvis contact from live bones.
+    #[default]
+    Auto,
+    /// Forces Pelvis↔Pelvis contact alignment.
+    Pelvis,
+    /// Forces Mouth/Head↔Pelvis (oral) contact alignment.
+    Oral,
+    /// Forces Hand↔Pelvis contact alignment.
+    Hand,
+}
+
+impl AlignContactMode {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Auto => Self::Pelvis,
+            Self::Pelvis => Self::Oral,
+            Self::Oral => Self::Hand,
+            Self::Hand => Self::Auto,
+        }
+    }
+
+    pub fn as_u32(self) -> u32 {
+        match self {
+            Self::Auto => 0,
+            Self::Pelvis => 1,
+            Self::Oral => 2,
+            Self::Hand => 3,
+        }
+    }
+
+    pub fn from_u32(v: u32) -> Self {
+        match v {
+            1 => Self::Pelvis,
+            2 => Self::Oral,
+            3 => Self::Hand,
+            _ => Self::Auto,
+        }
+    }
+
+    pub fn as_key(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Pelvis => "pelvis",
+            Self::Oral => "oral",
+            Self::Hand => "hand",
+        }
+    }
+
+    pub fn parse_key(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "auto" => Some(Self::Auto),
+            "pelvis" => Some(Self::Pelvis),
+            "oral" | "mouth" | "head" => Some(Self::Oral),
+            "hand" | "hands" => Some(Self::Hand),
+            _ => None,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto (Pelvis / Oral / Hand)",
+            Self::Pelvis => "Pelvis <-> Pelvis",
+            Self::Oral => "Oral (Mouth <-> Pelvis)",
+            Self::Hand => "Hand <-> Pelvis",
+        }
+    }
+}
+
+/// Live classified intimacy contact pair between protagonist (`A`) and partner (`B`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ActiveContact {
+    #[default]
+    None,
+    PelvisToPelvis,
+    OralToPartner,
+    OralFromPartner,
+    HandToPartner,
+    HandFromPartner,
+}
+
+impl ActiveContact {
+    pub fn as_u32(self) -> u32 {
+        match self {
+            Self::None => 0,
+            Self::PelvisToPelvis => 1,
+            Self::OralToPartner => 2,
+            Self::OralFromPartner => 3,
+            Self::HandToPartner => 4,
+            Self::HandFromPartner => 5,
+        }
+    }
+
+    pub fn from_u32(v: u32) -> Self {
+        match v {
+            1 => Self::PelvisToPelvis,
+            2 => Self::OralToPartner,
+            3 => Self::OralFromPartner,
+            4 => Self::HandToPartner,
+            5 => Self::HandFromPartner,
+            _ => Self::None,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::None => "Idle (no close contact)",
+            Self::PelvisToPelvis => "Pelvis <-> Pelvis",
+            Self::OralToPartner => "Oral (Head -> Partner Pelvis)",
+            Self::OralFromPartner => "Oral (Partner Head -> Pelvis)",
+            Self::HandToPartner => "Hand -> Partner Pelvis",
+            Self::HandFromPartner => "Partner Hand -> Pelvis",
+        }
+    }
+}
+
+/// Pure anchor rig snapshot for one ped in world & local space (for intimacy auto-alignment).
+#[derive(Clone, Copy, Debug)]
+pub struct AnchorRig {
+    pub pos: [f32; 3],
+    pub right: [f32; 3],
+    pub fwd: [f32; 3],
+    pub up: [f32; 3],
+    pub natural: f32,
+    pub mult: f32,
+    pub upright: bool,
+    pub pelvis_local: [f32; 3],
+    pub head_local: [f32; 3],
+    pub l_hand_local: [f32; 3],
+    pub r_hand_local: [f32; 3],
+}
+
+impl AnchorRig {
+    #[inline]
+    fn world_from_local(&self, local: [f32; 3], scale: f32) -> [f32; 3] {
+        [
+            self.pos[0] + scale * (self.right[0] * local[0] + self.fwd[0] * local[1] + self.up[0] * local[2]),
+            self.pos[1] + scale * (self.right[1] * local[0] + self.fwd[1] * local[1] + self.up[1] * local[2]),
+            self.pos[2] + scale * (self.right[2] * local[0] + self.fwd[2] * local[1] + self.up[2] * local[2]),
+        ]
+    }
+
+    #[inline]
+    pub fn vanilla_world(&self, local: [f32; 3]) -> [f32; 3] {
+        self.world_from_local(local, self.natural)
+    }
+
+    #[inline]
+    pub fn scaled_world(&self, local: [f32; 3]) -> [f32; 3] {
+        let dz = if self.upright { foot_ground_local_dz(self.mult) } else { 0.0 };
+        self.world_from_local([local[0], local[1], local[2] + dz], self.natural * self.mult)
+    }
+
+    #[inline]
+    pub fn project_world_to_local(&self, w: [f32; 3]) -> [f32; 3] {
+        [
+            w[0] * self.right[0] + w[1] * self.right[1] + w[2] * self.right[2],
+            w[0] * self.fwd[0] + w[1] * self.fwd[1] + w[2] * self.fwd[2],
+            w[0] * self.up[0] + w[1] * self.up[1] + w[2] * self.up[2],
+        ]
+    }
+}
+
+#[inline]
+fn vec_sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+#[inline]
+fn vec_cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+#[inline]
+fn vec_norm(v: [f32; 3]) -> Option<[f32; 3]> {
+    let n2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+    if n2 > 1e-8 && n2.is_finite() {
+        let inv = 1.0 / sqrt_f32(n2);
+        Some([v[0] * inv, v[1] * inv, v[2] * inv])
+    } else {
+        None
+    }
+}
+
+/// Classifies the active close-contact bone pair between protagonist `a` and partner `b` in
+/// vanilla (unscaled) world space, applying `0.08 m` hysteresis against `prev` to prevent chatter.
+/// Returns `ActiveContact::None` when peds are merely standing near each other (`min_dist >= 0.58 m`).
+pub fn classify_intimacy_contact(
+    a: &AnchorRig,
+    b: &AnchorRig,
+    mode: AlignContactMode,
+    prev: ActiveContact,
+) -> ActiveContact {
+    let a_pel = a.vanilla_world(a.pelvis_local);
+    let a_head = a.vanilla_world(a.head_local);
+    let a_lh = a.vanilla_world(a.l_hand_local);
+    let a_rh = a.vanilla_world(a.r_hand_local);
+
+    let b_pel = b.vanilla_world(b.pelvis_local);
+    let b_head = b.vanilla_world(b.head_local);
+    let b_lh = b.vanilla_world(b.l_hand_local);
+    let b_rh = b.vanilla_world(b.r_hand_local);
+
+    let d_pel = sqrt_f32(dist_sq(a_pel, b_pel));
+    let d_oral_to = sqrt_f32(dist_sq(a_head, b_pel));
+    let d_oral_from = sqrt_f32(dist_sq(a_pel, b_head));
+    let d_hand_to = sqrt_f32(dist_sq(a_lh, b_pel).min(dist_sq(a_rh, b_pel)));
+    let d_hand_from = sqrt_f32(dist_sq(a_pel, b_lh).min(dist_sq(a_pel, b_rh)));
+
+    // Forced mode overrides still require genuine partner proximity (< 1.25 m).
+    let root_dist = sqrt_f32(dist_sq(a.pos, b.pos));
+    match mode {
+        AlignContactMode::Pelvis => {
+            return if root_dist < 1.35 { ActiveContact::PelvisToPelvis } else { ActiveContact::None };
+        }
+        AlignContactMode::Oral => {
+            if root_dist >= 1.35 {
+                return ActiveContact::None;
+            }
+            return if d_oral_to <= d_oral_from {
+                ActiveContact::OralToPartner
+            } else {
+                ActiveContact::OralFromPartner
+            };
+        }
+        AlignContactMode::Hand => {
+            if root_dist >= 1.35 {
+                return ActiveContact::None;
+            }
+            return if d_hand_to <= d_hand_from {
+                ActiveContact::HandToPartner
+            } else {
+                ActiveContact::HandFromPartner
+            };
+        }
+        AlignContactMode::Auto => {}
+    }
+
+    let candidates = [
+        (ActiveContact::PelvisToPelvis, d_pel),
+        (ActiveContact::OralToPartner, d_oral_to),
+        (ActiveContact::OralFromPartner, d_oral_from),
+        (ActiveContact::HandToPartner, d_hand_to),
+        (ActiveContact::HandFromPartner, d_hand_from),
+    ];
+
+    let mut best = ActiveContact::None;
+    let mut best_score = f32::INFINITY;
+    let mut min_raw = f32::INFINITY;
+    for &(kind, raw_d) in &candidates {
+        if raw_d < min_raw {
+            min_raw = raw_d;
+        }
+        // Apply 8 cm hysteresis bonus to keep the active contact stable across rhythmic motion.
+        let score = if kind == prev { raw_d - 0.08 } else { raw_d };
+        if score < best_score {
+            best_score = score;
+            best = kind;
+        }
+    }
+
+    // Require genuine physical bone-pair proximity (< 0.58 m to enter, < 0.72 m to hold) so
+    // casual standing/walking beside a companion NEVER triggers auto-alignment!
+    let thresh = if prev == ActiveContact::None { 0.58 } else { 0.72 };
+    if min_raw <= thresh { best } else { ActiveContact::None }
+}
+
+/// Computes the exact world-space alignment delta `[dx, dy, dz]` (in metres) that restores the
+/// vanilla relative offset between the active contact anchor bones on `a` and `b`:
+/// `delta_world = (W_scaled(b) - W_scaled(a)) - (W_vanilla(b) - W_vanilla(a))`.
+pub fn compute_contact_alignment_world(a: &AnchorRig, b: &AnchorRig, contact: ActiveContact) -> [f32; 3] {
+    let (a_bone, b_bone) = match contact {
+        ActiveContact::None => return [0.0; 3],
+        ActiveContact::PelvisToPelvis => (a.pelvis_local, b.pelvis_local),
+        ActiveContact::OralToPartner => (a.head_local, b.pelvis_local),
+        ActiveContact::OralFromPartner => (a.pelvis_local, b.head_local),
+        ActiveContact::HandToPartner => {
+            let b_pel = b.vanilla_world(b.pelvis_local);
+            let dl = dist_sq(a.vanilla_world(a.l_hand_local), b_pel);
+            let dr = dist_sq(a.vanilla_world(a.r_hand_local), b_pel);
+            (if dl <= dr { a.l_hand_local } else { a.r_hand_local }, b.pelvis_local)
+        }
+        ActiveContact::HandFromPartner => {
+            let a_pel = a.vanilla_world(a.pelvis_local);
+            let dl = dist_sq(a_pel, b.vanilla_world(b.l_hand_local));
+            let dr = dist_sq(a_pel, b.vanilla_world(b.r_hand_local));
+            (a.pelvis_local, if dl <= dr { b.l_hand_local } else { b.r_hand_local })
+        }
+    };
+
+    let wa_van = a.vanilla_world(a_bone);
+    let wb_van = b.vanilla_world(b_bone);
+    let wa_scl = a.scaled_world(a_bone);
+    let wb_scl = b.scaled_world(b_bone);
+
+    let van_rel = vec_sub(wb_van, wa_van);
+    let scl_rel = vec_sub(wb_scl, wa_scl);
+    vec_sub(scl_rel, van_rel)
+}
+
+/// Updates the lock-free auto-alignment configuration from `SliderStore`.
+pub fn set_auto_align_config(enabled: bool, mode: AlignContactMode) {
+    AUTO_ALIGN_ENABLED.store(enabled, Ordering::Release);
+    AUTO_ALIGN_MODE.store(mode.as_u32(), Ordering::Release);
+    if !enabled {
+        clear_auto_align(0);
+        clear_auto_align(1);
+    }
+}
+
+pub fn clear_auto_align(slot: usize) {
+    if slot < 2 {
+        for ax in 0..3 {
+            SLOT_AUTO_ALIGN_MM[slot][ax].store(0, Ordering::Release);
+        }
+        AUTO_ALIGN_ACTIVE_CONTACT[slot].store(0, Ordering::Release);
+    }
+}
+
+pub fn get_auto_align_mm(slot: usize) -> [i32; 3] {
+    if slot >= 2 {
+        return [0; 3];
+    }
+    [
+        SLOT_AUTO_ALIGN_MM[slot][0].load(Ordering::Acquire),
+        SLOT_AUTO_ALIGN_MM[slot][1].load(Ordering::Acquire),
+        SLOT_AUTO_ALIGN_MM[slot][2].load(Ordering::Acquire),
+    ]
+}
+
+pub fn active_auto_contact(slot: usize) -> ActiveContact {
+    if slot >= 2 {
+        return ActiveContact::None;
+    }
+    ActiveContact::from_u32(AUTO_ALIGN_ACTIVE_CONTACT[slot].load(Ordering::Acquire))
+}
+
+/// Smoothly decays any residual auto-alignment offset back to `(0, 0, 0)` when a paired scene ends.
+pub fn decay_auto_align(slot: usize) {
+    if slot >= 2 {
+        return;
+    }
+    AUTO_ALIGN_ACTIVE_CONTACT[slot].store(0, Ordering::Release);
+    for ax in 0..3 {
+        let cur = SLOT_AUTO_ALIGN_MM[slot][ax].load(Ordering::Acquire);
+        if cur != 0 {
+            let next = if cur.abs() <= 4 { 0 } else { (cur * 3) / 4 };
+            SLOT_AUTO_ALIGN_MM[slot][ax].store(next, Ordering::Release);
+        }
+    }
+}
+
+/// Combined (auto + manual) scene alignment offset in millimetres for `slot`.
+#[inline]
+pub fn combined_align_mm(slot: usize) -> [i32; 3] {
+    let m = get_align_mm(slot);
+    let a = get_auto_align_mm(slot);
+    [
+        m[0].saturating_add(a[0]).clamp(-850, 850),
+        m[1].saturating_add(a[1]).clamp(-850, 850),
+        m[2].saturating_add(a[2]).clamp(-850, 850),
+    ]
+}
 /// Per-tracked-entry (`4`) × 4 breast-bone (`SEC_L/R_Full/Mid_Breast`) EMA rest-pose trackers.
 static mut BREAST_EMA: [BreastJiggleState; MAX_TRACKED_PEDS * 4] =
     [BreastJiggleState::empty(); MAX_TRACKED_PEDS * 4];
@@ -744,6 +1140,10 @@ pub fn track_ped_full(
                     for k in 0..4 {
                         TRACKED_SEC_BREAST_IDX[i * 4 + k].store(-2, Ordering::Release);
                     }
+                    for k in 0..TOTAL_FACE_BONES {
+                        TRACKED_FACE_IDX[i * TOTAL_FACE_BONES + k].store(-2, Ordering::Release);
+                    }
+                    TRACKED_FACE_TOTAL[i].store(-1, Ordering::Release);
                 }
             }
             return;
@@ -773,6 +1173,10 @@ pub fn track_ped_full(
     for k in 0..4 {
         TRACKED_SEC_BREAST_IDX[idx * 4 + k].store(-2, Ordering::Release);
     }
+    for k in 0..TOTAL_FACE_BONES {
+        TRACKED_FACE_IDX[idx * TOTAL_FACE_BONES + k].store(-2, Ordering::Release);
+    }
+    TRACKED_FACE_TOTAL[idx].store(-1, Ordering::Release);
     TRACKED_SKEL[idx].store(if skel_addr >= 0x1_0000 { skel_addr } else { 0 }, Ordering::Release);
     TRACKED_ADDR[idx].store(ped_addr, Ordering::Release);
 }
@@ -828,9 +1232,21 @@ pub fn clear_tracked_peds() {
             TRACKED_SEC_BREAST_IDX[i * 4 + k].store(-2, Ordering::Release);
             unsafe { (*core::ptr::addr_of_mut!(BREAST_EMA))[i * 4 + k].reset() };
         }
+        for k in 0..TOTAL_FACE_BONES {
+            TRACKED_FACE_IDX[i * TOTAL_FACE_BONES + k].store(-2, Ordering::Release);
+        }
+        TRACKED_FACE_TOTAL[i].store(-1, Ordering::Release);
     }
     reset_align(0);
     reset_align(1);
+    clear_auto_align(0);
+    clear_auto_align(1);
+    for s in 0..2 {
+        for ax in 0..3 {
+            SLOT_LAST_SHIFT_MM[s][ax].store(0, Ordering::Release);
+        }
+    }
+    crate::face_sculpt::reset_resolve_logs();
 }
 
 #[inline]
@@ -1097,7 +1513,10 @@ mod runtime {
     const CELLPHONE_APP_HASH: u32 = 0xC44A_10D7;
 
     /// Verified GTA VI 1.0.2.1 bone tag hashes (`joaat_lower`).
+    const SKEL_PELVIS_TAG: u32 = 0x8133_DE19;
     const SKEL_HEAD_TAG: u32 = 0x34C5_3E77;
+    const SKEL_L_HAND_TAG: u32 = 0xA49B_BD43;
+    const SKEL_R_HAND_TAG: u32 = 0xB35A_BA83;
     const SEC_BREAST_TAGS: [u32; 4] = [
         0xB9F6_05FE, // SEC_L_Full_Breast
         0x357C_CAC0, // SEC_L_Mid_Breast
@@ -1300,10 +1719,14 @@ mod runtime {
         let yielding = slot_yielding_active(slot);
         let want_height = mult_x100 != VANILLA_X100 && !yielding;
         let want_head = head_x100 != VANILLA_X100 && !yielding;
+        let want_face = crate::face_sculpt::is_slot_active(slot);
         let want_jiggle = jiggle_x100 != VANILLA_X100;
-        let align_mm = get_align_mm(slot);
+        let align_mm = combined_align_mm(slot);
         let want_align = align_mm[0] != 0 || align_mm[1] != 0 || align_mm[2] != 0;
-        if !want_height && !want_head && !want_jiggle && !want_align {
+        if !want_height && !want_head && !want_face && !want_jiggle && !want_align {
+            for ax in 0..3 {
+                SLOT_LAST_SHIFT_MM[slot][ax].store(0, Ordering::Release);
+            }
             return;
         }
         SKEL_HOOK_HITS[slot].fetch_add(1, Ordering::AcqRel);
@@ -1354,14 +1777,14 @@ mod runtime {
         //    Idempotent direct `[hscale, hscale, hscale]` write so repeated `crSkeleton::Update`
         //    passes on the same frame never compound!
         let mut head_idx = TRACKED_HEAD_IDX[entry_i].load(Ordering::Acquire);
-        if (want_head || want_height) && head_idx == -2 {
+        if (want_head || want_height || want_face) && head_idx == -2 {
             head_idx = bone_index_from_tag(skel, SKEL_HEAD_TAG);
             TRACKED_HEAD_IDX[entry_i].store(head_idx, Ordering::Release);
         }
+        let hscale = if want_head { head_from_x100(head_x100).clamp(0.25, 3.00) } else { 1.0 };
         if want_head && head_idx >= 0 && head_idx < total_bones {
             let hsl = rd::<i16>(remap_base + (head_idx as usize) * 2).unwrap_or(-1);
             if hsl >= 0 && (hsl as i32) < active_slots {
-                let hscale = head_from_x100(head_x100).clamp(0.25, 3.00);
                 let lp = pose_buf + (hsl as usize) * 0x30;
                 let ls = rd::<[f32; 4]>(lp + 0x20).unwrap_or([1.0, 1.0, 1.0, 0.0]);
                 let new_ls = [hscale, hscale, hscale, ls[3]];
@@ -1402,6 +1825,171 @@ mod runtime {
                                 part0_count, part0_parents, extra_parents, bidx,
                             );
                         }
+                    }
+                }
+            }
+        }
+
+        // 2b. Bone-Based Face Sculptor (`FACIAL_*` / `FB_*` / `BM_*` facial rig bones):
+        //     Resolves all 28 live facial bones once per skeleton, derives the exact live head
+        //     orthonormal `(R_hat, F_hat, U_hat)` basis from `(L_Eye, R_Eye, Chin)` so directional
+        //     sculpting follows head turn/tilt/lying poses cleanly, and composes idempotently on
+        //     top of `vi_body` CBBE, `Head Size Scale`, and live facial expressions!
+        if want_face {
+            let vals = crate::face_sculpt::snapshot_slot(slot);
+            // Re-resolve whenever `total_bones` changes (e.g. when `sub[3]` facial sub-skeleton
+            // streams in and grows `total_bones` past `part0_count`!).
+            if TRACKED_FACE_TOTAL[entry_i].load(Ordering::Acquire) != total_bones {
+                for k in 0..TOTAL_FACE_BONES {
+                    TRACKED_FACE_IDX[entry_i * TOTAL_FACE_BONES + k].store(-2, Ordering::Release);
+                }
+                TRACKED_FACE_TOTAL[entry_i].store(total_bones, Ordering::Release);
+            }
+            let mut face_bidx = [-1i32; TOTAL_FACE_BONES];
+            let mut resolved_total = 0usize;
+            for k in 0..TOTAL_FACE_BONES {
+                let cell = entry_i * TOTAL_FACE_BONES + k;
+                let mut bidx = TRACKED_FACE_IDX[cell].load(Ordering::Acquire);
+                if bidx == -2 {
+                    let tag = if k < crate::face_sculpt::NUM_FACE_BONES {
+                        crate::face_sculpt::FACE_BONE_TAGS[k]
+                    } else {
+                        crate::face_sculpt::EXTRA_LIP_TAGS[k - crate::face_sculpt::NUM_FACE_BONES]
+                    };
+                    bidx = bone_index_from_tag(skel, tag);
+                    TRACKED_FACE_IDX[cell].store(bidx, Ordering::Release);
+                }
+                face_bidx[k] = bidx;
+                if bidx >= 0 && bidx < total_bones {
+                    resolved_total += 1;
+                }
+            }
+            if crate::face_sculpt::should_log_resolve(slot, resolved_total) {
+                let who = if slot == 0 { "Jason" } else { "Lucia" };
+                viper::log!(
+                    "face_sculpt: resolved {}/{} live facial bones on {} (total_bones={}, part0={})",
+                    resolved_total, TOTAL_FACE_BONES, who, total_bones, part0_count
+                );
+            }
+
+            // Build live head orthonormal basis `(r_hat, f_hat, u_hat)` in ped-local `obj[]` space.
+            let read_obj_pos = |bidx: i32| -> Option<[f32; 3]> {
+                if bidx < 0 || bidx >= total_bones {
+                    return None;
+                }
+                let sl = rd::<i16>(remap_base + (bidx as usize) * 2).unwrap_or(-1);
+                if sl < 0 || (sl as i32) >= active_slots {
+                    return None;
+                }
+                let p = rd::<[f32; 3]>(obj_base + (sl as usize) * 0x30 + 0x10)?;
+                (p[0].is_finite() && p[1].is_finite() && p[2].is_finite()).then_some(p)
+            };
+            let (r_hat, f_hat, u_hat) = match (
+                read_obj_pos(face_bidx[crate::face_sculpt::BONE_L_EYE]),
+                read_obj_pos(face_bidx[crate::face_sculpt::BONE_R_EYE]),
+                read_obj_pos(face_bidx[crate::face_sculpt::BONE_CHIN])
+                    .or_else(|| read_obj_pos(face_bidx[crate::face_sculpt::BONE_JAW])),
+            ) {
+                (Some(le), Some(re), Some(ch)) => {
+                    let mid_eye = [(le[0] + re[0]) * 0.5, (le[1] + re[1]) * 0.5, (le[2] + re[2]) * 0.5];
+                    if let (Some(r), Some(u0)) = (vec_norm(vec_sub(re, le)), vec_norm(vec_sub(mid_eye, ch))) {
+                        if let Some(f) = vec_norm(vec_cross(u0, r)) {
+                            let u = vec_norm(vec_cross(r, f)).unwrap_or(u0);
+                            (r, f, u)
+                        } else {
+                            ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0])
+                        }
+                    } else {
+                        ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0])
+                    }
+                }
+                _ => ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
+            };
+
+            // Pass 1: apply idempotent local scale to every active facial bone & propagate hierarchy.
+            let mut face_dirty = [0u64; 32];
+            let mut any_scale_dirty = false;
+            for k in 0..TOTAL_FACE_BONES {
+                let bidx = face_bidx[k];
+                if bidx < 0 || bidx >= total_bones {
+                    continue;
+                }
+                let delta = if k < crate::face_sculpt::NUM_FACE_BONES {
+                    crate::face_sculpt::bone_delta(k, &vals)
+                } else {
+                    crate::face_sculpt::extra_lip_delta(k - crate::face_sculpt::NUM_FACE_BONES, &vals)
+                };
+                if (delta.scale_xyz[0] - 1.0).abs() < 1e-4
+                    && (delta.scale_xyz[1] - 1.0).abs() < 1e-4
+                    && (delta.scale_xyz[2] - 1.0).abs() < 1e-4
+                {
+                    continue;
+                }
+                let sl = rd::<i16>(remap_base + (bidx as usize) * 2).unwrap_or(-1);
+                if sl < 0 || (sl as i32) >= active_slots {
+                    continue;
+                }
+                let lp = pose_buf + (sl as usize) * 0x30;
+                let ls = rd::<[f32; 4]>(lp + 0x20).unwrap_or([1.0, 1.0, 1.0, 0.0]);
+                wr(lp + 0x20, [delta.scale_xyz[0], delta.scale_xyz[1], delta.scale_xyz[2], ls[3]]);
+                recompute_obj_from_parent(
+                    pose_buf, obj_base, remap_base, total_bones, active_slots,
+                    part0_count, part0_parents, extra_parents, bidx,
+                );
+                let u = bidx as usize;
+                if u < 2048 {
+                    face_dirty[u >> 6] |= 1u64 << (u & 63);
+                    any_scale_dirty = true;
+                }
+            }
+            if any_scale_dirty {
+                for bidx in 0..total_bones {
+                    let u = bidx as usize;
+                    if u < 2048 && (face_dirty[u >> 6] & (1u64 << (u & 63))) != 0 {
+                        continue;
+                    }
+                    let pidx = get_bone_parent(bidx, part0_count, part0_parents, extra_parents);
+                    if pidx >= 0 && (pidx as usize) < 2048 {
+                        let pu = pidx as usize;
+                        if (face_dirty[pu >> 6] & (1u64 << (pu & 63))) != 0 {
+                            if u < 2048 {
+                                face_dirty[u >> 6] |= 1u64 << (u & 63);
+                            }
+                            recompute_obj_from_parent(
+                                pose_buf, obj_base, remap_base, total_bones, active_slots,
+                                part0_count, part0_parents, extra_parents, bidx,
+                            );
+                        }
+                    }
+                }
+            }
+
+            // Pass 2: apply idempotent live head-space RFU shifts directly onto `obj[sl].t`.
+            for k in 0..TOTAL_FACE_BONES {
+                let bidx = face_bidx[k];
+                if bidx < 0 || bidx >= total_bones {
+                    continue;
+                }
+                let delta = if k < crate::face_sculpt::NUM_FACE_BONES {
+                    crate::face_sculpt::bone_delta(k, &vals)
+                } else {
+                    crate::face_sculpt::extra_lip_delta(k - crate::face_sculpt::NUM_FACE_BONES, &vals)
+                };
+                let [sr, sf, su] = delta.head_shift_rfu;
+                if sr.abs() < 1e-5 && sf.abs() < 1e-5 && su.abs() < 1e-5 {
+                    continue;
+                }
+                let sl = rd::<i16>(remap_base + (bidx as usize) * 2).unwrap_or(-1);
+                if sl < 0 || (sl as i32) >= active_slots {
+                    continue;
+                }
+                let dst = obj_base + (sl as usize) * 0x30 + 0x10;
+                if let Some(t) = rd::<[f32; 4]>(dst) {
+                    if t[0].is_finite() && t[1].is_finite() && t[2].is_finite() {
+                        let dx = (r_hat[0] * sr + f_hat[0] * sf + u_hat[0] * su) * hscale;
+                        let dy = (r_hat[1] * sr + f_hat[1] * sf + u_hat[1] * su) * hscale;
+                        let dz = (r_hat[2] * sr + f_hat[2] * sf + u_hat[2] * su) * hscale;
+                        wr(dst, [t[0] + dx, t[1] + dy, t[2] + dz, t[3]]);
                     }
                 }
             }
@@ -1475,6 +2063,9 @@ mod runtime {
             shift_y += (align_mm[1] as f32 * 0.001) * inv;
             shift_z += (align_mm[2] as f32 * 0.001) * inv;
         }
+        SLOT_LAST_SHIFT_MM[slot][0].store((shift_x * 1000.0) as i32, Ordering::Release);
+        SLOT_LAST_SHIFT_MM[slot][1].store((shift_y * 1000.0) as i32, Ordering::Release);
+        SLOT_LAST_SHIFT_MM[slot][2].store((shift_z * 1000.0) as i32, Ordering::Release);
         if shift_x.abs() > 1e-4 || shift_y.abs() > 1e-4 || shift_z.abs() > 1e-4 {
             for sl in 0..n {
                 let dst = obj_base + sl * 0x30 + 0x10;
@@ -1734,6 +2325,130 @@ mod runtime {
         }
         Some(ApplyOutcome { natural, effective, encoded: target_enc, wrote, skel_addr: skel })
     }
+
+    fn read_ped_anchor_rig(
+        ped_addr: usize,
+        slot: Option<usize>,
+        mult: f32,
+        subtract_shift_mm: [i32; 3],
+    ) -> Option<AnchorRig> {
+        if !is_valid_ped_matrix(ped_addr) {
+            return None;
+        }
+        let right = rd::<[f32; 3]>(ped_addr + ENT_RIGHT_OFF)?;
+        let fwd = rd::<[f32; 3]>(ped_addr + ENT_FWD_OFF)?;
+        let up = rd::<[f32; 3]>(ped_addr + 0x60)?;
+        let pos = rd::<[f32; 3]>(ped_addr + 0x70)?;
+        if !pos[0].is_finite() || !pos[1].is_finite() || !pos[2].is_finite() {
+            return None;
+        }
+        let skel = entity_skeleton(ped_addr);
+        if skel == 0 {
+            return None;
+        }
+        let pose_buf = rd::<usize>(skel).filter(|&p| valid_ptr(p))?;
+        let total_bones = rd::<i32>(skel + 0x1D4)?;
+        let active_slots = rd::<i32>(skel + 0x1D8)?;
+        if total_bones <= 0 || active_slots <= 0 || total_bones > 2048 {
+            return None;
+        }
+        let n = active_slots as usize;
+        let obj_base = pose_buf + n * 0x30 + 0x30;
+        let remap_base = pose_buf + n * 0x60 + 0x30;
+        let sub = [
+            subtract_shift_mm[0] as f32 * 0.001,
+            subtract_shift_mm[1] as f32 * 0.001,
+            subtract_shift_mm[2] as f32 * 0.001,
+        ];
+        let read_bone = |tag: u32, fallback: [f32; 3]| -> [f32; 3] {
+            let bidx = bone_index_from_tag(skel, tag);
+            if bidx >= 0 && bidx < total_bones {
+                let sl = rd::<i16>(remap_base + (bidx as usize) * 2).unwrap_or(-1);
+                if sl >= 0 && (sl as i32) < active_slots {
+                    if let Some(p) = rd::<[f32; 3]>(obj_base + (sl as usize) * 0x30 + 0x10) {
+                        if p[0].is_finite() && p[1].is_finite() && p[2].is_finite() {
+                            return [p[0] - sub[0], p[1] - sub[1], p[2] - sub[2]];
+                        }
+                    }
+                }
+            }
+            fallback
+        };
+        let pelvis_local = read_bone(SKEL_PELVIS_TAG, [0.0, 0.0, 0.0]);
+        let head_local = read_bone(SKEL_HEAD_TAG, [0.0, 0.0, 0.65]);
+        let l_hand_local = read_bone(SKEL_L_HAND_TAG, [-0.25, 0.15, 0.05]);
+        let r_hand_local = read_bone(SKEL_R_HAND_TAG, [0.25, 0.15, 0.05]);
+        let natural = natural_scale_of(ped_addr, slot);
+        let upright = head_local[2] > 0.15;
+        Some(AnchorRig {
+            pos,
+            right,
+            fwd,
+            up,
+            natural,
+            mult: clamp(mult),
+            upright,
+            pelvis_local,
+            head_local,
+            l_hand_local,
+            r_hand_local,
+        })
+    }
+
+    /// Reads live protagonist + partner bone rigs, classifies the active close-contact anchor
+    /// (Pelvis↔Pelvis, Mouth/Head↔Pelvis, or Hand↔Pelvis), and smoothly updates `SLOT_AUTO_ALIGN_MM`.
+    pub fn update_intimacy_auto_align(
+        slot: usize,
+        my_ped: usize,
+        partner_ped: usize,
+        my_mult: f32,
+        partner_slot: Option<usize>,
+        partner_mult: f32,
+    ) -> ActiveContact {
+        if slot >= 2 || !AUTO_ALIGN_ENABLED.load(Ordering::Acquire) {
+            decay_auto_align(slot);
+            return ActiveContact::None;
+        }
+        let my_sub = [
+            SLOT_LAST_SHIFT_MM[slot][0].load(Ordering::Acquire),
+            SLOT_LAST_SHIFT_MM[slot][1].load(Ordering::Acquire),
+            SLOT_LAST_SHIFT_MM[slot][2].load(Ordering::Acquire),
+        ];
+        let p_sub = match partner_slot {
+            Some(ps) if ps < 2 => [
+                SLOT_LAST_SHIFT_MM[ps][0].load(Ordering::Acquire),
+                SLOT_LAST_SHIFT_MM[ps][1].load(Ordering::Acquire),
+                SLOT_LAST_SHIFT_MM[ps][2].load(Ordering::Acquire),
+            ],
+            _ => [0; 3],
+        };
+        let (Some(a), Some(b)) = (
+            read_ped_anchor_rig(my_ped, Some(slot), my_mult, my_sub),
+            read_ped_anchor_rig(partner_ped, partner_slot, partner_mult, p_sub),
+        ) else {
+            decay_auto_align(slot);
+            return ActiveContact::None;
+        };
+        let mode = AlignContactMode::from_u32(AUTO_ALIGN_MODE.load(Ordering::Acquire));
+        let prev = active_auto_contact(slot);
+        let contact = classify_intimacy_contact(&a, &b, mode, prev);
+        AUTO_ALIGN_ACTIVE_CONTACT[slot].store(contact.as_u32(), Ordering::Release);
+        if contact == ActiveContact::None {
+            decay_auto_align(slot);
+            return ActiveContact::None;
+        }
+        let delta_w = compute_contact_alignment_world(&a, &b, contact);
+        let delta_l = a.project_world_to_local(delta_w);
+        for ax in 0..3 {
+            let target_mm = (delta_l[ax] * 1000.0).clamp(-650.0, 650.0) as i32;
+            let cur = SLOT_AUTO_ALIGN_MM[slot][ax].load(Ordering::Acquire);
+            // Smooth EMA (~25% per 50 ms tick -> silky ~0.15 s settle, zero snapping).
+            let next = cur + ((target_mm - cur) / 4);
+            let next = if (target_mm - next).abs() <= 2 { target_mm } else { next };
+            SLOT_AUTO_ALIGN_MM[slot][ax].store(next.clamp(-650, 650), Ordering::Release);
+        }
+        contact
+    }
 }
 
 #[cfg(not(all(not(test), target_os = "windows", target_arch = "x86_64")))]
@@ -1777,6 +2492,18 @@ mod runtime {
     ) -> Option<ApplyOutcome> {
         None
     }
+
+    pub fn update_intimacy_auto_align(
+        slot: usize,
+        _my_ped: usize,
+        _partner_ped: usize,
+        _my_mult: f32,
+        _partner_slot: Option<usize>,
+        _partner_mult: f32,
+    ) -> ActiveContact {
+        decay_auto_align(slot);
+        ActiveContact::None
+    }
 }
 
 pub fn install() {
@@ -1816,6 +2543,17 @@ pub fn apply_to_ped_full(
     force_restore_vanilla: bool,
 ) -> Option<ApplyOutcome> {
     runtime::apply_to_ped_full(ped_addr, slot, mult, head_mult, jiggle_mult, force_restore_vanilla)
+}
+
+pub fn update_intimacy_auto_align(
+    slot: usize,
+    my_ped: usize,
+    partner_ped: usize,
+    my_mult: f32,
+    partner_slot: Option<usize>,
+    partner_mult: f32,
+) -> ActiveContact {
+    runtime::update_intimacy_auto_align(slot, my_ped, partner_ped, my_mult, partner_slot, partner_mult)
 }
 
 #[allow(dead_code)]
@@ -2032,5 +2770,64 @@ mod tests {
         let restored = [-5634.50, 3602.10, 83.13];
         assert_eq!(g.step(4000, ped, restored, 0.0, 0.0, target_enc, 0), SyncAction::ExitedYield);
         assert!(!g.is_yielding());
+    }
+
+    #[test]
+    fn intimacy_auto_align_classifies_pelvis_oral_hand_and_stacks_with_manual() {
+        let base_rig = |pos: [f32; 3], mult: f32, head: [f32; 3], r_hand: [f32; 3]| AnchorRig {
+            pos,
+            right: [1.0, 0.0, 0.0],
+            fwd: [0.0, 1.0, 0.0],
+            up: [0.0, 0.0, 1.0],
+            natural: 1.0,
+            mult,
+            upright: true,
+            pelvis_local: [0.0, 0.0, 0.0],
+            head_local: head,
+            l_hand_local: [-0.30, 0.10, 0.0],
+            r_hand_local: r_hand,
+        };
+
+        // 1. Casual side-by-side standing (1.2 m apart): must stay Idle (`ActiveContact::None`)!
+        let a_idle = base_rig([0.0, 0.0, 10.0], 0.60, [0.0, 0.0, 0.65], [0.25, 0.10, 0.0]);
+        let b_idle = base_rig([1.2, 0.0, 10.0], 1.00, [0.0, 0.0, 0.65], [0.25, 0.10, 0.0]);
+        assert_eq!(
+            classify_intimacy_contact(&a_idle, &b_idle, AlignContactMode::Auto, ActiveContact::None),
+            ActiveContact::None
+        );
+
+        // 2. Pelvis <-> Pelvis pose (pelvises 0.25 m apart): lifts 0.60x Lucia by +0.394 m to meet 1.00x partner!
+        let a_pel = base_rig([0.0, 0.0, 10.0], 0.60, [0.0, 0.0, 0.65], [0.25, 0.10, 0.0]);
+        let b_pel = base_rig([0.0, 0.25, 10.0], 1.00, [0.0, 0.0, 0.65], [0.25, 0.10, 0.0]);
+        let c_pel = classify_intimacy_contact(&a_pel, &b_pel, AlignContactMode::Auto, ActiveContact::None);
+        assert_eq!(c_pel, ActiveContact::PelvisToPelvis);
+        let d_pel = compute_contact_alignment_world(&a_pel, &b_pel, c_pel);
+        assert!(d_pel[2] > 0.35 && d_pel[2] < 0.45, "expected ~+0.394 m lift, got {:?}", d_pel);
+
+        // 3. Oral pose (Lucia kneeling so her Head is at partner's Pelvis height while her Pelvis is lower/back):
+        let a_oral = base_rig([0.0, -0.45, 9.65], 0.60, [0.0, 0.35, 0.35], [0.25, 0.20, 0.0]);
+        let b_oral = base_rig([0.0, 0.0, 10.0], 1.00, [0.0, 0.0, 0.65], [0.25, 0.10, 0.0]);
+        let c_oral = classify_intimacy_contact(&a_oral, &b_oral, AlignContactMode::Auto, ActiveContact::None);
+        assert_eq!(c_oral, ActiveContact::OralToPartner);
+        let d_oral = compute_contact_alignment_world(&a_oral, &b_oral, c_oral);
+        // Verify adding d_oral onto a_oral's scaled head restores the exact vanilla Head-to-Pelvis offset!
+        let van_head = a_oral.vanilla_world(a_oral.head_local);
+        let scl_head = a_oral.scaled_world(a_oral.head_local);
+        assert!(((scl_head[2] + d_oral[2]) - van_head[2]).abs() < 1e-4);
+
+        // 4. Hand -> Pelvis pose (Lucia's right hand reaches partner's pelvis while pelvises/heads are 0.70 m apart):
+        let a_hand = base_rig([0.0, -0.70, 10.0], 0.60, [0.0, 0.0, 0.65], [0.0, 0.58, 0.0]);
+        let b_hand = base_rig([0.0, 0.0, 10.0], 1.00, [0.0, 0.0, 0.65], [0.25, 0.10, 0.0]);
+        let c_hand = classify_intimacy_contact(&a_hand, &b_hand, AlignContactMode::Auto, ActiveContact::None);
+        assert_eq!(c_hand, ActiveContact::HandToPartner);
+
+        // 5. Auto-align stacks cleanly with manual fine-tune offset!
+        reset_align(1);
+        clear_auto_align(1);
+        SLOT_AUTO_ALIGN_MM[1][2].store(390, Ordering::Release);
+        nudge_align_mm(1, 2, -20);
+        assert_eq!(combined_align_mm(1), [0, 0, 370]);
+        reset_align(1);
+        clear_auto_align(1);
     }
 }

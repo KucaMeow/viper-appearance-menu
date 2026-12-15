@@ -174,6 +174,12 @@ pub enum NativeEntry {
         label: String,
         scale_x100: u16,
     },
+    /// Bone-based Face Sculptor starter preset (`0` = Restore Face to Vanilla, `1..` = curated styles).
+    /// Hover previews live on both `player_ped` and the Safehouse Wardrobe mirror ped; Select commits.
+    FacePreset {
+        label: String,
+        preset_idx: usize,
+    },
     /// Breast Jiggle Physics multiplier (`0..=250` = `0%..=250%`, `100` = Vanilla).
     /// Hover previews live on both `player_ped` and the Safehouse Wardrobe mirror ped; Select commits.
     BreastJiggle {
@@ -208,6 +214,7 @@ impl NativeEntry {
             | Self::RestoreOriginal { label }
             | Self::HeightScale { label, .. }
             | Self::HeadScale { label, .. }
+            | Self::FacePreset { label, .. }
             | Self::BreastJiggle { label, .. }
             | Self::ToggleYieldIntimacy { label }
             | Self::RemovePiece { label, .. }
@@ -226,6 +233,7 @@ impl NativeEntry {
                 | Self::NpcSet { .. }
                 | Self::HeightScale { .. }
                 | Self::HeadScale { .. }
+                | Self::FacePreset { .. }
                 | Self::BreastJiggle { .. }
         )
     }

@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.1.22-beta.15
+
+- **NEW — Bone-Based Face Sculptor (`face_sculpt.rs`, `Body editor > Face sculptor` & Wardrobe `Face Sculptor`)**:
+  - Added 10 anatomical facial bone sculpting channels (`-1.00..=+1.00`, `0.00 = Vanilla`) driving 28 verified GTA VI 1.0.2.1 `FACIAL_*` / `FB_*` / `BM_*` live facial bones (**Face Width**, **Face Length**, **Jaw Width & Size**, **Chin Length & Forward**, **Cheekbones**, **Eye Size**, **Eye Spacing**, **Brow Height & Arch**, **Lip Fullness**, **Mouth Width**), persisted independently for Jason & Lucia in `body_sliders.txt`.
+  - Includes 5 starter presets (**Restore Face to Vanilla**, **Sculpted / Sharp Jaw**, **Soft / Doll Face**, **Runway Model**, **Caricature / Stylized**) available in both the Classic Menu (`Body editor > Face sculptor`) and the Native Safehouse Wardrobe (`Appearance Menu > Face Sculptor`, with live hover preview!).
+  - Computes a live orthonormal head `(Right, Forward, Up)` frame directly from `(FB_L_Eyeball, FB_R_Eyeball, FB_Retargeting_C_Chin)` inside our chained `crSkeleton` post-hook so sculpting rotates naturally with head turns/tilts/lying poses, stays 100% compatible with `vi_body` CBBE and `Head Size Scale`, and preserves live facial expressions, blinking, and lip-sync dialogue.
+- **NEW — Context-Aware Intimacy Auto-Alignment (`height.rs`, `Body editor > Scene / intimacy alignment` & Launcher UI)**:
+  - Added persisted **`Auto-align scaled peds in intimacy`** toggle (ON by default when `Reset scale during intimacy` is OFF) plus **`Auto-align contact mode`** (`Auto (Pelvis / Oral / Hand)`, `Pelvis <-> Pelvis`, `Oral (Mouth <-> Pelvis)`, `Hand <-> Pelvis`).
+  - Automatically detects close bone-pair contact (`< 0.58 m` in vanilla space with `0.08 m` hysteresis, staying completely dormant during normal standing/walking near companions!) between the scaled protagonist and nearby partner (`Pelvis <-> Pelvis`, `Head/Mouth <-> Pelvis`, or `Hand <-> Pelvis`), computes the exact smooth world-space alignment delta restoring vanilla contact geometry, and **stacks additively** with the user's Manual Alignment offset (`±50 cm` X/Y/Z + `align_*` hotkeys)!
+
 ## v0.1.22-beta.14
 
 - **Fixed Walking in the Air at Smaller Body Scales (`0.50x–0.95x`) & Sinking at Larger Scales (`>1.00x`) (`height.rs`)**:

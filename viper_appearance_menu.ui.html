@@ -172,7 +172,7 @@
 <body>
   <div class="stack">
     <div class="card">
-      <div class="section-title">Appearance Menu v0.1.22-beta.14 (Beta Channel)</div>
+      <div class="section-title">Appearance Menu v0.1.22-beta.15 (Beta Channel)</div>
       <div class="status">Beta build with native Mat34V Ped Height Slider (0.50x to 2.00x + Restore to Vanilla 1.00x, 100% CBBE / bbc-mods compatible, live-previewable in both Body editor and the native Safehouse Wardrobe), 12 browsable Native Safehouse Wardrobe submenus mirroring live onto the Wardrobe mirror ped + sticking on exit, full bbc-mods v0.7.28 coexistence, 36 continuous Body Sliders + CBBE starter presets, bbc-mods-safe Anti-Outfit-Reset Anchor protection, and unbreakable Body &amp; Genital Hair persistence.</div>
     </div>
     <div class="card">
@@ -267,6 +267,19 @@
         <div class="toggle-copy"><strong>Reset scale during intimacy</strong><span>ON (default): temporarily yields custom Height &amp; Head Scale to 1.00x during bbc-mods / VISF intimacy scenes so watches/props stay aligned, then restores when the scene ends. OFF: keep custom scale even during intimacy scenes</span></div>
         <label class="switch"><input id="yield_scale_in_intimacy" type="checkbox" /><span class="track"><span class="thumb"></span></span></label>
       </div>
+      <div class="toggle-row">
+        <div class="toggle-copy"><strong>Auto-align scaled peds in intimacy</strong><span>ON (when 'Reset scale during intimacy' is OFF): detects live Pelvis/Oral/Hand contact between scaled characters and smoothly aligns them. Stacks with manual X/Y/Z fine-tune hotkeys</span></div>
+        <label class="switch"><input id="auto_align_intimacy" type="checkbox" /><span class="track"><span class="thumb"></span></span></label>
+      </div>
+      <div class="field gap">
+        <label for="align_contact_mode">Intimacy auto-align contact mode</label>
+        <select id="align_contact_mode">
+          <option value="auto">Auto (Pelvis / Oral / Hand)</option>
+          <option value="pelvis">Pelvis &lt;-&gt; Pelvis</option>
+          <option value="oral">Oral (Mouth &lt;-&gt; Pelvis)</option>
+          <option value="hand">Hand &lt;-&gt; Pelvis</option>
+        </select>
+      </div>
       <div class="field gap">
         <label for="height_jason">Jason height scale (0.50x – 2.00x, 1.00x = Vanilla): <span id="height_jason_val" class="mono">1.00x (Vanilla)</span></label>
         <div class="row">
@@ -356,7 +369,7 @@
   </div>
 <script>
   const KEYS = { menu: "F8", restore: "none", rescan: "none", animal_attack: "none", preset_1: "none", preset_2: "none", preset_3: "none", preset_4: "none", preset_5: "none", align_up: "none", align_down: "none", align_fwd: "none", align_back: "none", align_left: "none", align_right: "none", align_reset: "none" };
-  const FLAGS = { preview: true, wardrobe_screen: true, menu_camera: true, only_my_character: true, replace_same_place: true, keep_lower_details: false, no_tights_cull: false, native_wardrobe: true, sliders_uncapped: false, keep_anchor_accessory: true, persist_body_hair: true, yield_scale_in_intimacy: true, leg_holster_first: true, animals_attack: true, show_unsorted: true, show_codes: true, notifications: false };
+  const FLAGS = { preview: true, wardrobe_screen: true, menu_camera: true, only_my_character: true, replace_same_place: true, keep_lower_details: false, no_tights_cull: false, native_wardrobe: true, sliders_uncapped: false, keep_anchor_accessory: true, persist_body_hair: true, yield_scale_in_intimacy: true, auto_align_intimacy: true, leg_holster_first: true, animals_attack: true, show_unsorted: true, show_codes: true, notifications: false };
   const SECONDS = 20, MAX_PRESETS = 20, MAX_BYTES = 3900, MAX_RESULTS = 60;
   const IDLE = "Changes apply the next time you start the game";
   const $ = (id) => document.getElementById(id);
@@ -570,6 +583,7 @@
       : (mod.preset_clothing_only === true || mod.preset_clothing_only === "true" ? "clothing_only" : "full");
     $("preset_mode").value = mode;
     $("cbbe_compat").value = ["auto", "on", "off"].includes(mod.cbbe_compat) ? mod.cbbe_compat : "auto";
+    $("align_contact_mode").value = ["auto", "pelvis", "oral", "hand"].includes(mod.align_contact_mode) ? mod.align_contact_mode : "auto";
     setHeightUi("height_jason", mod.height_jason ?? 1.0);
     setHeightUi("height_lucia", mod.height_lucia ?? 1.0);
     setHeadUi("head_jason", mod.head_jason ?? 1.0);
@@ -584,6 +598,7 @@
     mod.preset_mode = $("preset_mode").value || "full";
     mod.preset_clothing_only = mod.preset_mode === "clothing_only";
     mod.cbbe_compat = $("cbbe_compat").value || "auto";
+    mod.align_contact_mode = $("align_contact_mode").value || "auto";
     const hj = Math.min(2.0, Math.max(0.5, Number($("height_jason").value) || 1.0));
     const hl = Math.min(2.0, Math.max(0.5, Number($("height_lucia").value) || 1.0));
     if (Math.abs(hj - 1.0) < 0.005) delete mod.height_jason; else mod.height_jason = hj.toFixed(2);
