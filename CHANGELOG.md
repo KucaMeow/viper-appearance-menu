@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.1.22-beta.16
+
+- **Fixed Floating Hair & Eyelashes at Small Body Scales (`0.50x–0.95x`) + Flush Ground Contact (`height.rs`)**:
+  - Diagnosed the exact GTA VI 1.0.2.1 root cause: GTA VI's strand-hair shader (`smh_pose_0CS_UpdatePosePosition`) skins strands against `crSkeleton::obj[]` and quantizes every vertex into 16-bit normalized coordinates inside `groom[+0x60..+0x6B]` (`smhGroomInstance::UpdateBBox` at `0x144EDDD90`). Because that bounding box stayed at the un-grounded standing head height, eyelashes and hair strands below `bbox_min.z` got clamped flat in mid-air (and fixed themselves during intimacy only because `bbc-mods` repacked `groom[+0x60..+0x6B]` during synced scenes!).
+  - Added a safely chained post-hook on `smhGroomInstance::UpdateBBox` (`0x04ED_DD90`, 100% coexisting with `bbc-mods`) that calls `ComputeSkinnedBBox` (`0x04ED_E150`), unions the grounded/aligned/head-scaled `SKEL_Head` envelope (and scales padding proportionally for large Head Size Scale up to `300%`), and repacks `groom[+0x60..+0x6B]` via `PackBBox` (`0x04ED_E010`) — hair, eyelashes, eyebrows, and body hair now stay 100% attached at every scale in free roam, Wardrobe, and intimacy!
+  - Calibrated `Z_SOLE_LOCAL` from `-0.985 m` to `-0.925 m` to eliminate the ~2.5 cm minimal floor clipping on Lucia at `60%–70%` scale.
+- **Fixed Intimacy Alignment Staying Stuck After Scene Exit + Expanded Range (`height.rs`, `sliders.rs`, `lib.rs`, Launcher UI)**:
+  - Added persisted **`Auto-reset manual alignment on scene end`** toggle (ON by default in **Scene / intimacy alignment** and Launcher UI): records the player's position when nudging manual alignment and automatically clears it back to `0 cm` when walking `> 1.25 m` away after a scene, entering a vehicle, or opening the Safehouse Wardrobe so your character never stays clipping through the ground!
+  - Expanded manual alignment range to **`±150 cm` on Z** and **`±100 cm` on X/Y** (with new **`+15 cm` / `-15 cm`** quick vertical steps in the menu).
+- **Fixed `align_*` Keybinding in VIper Launcher (`viper_appearance_menu.ui.html`)**:
+  - Opened the **Hotkeys** section by default inside **Appearance Menu Settings** in VIper Launcher with **1-click interactive key capture ("Bind" + "Clear")** for all 16 hotkeys including all 7 `align_*` keys (`align_up`, `align_down`, `align_fwd`, `align_back`, `align_left`, `align_right`, `align_reset`); pressing **Save** writes all `[keys]` to `mods/viper_appearance_menu.toml` so they immediately appear in VIper Launcher's global **Key Bindings** tab too!
+- **Fixed Native Safehouse Wardrobe Category Mix-Ups, Dropped Commits & Stale `Worn Pieces` (`wardrobe_native.rs`, `lib.rs`)**:
+  - Fixed the `C_prev` category-stealing bug where Scaleform's cached text lookups from a previously visited submenu could hijack `ACTIVE_CAT` when clicking another category (now strictly honors `PENDING_DRILL_CAT` and blocks cached leaves of `LAST_CLOSED_CAT`).
+  - Replaced the single-slot pending command buffer with **disjoint non-clobbering atomic channels** (`Commit` drained before `Restore`/`Preview`, plus 350 ms post-commit focus debounce) so trailing `EV_ITEM_FOCUSED` / `Back` events can NEVER overwrite and drop an explicit item click!
+  - Added **`EnteredAmTab`** live outfit refresh whenever entering the `Appearance Menu` tab (or backing out of a submenu), so **`Worn Pieces (Remove)`** and `[Worn]` tags immediately show clothes equipped in vanilla Wardrobe tabs or `Mandy and Vicki`!
+- **Fixed VIper Phone OS -> Wardrobe Preview Menu Placement (`lib.rs`)**:
+  - Keeps the 3D phone camera on all `viper::menu` pages (which Phone OS mirrors onto the 3D phone glass, so menus stay 100% readable!) while switching cleanly to Appearance Menu's dedicated main-screen Wardrobe UI (`screen.gfx`) + character framing camera when browsing visual clothing/body lists, and snapping right back to the 3D phone on Back!
+
 ## v0.1.22-beta.15
 
 - **NEW — Bone-Based Face Sculptor (`face_sculpt.rs`, `Body editor > Face sculptor` & Wardrobe `Face Sculptor`)**:

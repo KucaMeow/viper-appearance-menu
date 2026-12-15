@@ -164,6 +164,10 @@
   .item button, .row button { padding: 4px 10px; }
   .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .row > input, .row > select { flex: 1; width: auto; min-width: 120px; }
+  .key-row { display: flex; gap: 6px; align-items: center; }
+  .key-row input { flex: 1; min-width: 0; }
+  .key-row button { padding: 5px 8px; font-size: 11px; white-space: nowrap; }
+  .key-row button.listening { border-color: var(--pink); color: var(--pink); background: rgba(255, 62, 138, 0.14); }
   .gap { margin-top: 10px; }
   .status.bad { color: var(--pink); }
   [hidden] { display: none !important; }
@@ -172,8 +176,8 @@
 <body>
   <div class="stack">
     <div class="card">
-      <div class="section-title">Appearance Menu v0.1.22-beta.15 (Beta Channel)</div>
-      <div class="status">Beta build with native Mat34V Ped Height Slider (0.50x to 2.00x + Restore to Vanilla 1.00x, 100% CBBE / bbc-mods compatible, live-previewable in both Body editor and the native Safehouse Wardrobe), 12 browsable Native Safehouse Wardrobe submenus mirroring live onto the Wardrobe mirror ped + sticking on exit, full bbc-mods v0.7.28 coexistence, 36 continuous Body Sliders + CBBE starter presets, bbc-mods-safe Anti-Outfit-Reset Anchor protection, and unbreakable Body &amp; Genital Hair persistence.</div>
+      <div class="section-title">Appearance Menu v0.1.22-beta.16 (Beta Channel)</div>
+      <div class="status">Beta build with native Mat34V Ped Height Slider (0.50x to 2.00x + flush foot grounding + live strand-hair/eyelash groom AABB sync so hair &amp; eyelashes never float at small scales!), Independent Head Size Scale (25% to 300%), Bone-Based Face Sculptor (10 anatomical channels / 28 facial bones), zero-stretch EMA Breast Jiggle Physics, context-aware Intimacy Auto-Alignment + auto-resetting Manual Alignment (+/-150 cm Z, +/-100 cm X/Y) with 1-click key capture below, rock-solid Native Safehouse Wardrobe coexistence with bbc-mods, and unbreakable Body &amp; Genital Hair persistence.</div>
     </div>
     <div class="card">
       <div class="section-title">Outfit Editor</div>
@@ -271,6 +275,10 @@
         <div class="toggle-copy"><strong>Auto-align scaled peds in intimacy</strong><span>ON (when 'Reset scale during intimacy' is OFF): detects live Pelvis/Oral/Hand contact between scaled characters and smoothly aligns them. Stacks with manual X/Y/Z fine-tune hotkeys</span></div>
         <label class="switch"><input id="auto_align_intimacy" type="checkbox" /><span class="track"><span class="thumb"></span></span></label>
       </div>
+      <div class="toggle-row">
+        <div class="toggle-copy"><strong>Auto-reset manual alignment on scene end</strong><span>ON (default): automatically clears manual X/Y/Z scene alignment back to 0 cm when walking away (&gt; 1.25 m), entering a vehicle, or opening the Wardrobe</span></div>
+        <label class="switch"><input id="auto_reset_align_on_exit" type="checkbox" /><span class="track"><span class="thumb"></span></span></label>
+      </div>
       <div class="field gap">
         <label for="align_contact_mode">Intimacy auto-align contact mode</label>
         <select id="align_contact_mode">
@@ -337,27 +345,27 @@
       </div>
       <div class="field gap"><label for="preview_seconds">Preview time, seconds (5 to 120)</label><input id="preview_seconds" type="number" min="5" max="120" /></div>
     </div>
-    <details>
-      <summary>Hotkeys</summary>
-      <div class="grid-3">
-        <div class="field"><label for="menu">Open Menu</label><input id="menu" type="text" class="mono" /></div>
-        <div class="field"><label for="restore">Put My Clothes Back</label><input id="restore" type="text" class="mono" /></div>
-        <div class="field"><label for="animal_attack">Animal Attack (extra key)</label><input id="animal_attack" type="text" class="mono" /></div>
-        <div class="field"><label for="rescan">Debug: Rescan</label><input id="rescan" type="text" class="mono" /></div>
-        <div class="field"><label for="preset_1">Wear Preset 1</label><input id="preset_1" type="text" class="mono" /></div>
-        <div class="field"><label for="preset_2">Wear Preset 2</label><input id="preset_2" type="text" class="mono" /></div>
-        <div class="field"><label for="preset_3">Wear Preset 3</label><input id="preset_3" type="text" class="mono" /></div>
-        <div class="field"><label for="preset_4">Wear Preset 4</label><input id="preset_4" type="text" class="mono" /></div>
-        <div class="field"><label for="preset_5">Wear Preset 5</label><input id="preset_5" type="text" class="mono" /></div>
-        <div class="field"><label for="align_up">Align Up +2cm</label><input id="align_up" type="text" class="mono" /></div>
-        <div class="field"><label for="align_down">Align Down -2cm</label><input id="align_down" type="text" class="mono" /></div>
-        <div class="field"><label for="align_fwd">Align Fwd +2cm</label><input id="align_fwd" type="text" class="mono" /></div>
-        <div class="field"><label for="align_back">Align Back -2cm</label><input id="align_back" type="text" class="mono" /></div>
-        <div class="field"><label for="align_left">Align Left -2cm</label><input id="align_left" type="text" class="mono" /></div>
-        <div class="field"><label for="align_right">Align Right +2cm</label><input id="align_right" type="text" class="mono" /></div>
-        <div class="field"><label for="align_reset">Align Reset</label><input id="align_reset" type="text" class="mono" /></div>
+    <details open>
+      <summary>Hotkeys (click Bind &amp; press any key — Save also syncs to VIper Launcher's Key Bindings tab)</summary>
+      <div class="grid">
+        <div class="field"><label for="menu">Open Menu</label><div class="key-row"><input id="menu" type="text" class="mono" /><button type="button" class="btn-ghost key-bind" data-key="menu">Bind</button><button type="button" class="btn-ghost key-clear" data-key="menu">Clear</button></div></div>
+        <div class="field"><label for="restore">Put My Clothes Back</label><div class="key-row"><input id="restore" type="text" class="mono" /><button type="button" class="btn-ghost key-bind" data-key="restore">Bind</button><button type="button" class="btn-ghost key-clear" data-key="restore">Clear</button></div></div>
+        <div class="field"><label for="animal_attack">Animal Attack (extra key)</label><div class="key-row"><input id="animal_attack" type="text" class="mono" /><button type="button" class="btn-ghost key-bind" data-key="animal_attack">Bind</button><button type="button" class="btn-ghost key-clear" data-key="animal_attack">Clear</button></div></div>
+        <div class="field"><label for="rescan">Debug: Rescan</label><div class="key-row"><input id="rescan" type="text" class="mono" /><button type="button" class="btn-ghost key-bind" data-key="rescan">Bind</button><button type="button" class="btn-ghost key-clear" data-key="rescan">Clear</button></div></div>
+        <div class="field"><label for="preset_1">Wear Preset 1</label><div class="key-row"><input id="preset_1" type="text" class="mono" /><button type="button" class="btn-ghost key-bind" data-key="preset_1">Bind</button><button type="button" class="btn-ghost key-clear" data-key="preset_1">Clear</button></div></div>
+        <div class="field"><label for="preset_2">Wear Preset 2</label><div class="key-row"><input id="preset_2" type="text" class="mono" /><button type="button" class="btn-ghost key-bind" data-key="preset_2">Bind</button><button type="button" class="btn-ghost key-clear" data-key="preset_2">Clear</button></div></div>
+        <div class="field"><label for="preset_3">Wear Preset 3</label><div class="key-row"><input id="preset_3" type="text" class="mono" /><button type="button" class="btn-ghost key-bind" data-key="preset_3">Bind</button><button type="button" class="btn-ghost key-clear" data-key="preset_3">Clear</button></div></div>
+        <div class="field"><label for="preset_4">Wear Preset 4</label><div class="key-row"><input id="preset_4" type="text" class="mono" /><button type="button" class="btn-ghost key-bind" data-key="preset_4">Bind</button><button type="button" class="btn-ghost key-clear" data-key="preset_4">Clear</button></div></div>
+        <div class="field"><label for="preset_5">Wear Preset 5</label><div class="key-row"><input id="preset_5" type="text" class="mono" /><button type="button" class="btn-ghost key-bind" data-key="preset_5">Bind</button><button type="button" class="btn-ghost key-clear" data-key="preset_5">Clear</button></div></div>
+        <div class="field"><label for="align_up">Align Up +2cm (Z+, +/-150 cm)</label><div class="key-row"><input id="align_up" type="text" class="mono" /><button type="button" class="btn-ghost key-bind" data-key="align_up">Bind</button><button type="button" class="btn-ghost key-clear" data-key="align_up">Clear</button></div></div>
+        <div class="field"><label for="align_down">Align Down -2cm (Z-, +/-150 cm)</label><div class="key-row"><input id="align_down" type="text" class="mono" /><button type="button" class="btn-ghost key-bind" data-key="align_down">Bind</button><button type="button" class="btn-ghost key-clear" data-key="align_down">Clear</button></div></div>
+        <div class="field"><label for="align_fwd">Align Fwd +2cm (Y+, +/-100 cm)</label><div class="key-row"><input id="align_fwd" type="text" class="mono" /><button type="button" class="btn-ghost key-bind" data-key="align_fwd">Bind</button><button type="button" class="btn-ghost key-clear" data-key="align_fwd">Clear</button></div></div>
+        <div class="field"><label for="align_back">Align Back -2cm (Y-, +/-100 cm)</label><div class="key-row"><input id="align_back" type="text" class="mono" /><button type="button" class="btn-ghost key-bind" data-key="align_back">Bind</button><button type="button" class="btn-ghost key-clear" data-key="align_back">Clear</button></div></div>
+        <div class="field"><label for="align_left">Align Left -2cm (X-, +/-100 cm)</label><div class="key-row"><input id="align_left" type="text" class="mono" /><button type="button" class="btn-ghost key-bind" data-key="align_left">Bind</button><button type="button" class="btn-ghost key-clear" data-key="align_left">Clear</button></div></div>
+        <div class="field"><label for="align_right">Align Right +2cm (X+, +/-100 cm)</label><div class="key-row"><input id="align_right" type="text" class="mono" /><button type="button" class="btn-ghost key-bind" data-key="align_right">Bind</button><button type="button" class="btn-ghost key-clear" data-key="align_right">Clear</button></div></div>
+        <div class="field"><label for="align_reset">Align Reset (0 cm)</label><div class="key-row"><input id="align_reset" type="text" class="mono" /><button type="button" class="btn-ghost key-bind" data-key="align_reset">Bind</button><button type="button" class="btn-ghost key-clear" data-key="align_reset">Clear</button></div></div>
       </div>
-      <div class="status gap">Examples: F8, Shift+F8, Ctrl+K, none. The emulator uses F1. The trainer uses F8 for Never Wanted.</div>
+      <div class="status gap">Click Bind and press any key/combo (e.g. Numpad8, Ctrl+Up, Alt+K), or type directly. Press Save to write all [keys] (including align_*) into mods/viper_appearance_menu.toml so they also appear in VIper Launcher's Key Bindings tab. F1 is reserved by the emulator.</div>
     </details>
     <div class="footer">
       <span id="status" class="status"></span>
@@ -369,7 +377,7 @@
   </div>
 <script>
   const KEYS = { menu: "F8", restore: "none", rescan: "none", animal_attack: "none", preset_1: "none", preset_2: "none", preset_3: "none", preset_4: "none", preset_5: "none", align_up: "none", align_down: "none", align_fwd: "none", align_back: "none", align_left: "none", align_right: "none", align_reset: "none" };
-  const FLAGS = { preview: true, wardrobe_screen: true, menu_camera: true, only_my_character: true, replace_same_place: true, keep_lower_details: false, no_tights_cull: false, native_wardrobe: true, sliders_uncapped: false, keep_anchor_accessory: true, persist_body_hair: true, yield_scale_in_intimacy: true, auto_align_intimacy: true, leg_holster_first: true, animals_attack: true, show_unsorted: true, show_codes: true, notifications: false };
+  const FLAGS = { preview: true, wardrobe_screen: true, menu_camera: true, only_my_character: true, replace_same_place: true, keep_lower_details: false, no_tights_cull: false, native_wardrobe: true, sliders_uncapped: false, keep_anchor_accessory: true, persist_body_hair: true, yield_scale_in_intimacy: true, auto_align_intimacy: true, auto_reset_align_on_exit: true, leg_holster_first: true, animals_attack: true, show_unsorted: true, show_codes: true, notifications: false };
   const SECONDS = 20, MAX_PRESETS = 20, MAX_BYTES = 3900, MAX_RESULTS = 60;
   const IDLE = "Changes apply the next time you start the game";
   const $ = (id) => document.getElementById(id);
@@ -573,6 +581,79 @@
   }
   $("jiggle_lucia").addEventListener("input", () => { $("jiggle_lucia_val").textContent = fmtJiggle($("jiggle_lucia").value); });
   $("jiggle_lucia_reset").addEventListener("click", () => { setJiggleUi("jiggle_lucia", 1.0); status("Reset to Vanilla (100%). Press Save to confirm"); });
+
+  // --- Interactive 1-click key capture for all hotkeys (including align_*) -------------------
+  let listeningKey = null, listeningBtn = null;
+  function stopListening() {
+    if (listeningBtn) {
+      listeningBtn.classList.remove("listening");
+      listeningBtn.textContent = "Bind";
+    }
+    listeningKey = null;
+    listeningBtn = null;
+  }
+  function eventToChord(e) {
+    const c = e.code || "";
+    if (["ControlLeft","ControlRight","ShiftLeft","ShiftRight","AltLeft","AltRight","MetaLeft","MetaRight"].includes(c)) return null;
+    let key = "";
+    if (/^Key([A-Z])$/.test(c)) key = c.slice(3);
+    else if (/^Digit([0-9])$/.test(c)) key = c.slice(5);
+    else if (/^Numpad([0-9])$/.test(c)) key = c;
+    else if (/^F([1-9]|1[0-2])$/.test(c)) key = c;
+    else {
+      const map = {
+        NumpadAdd: "NumpadAdd", NumpadSubtract: "NumpadSubtract", NumpadMultiply: "NumpadMultiply",
+        NumpadDivide: "NumpadDivide", NumpadDecimal: "NumpadDecimal", NumpadEnter: "Enter",
+        ArrowUp: "Up", ArrowDown: "Down", ArrowLeft: "Left", ArrowRight: "Right",
+        PageUp: "PageUp", PageDown: "PageDown", Home: "Home", End: "End",
+        Insert: "Insert", Delete: "Delete", Space: "Space", Tab: "Tab", Backspace: "Backspace",
+        Minus: "Minus", Equal: "Equal", BracketLeft: "BracketLeft", BracketRight: "BracketRight",
+        Backslash: "Backslash", Semicolon: "Semicolon", Quote: "Quote",
+        Comma: "Comma", Period: "Period", Slash: "Slash", Backquote: "Grave"
+      };
+      key = map[c] || "";
+    }
+    if (!key) return null;
+    if (key === "F1") return "ERR_F1";
+    const parts = [];
+    if (e.ctrlKey) parts.push("Ctrl");
+    if (e.altKey) parts.push("Alt");
+    if (e.shiftKey) parts.push("Shift");
+    parts.push(key);
+    return parts.join("+");
+  }
+  document.querySelectorAll(".key-bind").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const k = btn.dataset.key;
+      if (listeningKey === k) { stopListening(); status(IDLE); return; }
+      stopListening();
+      listeningKey = k;
+      listeningBtn = btn;
+      btn.classList.add("listening");
+      btn.textContent = "Press key...";
+      status("Press any key or combo for " + k + " (Esc cancels)");
+    });
+  });
+  document.querySelectorAll(".key-clear").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      stopListening();
+      $(btn.dataset.key).value = "none";
+      status("Cleared " + btn.dataset.key + ". Press Save to confirm");
+    });
+  });
+  window.addEventListener("keydown", (e) => {
+    if (!listeningKey) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.code === "Escape") { stopListening(); status("Cancelled"); return; }
+    const chord = eventToChord(e);
+    if (!chord) return;
+    if (chord === "ERR_F1") { status("The emulator uses F1; pick another key", "bad"); return; }
+    $(listeningKey).value = chord;
+    const bound = listeningKey;
+    stopListening();
+    status("Bound " + bound + " to " + chord + ". Press Save to apply", "ok");
+  }, true);
 
   // --- Settings ------------------------------------------------------------------------------
   function applySettings(keys, mod) {

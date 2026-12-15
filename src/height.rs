@@ -318,9 +318,9 @@ pub fn parse_jiggle_value(s: &str) -> Option<f32> {
     Some(if v > 3.5 { clamp_jiggle(v / 100.0) } else { clamp_jiggle(v) })
 }
 
-/// Verified GTA VI 1.0.2.1 unscaled capsule-origin-to-sole vertical distance (`SKEL_L_Toe0` is at
-/// `-0.968 m` below entity origin + `~0.017 m` sole thickness -> `-0.985 m` ground contact plane).
-pub const Z_SOLE_LOCAL: f32 = -0.985;
+/// Verified GTA VI 1.0.2.1 unscaled capsule-origin-to-sole vertical distance calibrated for flush
+/// ground contact on both Jason and Lucia (eliminates floating feet AND minimal floor clipping).
+pub const Z_SOLE_LOCAL: f32 = -0.925;
 
 /// Computes the exact local-skeleton Z shift (`dz_local`) so that a ped scaled by `mult` around
 /// its pelvis/capsule origin plants its feet cleanly on the ground instead of walking in the air
@@ -1003,10 +1003,108 @@ pub fn combined_align_mm(slot: usize) -> [i32; 3] {
     let m = get_align_mm(slot);
     let a = get_auto_align_mm(slot);
     [
-        m[0].saturating_add(a[0]).clamp(-850, 850),
-        m[1].saturating_add(a[1]).clamp(-850, 850),
-        m[2].saturating_add(a[2]).clamp(-850, 850),
+        m[0].saturating_add(a[0]).clamp(-1200, 1200),
+        m[1].saturating_add(a[1]).clamp(-1200, 1200),
+        m[2].saturating_add(a[2]).clamp(-1650, 1650),
     ]
+}
+
+/// Returns `true` when manual intimacy/scene alignment should automatically reset back to `(0, 0, 0)`:
+/// entering a vehicle, entering the Safehouse Wardrobe, or walking `> 1.25 m` away from where the
+/// manual offset was applied once no paired intimacy contact is active.
+#[inline]
+pub fn should_auto_reset_align(
+    anchor_pos: [f32; 3],
+    cur_pos: [f32; 3],
+    in_vehicle: bool,
+    in_wardrobe: bool,
+    contact_active: bool,
+) -> bool {
+    if in_vehicle || in_wardrobe {
+        return true;
+    }
+    if contact_active {
+        return false;
+    }
+    dist_sq(anchor_pos, cur_pos) > 1.25 * 1.25
+}
+
+/// Computes the safe quantized AABB `(min, max)` for GTA VI's `smhGroomInstance::UpdateBBox`
+/// (`groom[+0x60..+0x6B]`) when a ped's skeleton has been shifted (foot-grounding / alignment)
+/// or scaled (`height`, `head_scale`, `face_sculpt`).
+///
+/// GTA VI's strand-hair shader `smh_pose_0CS_UpdatePosePosition` quantizes every hair/eyelash/brow
+/// strand vertex into 16-bit normalized coordinates inside `groom[+0x60..+0x6B]`. Without expanding
+/// this AABB to follow our shifted `obj[]` transforms, strands below the vanilla standing head box
+/// clamp flat in mid-air at the un-grounded height!
+pub fn expand_groom_bbox(
+    orig_min: [f32; 3],
+    orig_max: [f32; 3],
+    recomp: Option<([f32; 3], [f32; 3])>,
+    shift_local: [f32; 3],
+    head_t: Option<[f32; 3]>,
+    hscale: f32,
+    is_body_hair: bool,
+) -> Option<([f32; 3], [f32; 3])> {
+    let finite3 = |v: [f32; 3]| v[0].is_finite() && v[1].is_finite() && v[2].is_finite();
+    let mut mn = [f32::INFINITY; 3];
+    let mut mx = [f32::NEG_INFINITY; 3];
+    let mut any = false;
+
+    let mut include = |lo: [f32; 3], hi: [f32; 3]| {
+        if finite3(lo) && finite3(hi) {
+            for i in 0..3 {
+                let a = lo[i].min(hi[i]);
+                let b = lo[i].max(hi[i]);
+                if a < mn[i] {
+                    mn[i] = a;
+                }
+                if b > mx[i] {
+                    mx[i] = b;
+                }
+            }
+            any = true;
+        }
+    };
+
+    if finite3(orig_min) && finite3(orig_max) && orig_min[0] <= orig_max[0] {
+        include(
+            [
+                orig_min[0] + shift_local[0],
+                orig_min[1] + shift_local[1],
+                orig_min[2] + shift_local[2],
+            ],
+            [
+                orig_max[0] + shift_local[0],
+                orig_max[1] + shift_local[1],
+                orig_max[2] + shift_local[2],
+            ],
+        );
+    }
+    if let Some((rmin, rmax)) = recomp {
+        if finite3(rmin) && finite3(rmax) && rmin[0] <= rmax[0] {
+            include(rmin, rmax);
+        }
+    }
+    if !is_body_hair {
+        if let Some(ht) = head_t {
+            if finite3(ht) {
+                let pad = (0.58 * hscale.clamp(0.25, 3.00)).clamp(0.48, 1.40);
+                include(
+                    [ht[0] - pad, ht[1] - pad, ht[2] - pad],
+                    [ht[0] + pad, ht[1] + pad, ht[2] + pad],
+                );
+            }
+        }
+    }
+    if !any {
+        return None;
+    }
+    // Add 5 cm safety margin on each axis so 16-bit normalized strand positions never saturate.
+    Some((
+        [mn[0] - 0.05, mn[1] - 0.05, mn[2] - 0.05],
+        [mx[0] + 0.05, mx[1] + 0.05, mx[2] + 0.05],
+    ))
 }
 /// Per-tracked-entry (`4`) × 4 breast-bone (`SEC_L/R_Full/Mid_Breast`) EMA rest-pose trackers.
 static mut BREAST_EMA: [BreastJiggleState; MAX_TRACKED_PEDS * 4] =
@@ -1014,6 +1112,8 @@ static mut BREAST_EMA: [BreastJiggleState; MAX_TRACKED_PEDS * 4] =
 static APPLY_SCALE_HITS: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
 static SET_MATRIX_HITS: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
 static SKEL_HOOK_HITS: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
+static SMH_BBOX_HITS: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
+static SMH_BBOX_LOGGED: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
 
 /// Sets whether automatic foot-grounding Z offset should be applied for `slot` (`false` in vehicles).
 pub fn set_slot_ground_enabled(slot: usize, on_foot: bool) {
@@ -1034,11 +1134,13 @@ pub fn get_align_mm(slot: usize) -> [i32; 3] {
     ]
 }
 
-/// Nudges one alignment axis (`0=X left/right`, `1=Y fwd/back`, `2=Z up/down`) by `delta_mm` (clamped `±500 mm`).
+/// Nudges one alignment axis (`0=X left/right`, `1=Y fwd/back`, `2=Z up/down`) by `delta_mm`
+/// (clamped `±1000 mm` = `±100 cm` on X/Y, `±1500 mm` = `±150 cm` on Z).
 pub fn nudge_align_mm(slot: usize, axis: usize, delta_mm: i32) -> [i32; 3] {
     if slot < 2 && axis < 3 {
+        let limit = if axis == 2 { 1500 } else { 1000 };
         let cur = SLOT_ALIGN_MM[slot][axis].load(Ordering::Acquire);
-        let next = cur.saturating_add(delta_mm).clamp(-500, 500);
+        let next = cur.saturating_add(delta_mm).clamp(-limit, limit);
         SLOT_ALIGN_MM[slot][axis].store(next, Ordering::Release);
     }
     get_align_mm(slot)
@@ -1242,6 +1344,7 @@ pub fn clear_tracked_peds() {
     clear_auto_align(0);
     clear_auto_align(1);
     for s in 0..2 {
+        SMH_BBOX_LOGGED[s].store(false, Ordering::Release);
         for ax in 0..3 {
             SLOT_LAST_SHIFT_MM[s][ax].store(0, Ordering::Release);
         }
@@ -1499,6 +1602,19 @@ mod runtime {
     const RVA_CR_SKELETON_UPDATE: u32 = 0x04DA_4DB0;
     const PROLOGUE_CR_SKELETON_UPDATE: &[u8] = &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28];
 
+    /// Verified GTA VI 1.0.2.1 `smhGroomInstance::UpdateBBox(groom, out_bbox, skel, lod, expand)` (`0x144EDDD90`).
+    /// 17-byte PIC prologue (`push r15; push r14; push r12; push rsi; push rdi; push rbp; push rbx; sub rsp, 0x90`).
+    const RVA_SMH_UPDATE_BBOX: u32 = 0x04ED_DD90;
+    const PROLOGUE_SMH_UPDATE_BBOX: &[u8] = &[
+        0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x90, 0x00,
+        0x00, 0x00,
+    ];
+    /// Verified GTA VI 1.0.2.1 `smhGroomInstance::PackBBox(groom, min_vec4, max_vec4)` (`0x144EDE010`).
+    const RVA_SMH_PACK_BBOX: u32 = 0x04ED_E010;
+    /// Verified GTA VI 1.0.2.1 `smhGroomInstance::ComputeSkinnedBBox(out_bbox, asset, skel, out_sec, out_scale, has_extra)` (`0x144EDE150`).
+    const RVA_SMH_COMPUTE_BBOX: u32 = 0x04ED_E150;
+    const PART_CLASS_BODY_HAIR: u32 = 0xA228_CC57;
+
     /// Verified GTA VI 1.0.2.1 `GetEntitySkeleton(ent) -> crSkeleton*` (`0x144E258A0`).
     const RVA_GET_ENTITY_SKELETON: u32 = 0x04E2_58A0;
     const PROLOGUE_GET_ENTITY_SKELETON: &[u8] = &[
@@ -1528,6 +1644,13 @@ mod runtime {
     static ORIG_PED_SET_MATRIX: AtomicUsize = AtomicUsize::new(0);
     static ORIG_POSE_UPDATE: AtomicUsize = AtomicUsize::new(0);
     static ORIG_SKEL_UPDATE: AtomicUsize = AtomicUsize::new(0);
+    static ORIG_SMH_UPDATE_BBOX: AtomicUsize = AtomicUsize::new(0);
+
+    #[repr(C, align(16))]
+    struct AlignedVec4([f32; 4]);
+
+    #[repr(C, align(16))]
+    struct AlignedBBox([f32; 8]);
 
     #[inline]
     fn valid_ptr(p: usize) -> bool {
@@ -2162,6 +2285,165 @@ mod runtime {
         apply_skel_postpass(skel);
     }
 
+    /// Resolves a tracked entry from `skel`, falling back to matching `*(skel + 0x08) == ped + 0x40`
+    /// in case GTA VI rebuilt the skeleton pointer between script ticks.
+    fn match_tracked_for_skel(skel: usize) -> Option<(usize, usize, usize, u16, u16, u16)> {
+        if let Some(hit) = lookup_tracked_skel(skel) {
+            return Some(hit);
+        }
+        let parent_mtx = rd::<usize>(skel + 0x08).filter(|&p| valid_ptr(p))?;
+        for i in 0..MAX_TRACKED_PEDS {
+            let ped = TRACKED_ADDR[i].load(Ordering::Acquire);
+            if ped >= 0x1_0000 && parent_mtx == ped + ENT_RIGHT_OFF {
+                let slot = TRACKED_SLOT[i].load(Ordering::Acquire) as usize;
+                if slot < 2 {
+                    let mx = TRACKED_MULT_X100[i].load(Ordering::Acquire) as u16;
+                    let hx = TRACKED_HEAD_X100[i].load(Ordering::Acquire) as u16;
+                    let jx = TRACKED_JIGGLE_X100[i].load(Ordering::Acquire) as u16;
+                    return Some((i, ped, slot, mx, hx, jx));
+                }
+            }
+        }
+        None
+    }
+
+    /// Chained post-hook on `smhGroomInstance::UpdateBBox(groom, out_bbox, skel, lod, expand)` (`0x144EDDD90`):
+    /// updates GTA VI's quantized strand-hair AABB (`groom[+0x60..+0x6B]`) to follow our grounded /
+    /// aligned / head-scaled `crSkeleton::obj[]` so hair, eyelashes, and eyebrows NEVER stay clamped
+    /// floating in mid-air at small body scales (`0.50x`–`0.95x`) or clip at large head scales (`>100%`)!
+    unsafe extern "win64" fn hook_smh_update_groom_bbox(
+        groom: usize,
+        out_bbox: *mut [f32; 8],
+        skel: usize,
+        lod: u32,
+        expand: u8,
+    ) {
+        let orig = ORIG_SMH_UPDATE_BBOX.load(Ordering::Acquire);
+        if orig != 0 {
+            let f: unsafe extern "win64" fn(usize, *mut [f32; 8], usize, u32, u8) =
+                core::mem::transmute(orig);
+            f(groom, out_bbox, skel, lod, expand);
+        }
+        if !HOOK_ENABLED.load(Ordering::Acquire) || !valid_ptr(groom) || !valid_ptr(skel) {
+            return;
+        }
+        let Some((entry_i, _ped, slot, mult_x100, head_x100, _jig)) = match_tracked_for_skel(skel) else {
+            return;
+        };
+        let shift_mm = [
+            SLOT_LAST_SHIFT_MM[slot][0].load(Ordering::Acquire),
+            SLOT_LAST_SHIFT_MM[slot][1].load(Ordering::Acquire),
+            SLOT_LAST_SHIFT_MM[slot][2].load(Ordering::Acquire),
+        ];
+        let has_shift = shift_mm[0] != 0 || shift_mm[1] != 0 || shift_mm[2] != 0;
+        let yielding = slot_yielding_active(slot);
+        let want_height = mult_x100 != VANILLA_X100 && !yielding;
+        let want_head = head_x100 != VANILLA_X100 && !yielding;
+        let want_face = crate::face_sculpt::is_slot_active(slot);
+        if !has_shift && !want_height && !want_head && !want_face {
+            return;
+        }
+        let base = hooks::game_base();
+        if base == 0 {
+            return;
+        }
+
+        // Resolve the active groom LOD asset pointer (same layout as GTA VI `0x144EDDD90`).
+        let asset = if let Some(r14) = rd::<usize>(groom + 0x158).filter(|&p| valid_ptr(p)) {
+            rd::<usize>(r14).filter(|&p| valid_ptr(p)).unwrap_or(0)
+        } else {
+            let lod_sel = (rd::<u8>(groom + 0x213).unwrap_or(0) & 3) as usize;
+            rd::<usize>(groom + 0x168 + lod_sel * 8)
+                .filter(|&p| valid_ptr(p))
+                .unwrap_or(0)
+        };
+        let mut is_body_hair = false;
+        let mut recomp: Option<([f32; 3], [f32; 3])> = None;
+        if valid_ptr(asset) {
+            let part_class = rd::<u32>(asset + 0xCC).unwrap_or(0);
+            let tags = rd::<[u32; 4]>(asset + 0xB8).unwrap_or([0; 4]);
+            is_body_hair = part_class == PART_CLASS_BODY_HAIR && !tags.contains(&SKEL_HEAD_TAG);
+            let flags24 = rd::<u32>(asset + 0x24).unwrap_or(0);
+            let has_extra = u8::from((flags24 & (1 << 10)) != 0);
+
+            let mut tmp = AlignedBBox([0.0f32; 8]);
+            let mut scale_out = 0.0f32;
+            let compute_fn: unsafe extern "win64" fn(
+                *mut [f32; 8],
+                usize,
+                usize,
+                usize,
+                *mut f32,
+                u8,
+            ) = core::mem::transmute(base + RVA_SMH_COMPUTE_BBOX as usize);
+            compute_fn(&mut tmp.0, asset, skel, 0, &mut scale_out, has_extra);
+            recomp = Some(([tmp.0[0], tmp.0[1], tmp.0[2]], [tmp.0[4], tmp.0[5], tmp.0[6]]));
+        }
+
+        // Read live `SKEL_Head` position from `obj[]` (already shifted by grounding/alignment & head scale!).
+        let mut head_t = None;
+        if let (Some(pose_buf), Some(total_bones), Some(active_slots)) = (
+            rd::<usize>(skel).filter(|&p| valid_ptr(p)),
+            rd::<i32>(skel + 0x1D4),
+            rd::<i32>(skel + 0x1D8),
+        ) {
+            if total_bones > 0 && active_slots > 0 && total_bones <= 2048 {
+                let n = active_slots as usize;
+                let obj_base = pose_buf + n * 0x30 + 0x30;
+                let remap_base = pose_buf + n * 0x60 + 0x30;
+                let mut hidx = TRACKED_HEAD_IDX[entry_i].load(Ordering::Acquire);
+                if hidx == -2 {
+                    hidx = bone_index_from_tag(skel, SKEL_HEAD_TAG);
+                    TRACKED_HEAD_IDX[entry_i].store(hidx, Ordering::Release);
+                }
+                if hidx >= 0 && hidx < total_bones {
+                    let hsl = rd::<i16>(remap_base + (hidx as usize) * 2).unwrap_or(-1);
+                    if hsl >= 0 && (hsl as i32) < active_slots {
+                        head_t = rd::<[f32; 3]>(obj_base + (hsl as usize) * 0x30 + 0x10);
+                    }
+                }
+            }
+        }
+
+        let (orig_min, orig_max) = if !out_bbox.is_null() && valid_ptr(out_bbox as usize) {
+            let b = rd::<[f32; 8]>(out_bbox as usize).unwrap_or([f32::NAN; 8]);
+            ([b[0], b[1], b[2]], [b[4], b[5], b[6]])
+        } else {
+            ([f32::NAN; 3], [f32::NAN; 3])
+        };
+        let shift_local = [
+            shift_mm[0] as f32 * 0.001,
+            shift_mm[1] as f32 * 0.001,
+            shift_mm[2] as f32 * 0.001,
+        ];
+        let hscale = if want_head { head_from_x100(head_x100) } else { 1.0 };
+        let Some((mn, mx)) =
+            expand_groom_bbox(orig_min, orig_max, recomp, shift_local, head_t, hscale, is_body_hair)
+        else {
+            return;
+        };
+
+        let vmin = AlignedVec4([mn[0], mn[1], mn[2], 0.0]);
+        let vmax = AlignedVec4([mx[0], mx[1], mx[2], 0.0]);
+        let pack_fn: unsafe extern "win64" fn(usize, *const [f32; 4], *const [f32; 4]) =
+            core::mem::transmute(base + RVA_SMH_PACK_BBOX as usize);
+        pack_fn(groom, &vmin.0, &vmax.0);
+
+        if !out_bbox.is_null() && valid_ptr(out_bbox as usize) {
+            wr(out_bbox as usize, [mn[0], mn[1], mn[2], 0.0, mx[0], mx[1], mx[2], 0.0]);
+        }
+
+        SMH_BBOX_HITS[slot].fetch_add(1, Ordering::Relaxed);
+        if !SMH_BBOX_LOGGED[slot].swap(true, Ordering::AcqRel) {
+            let who = if slot == 0 { "Jason" } else { "Lucia" };
+            let hz = head_t.map_or(f32::NAN, |h| h[2]);
+            viper::log!(
+                "height: smhGroomInstance::UpdateBBox synced on {who} (shift_mm={shift_mm:?}, head_z={hz:.3}, box_z=[{:.3}..{:.3}], body_hair={is_body_hair})",
+                mn[2], mx[2]
+            );
+        }
+    }
+
     pub fn install() {
         HOOK_ENABLED.store(true, Ordering::Release);
         let m_apply = unsafe {
@@ -2196,9 +2478,17 @@ mod runtime {
                 &ORIG_SKEL_UPDATE,
             )
         };
+        let m_smh = unsafe {
+            crate::wardrobe_native::detour_or_chain_rva(
+                RVA_SMH_UPDATE_BBOX,
+                PROLOGUE_SMH_UPDATE_BBOX,
+                hook_smh_update_groom_bbox as *const () as usize,
+                &ORIG_SMH_UPDATE_BBOX,
+            )
+        };
         viper::log!(
-            "height: hooks ready (ApplyScale={:?}, SetMatrix={:?}, PoseUpdate={:?}, SkelUpdate={:?})",
-            m_apply, m_mat, m_pose, m_upd
+            "height: hooks ready (ApplyScale={:?}, SetMatrix={:?}, PoseUpdate={:?}, SkelUpdate={:?}, SmhBBox={:?})",
+            m_apply, m_mat, m_pose, m_upd, m_smh
         );
     }
 
@@ -2698,9 +2988,73 @@ mod tests {
         assert_eq!(nudge_align_mm(1, 2, 20), [0, 0, 20]);
         assert_eq!(nudge_align_mm(1, 1, -40), [0, -40, 20]);
         assert!(has_align_offset(1));
-        assert_eq!(nudge_align_mm(1, 0, 9999), [500, -40, 20]);
+        // X/Y clamp to +-1000 mm (+-100 cm), Z clamps to +-1500 mm (+-150 cm)!
+        assert_eq!(nudge_align_mm(1, 0, 9999), [1000, -40, 20]);
+        assert_eq!(nudge_align_mm(1, 2, 9999), [1000, -40, 1500]);
+        assert_eq!(nudge_align_mm(1, 2, -9999), [1000, -40, -1500]);
         reset_align(1);
         assert!(!has_align_offset(1));
+    }
+
+    #[test]
+    fn groom_bbox_expansion_follows_grounded_head_and_large_head_scale() {
+        // Lucia at 0.60x: foot_ground_local_dz(0.60) = -0.6167 m shifts SKEL_Head from +0.65 -> +0.033 m!
+        // Vanilla groom bbox was [+0.45..+0.95]; without shifting & unioning live SKEL_Head, eyelashes
+        // and hair below +0.45 would clamp flat in mid-air!
+        let dz = foot_ground_local_dz(0.60);
+        let head_z = 0.65 + dz; // ~ +0.033 m
+        let (mn, mx) = expand_groom_bbox(
+            [-0.25, -0.25, 0.45],
+            [0.25, 0.25, 0.95],
+            None,
+            [0.0, 0.0, dz],
+            Some([0.0, 0.0, head_z]),
+            1.0,
+            false,
+        )
+        .expect("valid expanded bbox");
+        assert!(mn[2] < head_z - 0.50, "bbox min Z ({}) must comfortably enclose grounded head ({head_z})", mn[2]);
+        assert!(mx[2] > head_z + 0.50, "bbox max Z ({}) must comfortably enclose crown ({head_z})", mx[2]);
+
+        // 250% Donkey Kong Head Scale expands pad proportionally so giant hair never clips!
+        let (mn_big, mx_big) = expand_groom_bbox(
+            [-0.25, -0.25, 0.45],
+            [0.25, 0.25, 0.95],
+            None,
+            [0.0, 0.0, 0.0],
+            Some([0.0, 0.0, 0.65]),
+            2.50,
+            false,
+        )
+        .expect("valid big-head bbox");
+        assert!(mx_big[2] - mn_big[2] > 2.5, "giant head bbox span too small: {:?}", (mn_big, mx_big));
+
+        // Body hair (pubic/chest) shifts cleanly with skeleton without inflating around SKEL_Head!
+        let (mn_bh, mx_bh) = expand_groom_bbox(
+            [-0.15, -0.15, -0.10],
+            [0.15, 0.15, 0.10],
+            None,
+            [0.0, 0.0, dz],
+            Some([0.0, 0.0, head_z]),
+            1.0,
+            true,
+        )
+        .expect("valid body-hair bbox");
+        assert!((mn_bh[2] - (-0.10 + dz - 0.05)).abs() < 1e-4);
+        assert!((mx_bh[2] - (0.10 + dz + 0.05)).abs() < 1e-4);
+    }
+
+    #[test]
+    fn auto_reset_align_fires_on_walk_away_vehicle_or_wardrobe_but_not_during_active_scene() {
+        let anchor = [100.0, 200.0, 50.0];
+        // Still within 1.25 m (or active paired contact): do NOT reset.
+        assert!(!should_auto_reset_align(anchor, [100.5, 200.3, 50.0], false, false, false));
+        assert!(!should_auto_reset_align(anchor, [105.0, 200.0, 50.0], false, false, true));
+        // Walked > 1.25 m away after scene ended -> auto-reset!
+        assert!(should_auto_reset_align(anchor, [101.5, 200.0, 50.0], false, false, false));
+        // Entered vehicle or Safehouse Wardrobe -> auto-reset!
+        assert!(should_auto_reset_align(anchor, anchor, true, false, true));
+        assert!(should_auto_reset_align(anchor, anchor, false, true, true));
     }
 
     #[test]

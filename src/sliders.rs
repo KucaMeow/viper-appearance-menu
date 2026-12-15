@@ -975,6 +975,7 @@ pub struct SliderStore {
     pub persist_body_hair: bool,
     pub yield_scale_in_intimacy: bool,
     pub auto_align_intimacy: bool,
+    pub auto_reset_align_on_exit: bool,
     pub align_contact_mode: crate::height::AlignContactMode,
     pub toml_cbbe: Option<CbbeCompatMode>,
     pub toml_native_wardrobe: Option<bool>,
@@ -983,6 +984,7 @@ pub struct SliderStore {
     pub toml_persist_body_hair: Option<bool>,
     pub toml_yield_scale_in_intimacy: Option<bool>,
     pub toml_auto_align_intimacy: Option<bool>,
+    pub toml_auto_reset_align: Option<bool>,
     pub toml_align_contact_mode: Option<crate::height::AlignContactMode>,
     pub toml_height: [Option<f32>; 2],
     pub toml_head_scale: [Option<f32>; 2],
@@ -1001,6 +1003,7 @@ impl Default for SliderStore {
             persist_body_hair: true,
             yield_scale_in_intimacy: true,
             auto_align_intimacy: true,
+            auto_reset_align_on_exit: true,
             align_contact_mode: crate::height::AlignContactMode::Auto,
             toml_cbbe: None,
             toml_native_wardrobe: None,
@@ -1009,6 +1012,7 @@ impl Default for SliderStore {
             toml_persist_body_hair: None,
             toml_yield_scale_in_intimacy: None,
             toml_auto_align_intimacy: None,
+            toml_auto_reset_align: None,
             toml_align_contact_mode: None,
             toml_height: [None, None],
             toml_head_scale: [None, None],
@@ -1028,6 +1032,7 @@ impl SliderStore {
         toml_persist_body_hair: Option<bool>,
         toml_yield_scale_in_intimacy: Option<bool>,
         toml_auto_align_intimacy: Option<bool>,
+        toml_auto_reset_align: Option<bool>,
         toml_align_contact_mode: Option<crate::height::AlignContactMode>,
         toml_height: [Option<f32>; 2],
         toml_head_scale: [Option<f32>; 2],
@@ -1054,6 +1059,7 @@ impl SliderStore {
             persist_body_hair: toml_persist_body_hair.unwrap_or(true),
             yield_scale_in_intimacy: toml_yield_scale_in_intimacy.unwrap_or(true),
             auto_align_intimacy: toml_auto_align_intimacy.unwrap_or(true),
+            auto_reset_align_on_exit: toml_auto_reset_align.unwrap_or(true),
             align_contact_mode: toml_align_contact_mode.unwrap_or(crate::height::AlignContactMode::Auto),
             toml_cbbe,
             toml_native_wardrobe,
@@ -1062,6 +1068,7 @@ impl SliderStore {
             toml_persist_body_hair,
             toml_yield_scale_in_intimacy,
             toml_auto_align_intimacy,
+            toml_auto_reset_align,
             toml_align_contact_mode,
             toml_height: [
                 toml_height[0].map(crate::height::clamp),
@@ -1108,6 +1115,8 @@ impl SliderStore {
         let mut seen_toml_yield_intimacy: Option<Option<bool>> = None;
         let mut stored_auto_align: Option<bool> = None;
         let mut seen_toml_auto_align: Option<Option<bool>> = None;
+        let mut stored_auto_reset_align: Option<bool> = None;
+        let mut seen_toml_auto_reset_align: Option<Option<bool>> = None;
         let mut stored_align_mode: Option<crate::height::AlignContactMode> = None;
         let mut seen_toml_align_mode: Option<Option<crate::height::AlignContactMode>> = None;
         let mut stored_height: [Option<f32>; 2] = [None, None];
@@ -1191,6 +1200,14 @@ impl SliderStore {
                     "auto_align_intimacy" => stored_auto_align = parse_bool(v),
                     "toml_auto_align_intimacy" => {
                         seen_toml_auto_align = Some(if v.eq_ignore_ascii_case("none") {
+                            None
+                        } else {
+                            parse_bool(v)
+                        });
+                    }
+                    "auto_reset_align_on_exit" => stored_auto_reset_align = parse_bool(v),
+                    "toml_auto_reset_align" => {
+                        seen_toml_auto_reset_align = Some(if v.eq_ignore_ascii_case("none") {
                             None
                         } else {
                             parse_bool(v)
@@ -1358,6 +1375,17 @@ impl SliderStore {
             self.auto_align_intimacy = s;
         }
 
+        if let Some(prev) = seen_toml_auto_reset_align {
+            if prev != self.toml_auto_reset_align {
+                self.auto_reset_align_on_exit = self.toml_auto_reset_align.unwrap_or(true);
+                rewrite = true;
+            } else if let Some(s) = stored_auto_reset_align {
+                self.auto_reset_align_on_exit = s;
+            }
+        } else if let Some(s) = stored_auto_reset_align {
+            self.auto_reset_align_on_exit = s;
+        }
+
         if let Some(prev) = seen_toml_align_mode {
             if prev != self.toml_align_contact_mode {
                 self.align_contact_mode = self
@@ -1488,6 +1516,15 @@ impl SliderStore {
         out.push_str(&format!(
             "toml_auto_align_intimacy={}\n",
             match self.toml_auto_align_intimacy {
+                Some(true) => "true",
+                Some(false) => "false",
+                None => "none",
+            }
+        ));
+        out.push_str(&format!("auto_reset_align_on_exit={}\n", self.auto_reset_align_on_exit));
+        out.push_str(&format!(
+            "toml_auto_reset_align={}\n",
+            match self.toml_auto_reset_align {
                 Some(true) => "true",
                 Some(false) => "false",
                 None => "none",
@@ -1964,7 +2001,7 @@ mod tests {
 
     #[test]
     fn slider_store_round_trip_and_toml_reconcile() {
-        let mut s = SliderStore::new(None, None, None, None, None, None, None, None, [None, None], [None, None], [None, None]);
+        let mut s = SliderStore::new(None, None, None, None, None, None, None, None, None, [None, None], [None, None], [None, None]);
         s.cbbe_compat = CbbeCompatMode::On;
         s.native_wardrobe = false;
         s.uncapped = true;
@@ -1972,6 +2009,7 @@ mod tests {
         s.persist_body_hair = false;
         s.yield_scale_in_intimacy = false;
         s.auto_align_intimacy = false;
+        s.auto_reset_align_on_exit = false;
         s.align_contact_mode = crate::height::AlignContactMode::Oral;
         s.leads[1].apply_starter(&STARTER_PRESETS[0]);
         s.leads[1].set_height(1.35);
@@ -1992,10 +2030,11 @@ mod tests {
         assert!(text.contains("breast_jiggle=1.75"));
         assert!(text.contains("yield_scale_in_intimacy=false"));
         assert!(text.contains("auto_align_intimacy=false"));
+        assert!(text.contains("auto_reset_align_on_exit=false"));
         assert!(text.contains("align_contact_mode=oral"));
         assert!(text.contains("face_sculpt_cheekbones=0.65"));
         assert!(text.contains("face_sculpt_jaw_size=0.50"));
-        let mut loaded = SliderStore::new(None, None, None, None, None, None, None, None, [None, None], [None, None], [None, None]);
+        let mut loaded = SliderStore::new(None, None, None, None, None, None, None, None, None, [None, None], [None, None], [None, None]);
         assert!(!loaded.load_text(&text));
         assert_eq!(loaded.cbbe_compat, CbbeCompatMode::On);
         assert!(!loaded.native_wardrobe);
@@ -2004,6 +2043,7 @@ mod tests {
         assert!(!loaded.persist_body_hair);
         assert!(!loaded.yield_scale_in_intimacy);
         assert!(!loaded.auto_align_intimacy);
+        assert!(!loaded.auto_reset_align_on_exit);
         assert_eq!(loaded.align_contact_mode, crate::height::AlignContactMode::Oral);
         assert_eq!(loaded.leads[1].active_preset, "CBBE Curvy Hourglass");
         assert!((loaded.leads[1].get("gcbreasts") - 0.85).abs() < 0.01);
@@ -2043,6 +2083,7 @@ mod tests {
             Some(true),
             Some(true),
             Some(true),
+            Some(true),
             Some(crate::height::AlignContactMode::Pelvis),
             [Some(1.50), Some(1.00)],
             [Some(1.00), Some(3.00)],
@@ -2056,6 +2097,7 @@ mod tests {
         assert!(from_toml.persist_body_hair);
         assert!(from_toml.yield_scale_in_intimacy);
         assert!(from_toml.auto_align_intimacy);
+        assert!(from_toml.auto_reset_align_on_exit);
         assert_eq!(from_toml.align_contact_mode, crate::height::AlignContactMode::Pelvis);
         assert!((from_toml.leads[0].height() - 1.50).abs() < 0.005);
         assert!((from_toml.leads[1].height() - 1.00).abs() < 0.005);
@@ -2066,7 +2108,7 @@ mod tests {
     #[test]
     fn cbbe_compat_auto_detects_and_protects_body_kinds() {
         set_external_body_mod_for_test(false);
-        let mut s = SliderStore::new(None, None, None, None, None, None, None, None, [None, None], [None, None], [None, None]);
+        let mut s = SliderStore::new(None, None, None, None, None, None, None, None, None, [None, None], [None, None], [None, None]);
         assert!(!s.cbbe_yielding());
 
         set_external_body_mod_for_test(true);

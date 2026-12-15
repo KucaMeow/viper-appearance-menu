@@ -246,6 +246,9 @@ pub enum PendingCommand {
     WardrobeOpened,
     /// Player just exited the native Safehouse Wardrobe (verify committed edits + saved hair stick).
     WardrobeExited,
+    /// Player switched onto the `"Appearance Menu"` tab (or backed out of a leaf submenu to the AM
+    /// Category list) — refreshes `Worn Pieces (Remove)` and `[Worn]` labels from the live ped outfit!
+    EnteredAmTab,
     /// Hover preview of leaf `(cat, idx)` inside an open `"Appearance Menu"` category submenu.
     Preview { cat: usize, idx: usize },
     /// Explicit Select commit of leaf `(cat, idx)` inside an open `"Appearance Menu"` category submenu.
@@ -314,11 +317,6 @@ pub fn encode_ff25(to: usize) -> [u8; 14] {
     out
 }
 
-const CMD_NONE: u32 = 0;
-const CMD_PREVIEW: u32 = 1;
-const CMD_COMMIT: u32 = 2;
-const CMD_RESTORE: u32 = 3;
-
 static ENABLED: AtomicBool = AtomicBool::new(true);
 static INSTALLED: AtomicBool = AtomicBool::new(false);
 static CHAINED: AtomicBool = AtomicBool::new(false);
@@ -328,20 +326,29 @@ static CAT_COUNT: AtomicU32 = AtomicU32::new(0);
 static CAT_LEAF_COUNTS: [AtomicU32; MAX_CATS] = [const { AtomicU32::new(0) }; MAX_CATS];
 static CAT_NODE_PTRS: [AtomicUsize; MAX_CATS] = [const { AtomicUsize::new(0) }; MAX_CATS];
 
+// Disjoint non-clobbering command channels so a trailing `EV_ITEM_FOCUSED` preview or `Back`
+// restore can NEVER overwrite and drop an explicit `Commit`!
 static WARDROBE_OPENED_PENDING: AtomicBool = AtomicBool::new(false);
 static WARDROBE_EXITED_PENDING: AtomicBool = AtomicBool::new(false);
+static AM_TAB_ENTERED_PENDING: AtomicBool = AtomicBool::new(false);
 static LAST_OPEN_MS: AtomicU64 = AtomicU64::new(0);
 
-static PENDING_KIND: AtomicU32 = AtomicU32::new(CMD_NONE);
-static PENDING_IDX: AtomicU32 = AtomicU32::new(0);
-static PENDING_AT_MS: AtomicU64 = AtomicU64::new(0);
-static HAS_PENDING: AtomicBool = AtomicBool::new(false);
+static COMMIT_PENDING: AtomicBool = AtomicBool::new(false);
+static COMMIT_IDX: AtomicU32 = AtomicU32::new(0);
+
+static RESTORE_PENDING: AtomicBool = AtomicBool::new(false);
+static RESTORE_AT_MS: AtomicU64 = AtomicU64::new(0);
+
+static PREVIEW_PENDING: AtomicBool = AtomicBool::new(false);
+static PREVIEW_IDX: AtomicU32 = AtomicU32::new(0);
+static PREVIEW_AT_MS: AtomicU64 = AtomicU64::new(0);
 
 // Wardrobe UI state tracked across `hook_cat_subcats`, `hook_ui_push_event`, and `hook_text_lookup`.
 static IN_WARDROBE: AtomicBool = AtomicBool::new(false);
 static ON_AM_TAB: AtomicBool = AtomicBool::new(false);
 static ACTIVE_CAT: AtomicU32 = AtomicU32::new(u32::MAX);
 static PENDING_DRILL_CAT: AtomicU32 = AtomicU32::new(u32::MAX);
+static LAST_CLOSED_CAT: AtomicU32 = AtomicU32::new(u32::MAX);
 static TAB_BAR_VISIBLE: AtomicBool = AtomicBool::new(true);
 static PREVIEW_DIRTY: AtomicBool = AtomicBool::new(false);
 static FOCUSED_IDX: AtomicU32 = AtomicU32::new(0);
@@ -414,6 +421,7 @@ pub fn reset_session_state() {
     ON_AM_TAB.store(false, Ordering::Release);
     ACTIVE_CAT.store(u32::MAX, Ordering::Release);
     PENDING_DRILL_CAT.store(u32::MAX, Ordering::Release);
+    LAST_CLOSED_CAT.store(u32::MAX, Ordering::Release);
     TAB_BAR_VISIBLE.store(true, Ordering::Release);
     PREVIEW_DIRTY.store(false, Ordering::Release);
     FOCUSED_IDX.store(0, Ordering::Release);
@@ -432,6 +440,9 @@ pub fn reset_session_state() {
     CAT_BURST_COUNT.store(0, Ordering::Release);
     CAT_BURST_START_MS.store(0, Ordering::Release);
     EXTERNAL_WARDROBE_COMMIT.store(false, Ordering::Release);
+    AM_TAB_ENTERED_PENDING.store(false, Ordering::Release);
+    PREVIEW_PENDING.store(false, Ordering::Release);
+    RESTORE_PENDING.store(false, Ordering::Release);
 }
 
 // Static UTF-8 null-terminated label table served lock-free by `hook_text_lookup` (.bss, 0 bytes on disk).
@@ -462,9 +473,12 @@ pub fn is_in_wardrobe() -> bool {
 
 /// Returns `true` if there is any pending Wardrobe event/command waiting for the script thread.
 pub fn has_pending() -> bool {
-    HAS_PENDING.load(Ordering::Acquire)
-        || WARDROBE_OPENED_PENDING.load(Ordering::Acquire)
+    WARDROBE_OPENED_PENDING.load(Ordering::Acquire)
         || WARDROBE_EXITED_PENDING.load(Ordering::Acquire)
+        || AM_TAB_ENTERED_PENDING.load(Ordering::Acquire)
+        || COMMIT_PENDING.load(Ordering::Acquire)
+        || RESTORE_PENDING.load(Ordering::Acquire)
+        || PREVIEW_PENDING.load(Ordering::Acquire)
 }
 
 /// Updates whether the injected `"Appearance Menu"` tab is shown in the safehouse wardrobe.
@@ -535,8 +549,8 @@ pub fn sync_categories(categories: &[NativeCategory]) {
     }
 }
 
-/// Polls and takes the next ready command (draining lifecycle open/exit events first, then
-/// debounced preview/commit/restore actions).
+/// Polls and takes the next ready command (draining lifecycle open/exit/tab-enter events and
+/// immediate `Commit`s first so trailing hover previews or Back restores can NEVER drop a Commit!).
 pub fn poll_command(now_ms: u64) -> Option<PendingCommand> {
     if WARDROBE_OPENED_PENDING.swap(false, Ordering::AcqRel) {
         return Some(PendingCommand::WardrobeOpened);
@@ -544,30 +558,43 @@ pub fn poll_command(now_ms: u64) -> Option<PendingCommand> {
     if WARDROBE_EXITED_PENDING.swap(false, Ordering::AcqRel) {
         return Some(PendingCommand::WardrobeExited);
     }
-    if !HAS_PENDING.load(Ordering::Acquire) {
-        return None;
+    if COMMIT_PENDING.swap(false, Ordering::AcqRel) {
+        let (cat, idx) = unpack_idx(COMMIT_IDX.load(Ordering::Acquire));
+        return Some(PendingCommand::Commit { cat, idx });
     }
-    let at = PENDING_AT_MS.load(Ordering::Acquire);
-    if now_ms < at {
-        return None;
+    if AM_TAB_ENTERED_PENDING.swap(false, Ordering::AcqRel) {
+        return Some(PendingCommand::EnteredAmTab);
     }
-    let kind = PENDING_KIND.swap(CMD_NONE, Ordering::AcqRel);
-    let packed = PENDING_IDX.load(Ordering::Acquire);
-    HAS_PENDING.store(false, Ordering::Release);
-    let (cat, idx) = unpack_idx(packed);
-    match kind {
-        CMD_PREVIEW => Some(PendingCommand::Preview { cat, idx }),
-        CMD_COMMIT => Some(PendingCommand::Commit { cat, idx }),
-        CMD_RESTORE => Some(PendingCommand::RestorePreview),
-        _ => None,
+    if RESTORE_PENDING.load(Ordering::Acquire) && now_ms >= RESTORE_AT_MS.load(Ordering::Acquire) {
+        if RESTORE_PENDING.swap(false, Ordering::AcqRel) {
+            return Some(PendingCommand::RestorePreview);
+        }
     }
+    if PREVIEW_PENDING.load(Ordering::Acquire) && now_ms >= PREVIEW_AT_MS.load(Ordering::Acquire) {
+        if PREVIEW_PENDING.swap(false, Ordering::AcqRel) {
+            let (cat, idx) = unpack_idx(PREVIEW_IDX.load(Ordering::Acquire));
+            return Some(PendingCommand::Preview { cat, idx });
+        }
+    }
+    None
 }
 
-fn post_command(kind: u32, packed: u32, at_ms: u64) {
-    PENDING_IDX.store(packed, Ordering::Release);
-    PENDING_AT_MS.store(at_ms, Ordering::Release);
-    PENDING_KIND.store(kind, Ordering::Release);
-    HAS_PENDING.store(true, Ordering::Release);
+fn post_commit(packed: u32) {
+    PREVIEW_PENDING.store(false, Ordering::Release);
+    COMMIT_IDX.store(packed, Ordering::Release);
+    COMMIT_PENDING.store(true, Ordering::Release);
+}
+
+fn post_preview(packed: u32, at_ms: u64) {
+    PREVIEW_IDX.store(packed, Ordering::Release);
+    PREVIEW_AT_MS.store(at_ms, Ordering::Release);
+    PREVIEW_PENDING.store(true, Ordering::Release);
+}
+
+fn post_restore(at_ms: u64) {
+    PREVIEW_PENDING.store(false, Ordering::Release);
+    RESTORE_AT_MS.store(at_ms, Ordering::Release);
+    RESTORE_PENDING.store(true, Ordering::Release);
 }
 
 /// Coexistence-safe tab visibility splice: adds or removes ONLY `TXT_TAB_AM` (`AM_TAB_NODE_PTR`)
@@ -675,7 +702,7 @@ pub fn shutdown() {
     ENABLED.store(false, Ordering::Release);
     SHAVE_BLOCK_FR1_PUBIC.store(false, Ordering::Release);
     reset_session_state();
-    HAS_PENDING.store(false, Ordering::Release);
+    COMMIT_PENDING.store(false, Ordering::Release);
     WARDROBE_OPENED_PENDING.store(false, Ordering::Release);
     WARDROBE_EXITED_PENDING.store(false, Ordering::Release);
     set_tab_visibility(false);
@@ -715,12 +742,15 @@ fn is_exit_hk(h: u32) -> bool {
 }
 
 fn leave_am_tab_at(restore_if_dirty: bool, now: u64) {
-    ACTIVE_CAT.store(u32::MAX, Ordering::Release);
+    let prev = ACTIVE_CAT.swap(u32::MAX, Ordering::AcqRel);
+    if prev != u32::MAX {
+        LAST_CLOSED_CAT.store(prev, Ordering::Release);
+    }
     PENDING_DRILL_CAT.store(u32::MAX, Ordering::Release);
     LAST_LEAF_RENDER_CAT.store(u32::MAX, Ordering::Release);
     if ON_AM_TAB.swap(false, Ordering::AcqRel) {
         if restore_if_dirty && PREVIEW_DIRTY.swap(false, Ordering::AcqRel) {
-            post_command(CMD_RESTORE, 0, now.saturating_add(120));
+            post_restore(now.saturating_add(120));
         } else {
             PREVIEW_DIRTY.store(false, Ordering::Release);
         }
@@ -748,19 +778,38 @@ fn observe_text_lookup(hash: u32, now: u64) {
             return;
         }
         let cat_u32 = ci as u32;
-        let matches_pending = PENDING_DRILL_CAT.load(Ordering::Acquire) == cat_u32;
+        let pending_cat = PENDING_DRILL_CAT.load(Ordering::Acquire);
+        let matches_pending = pending_cat == cat_u32;
         let prev = ACTIVE_CAT.load(Ordering::Acquire);
+        if prev == cat_u32 {
+            LAST_LEAF_RENDER_CAT.store(cat_u32, Ordering::Release);
+            LAST_LEAF_RENDER_HASH.store(hash, Ordering::Release);
+            LAST_LEAF_RENDER_MS.store(now, Ordering::Release);
+            return;
+        }
+        // CRITICAL: when the user explicitly clicked a different category (`pending_cat != u32::MAX`),
+        // Scaleform flushes cached `CTheText::Lookup` leaf hashes from the PREVIOUS category right
+        // before drawing `pending_cat`! NEVER let `C_prev` steal `ACTIVE_CAT` from `pending_cat`!
+        if pending_cat != u32::MAX && !matches_pending {
+            return;
+        }
+        let last_back = LAST_BACK_MS.load(Ordering::Acquire);
+        // Also ignore residual cached leaves from the category the player just backed out of
+        // unless they explicitly re-selected that same category (`matches_pending`).
+        if !matches_pending
+            && cat_u32 == LAST_CLOSED_CAT.load(Ordering::Acquire)
+            && now.saturating_sub(last_back) <= 1500
+        {
+            return;
+        }
         let prev_leaf_cat = LAST_LEAF_RENDER_CAT.swap(cat_u32, Ordering::AcqRel);
         let prev_leaf_hash = LAST_LEAF_RENDER_HASH.swap(hash, Ordering::AcqRel);
         let prev_leaf_ms = LAST_LEAF_RENDER_MS.swap(now, Ordering::AcqRel);
-        if prev == cat_u32 {
-            return;
-        }
         let last_sel = LAST_CAT_SELECT_MS
             .load(Ordering::Acquire)
             .max(LAST_ANY_SELECT_MS.load(Ordering::Acquire));
-        let last_back = LAST_BACK_MS.load(Ordering::Acquire);
-        let recent_select_leaf_burst = prev_leaf_cat == cat_u32
+        let recent_select_leaf_burst = pending_cat == u32::MAX
+            && prev_leaf_cat == cat_u32
             && prev_leaf_hash != 0
             && prev_leaf_hash != hash
             && now.saturating_sub(prev_leaf_ms) <= 150
@@ -768,9 +817,6 @@ fn observe_text_lookup(hash: u32, now: u64) {
             && last_sel >= last_back
             && now.saturating_sub(last_back) > 250;
         if prev == u32::MAX && (matches_pending || recent_select_leaf_burst) {
-            // Promote `ACTIVE_CAT` either when `PENDING_DRILL_CAT == ci` OR when Scaleform renders
-            // 2+ distinct leaves of `ci` right after an explicit Category Select on `Appearance Menu`
-            // (resilient even if `FOCUSED_IDX` lagged by 1, while still blocking stale sibling-tab cache!).
             ACTIVE_CAT.store(cat_u32, Ordering::Release);
             PENDING_DRILL_CAT.store(u32::MAX, Ordering::Release);
             TAB_BAR_VISIBLE.store(false, Ordering::Release);
@@ -812,7 +858,9 @@ fn observe_text_lookup(hash: u32, now: u64) {
                 if am_idx != u32::MAX {
                     CUR_TAB.store(am_idx, Ordering::Release);
                 }
-                ON_AM_TAB.store(true, Ordering::Release);
+                if !ON_AM_TAB.swap(true, Ordering::AcqRel) {
+                    AM_TAB_ENTERED_PENDING.store(true, Ordering::Release);
+                }
                 ACTIVE_CAT.store(u32::MAX, Ordering::Release);
                 PENDING_DRILL_CAT.store(u32::MAX, Ordering::Release);
                 TAB_BAR_VISIBLE.store(true, Ordering::Release);
@@ -837,11 +885,13 @@ fn observe_text_lookup(hash: u32, now: u64) {
                     && now.saturating_sub(last_back) <= 1500)
             {
                 // Confirmed backed out to the top-level Category list.
+                LAST_CLOSED_CAT.store(cur_active, Ordering::Release);
                 ACTIVE_CAT.store(u32::MAX, Ordering::Release);
                 PENDING_DRILL_CAT.store(u32::MAX, Ordering::Release);
                 LAST_LEAF_RENDER_CAT.store(u32::MAX, Ordering::Release);
                 ON_AM_TAB.store(true, Ordering::Release);
                 TAB_BAR_VISIBLE.store(true, Ordering::Release);
+                AM_TAB_ENTERED_PENDING.store(true, Ordering::Release);
                 if am_idx != u32::MAX {
                     CUR_TAB.store(am_idx, Ordering::Release);
                 }
@@ -880,13 +930,15 @@ fn handle_cat_subcats(catalog: u32, count: u32, elems: [u32; 3], now: u64, show:
                 if (last_back >= entered_at && now.saturating_sub(last_back) <= 1000)
                     || (last_sw >= entered_at && now.saturating_sub(last_sw) <= 600)
                 {
+                    LAST_CLOSED_CAT.store(cur_cat, Ordering::Release);
                     ACTIVE_CAT.store(u32::MAX, Ordering::Release);
                     PENDING_DRILL_CAT.store(u32::MAX, Ordering::Release);
                     LAST_LEAF_RENDER_CAT.store(u32::MAX, Ordering::Release);
                     TAB_BAR_VISIBLE.store(true, Ordering::Release);
                     ON_AM_TAB.store(true, Ordering::Release);
+                    AM_TAB_ENTERED_PENDING.store(true, Ordering::Release);
                     if PREVIEW_DIRTY.swap(false, Ordering::AcqRel) {
-                        post_command(CMD_RESTORE, 0, now.saturating_add(100));
+                        post_restore(now.saturating_add(100));
                     }
                 }
             } else if show
@@ -976,7 +1028,9 @@ fn handle_shop_menu_event(ev: [u32; 6], now: u64, refresh_tabs: impl FnOnce()) -
         CUR_TAB.store(ev[1], Ordering::Release);
         if am_idx != u32::MAX && IN_WARDROBE.load(Ordering::Acquire) {
             if ev[1] == am_idx {
-                ON_AM_TAB.store(true, Ordering::Release);
+                if !ON_AM_TAB.swap(true, Ordering::AcqRel) {
+                    AM_TAB_ENTERED_PENDING.store(true, Ordering::Release);
+                }
                 ACTIVE_CAT.store(u32::MAX, Ordering::Release);
                 PENDING_DRILL_CAT.store(u32::MAX, Ordering::Release);
                 LAST_LEAF_RENDER_CAT.store(u32::MAX, Ordering::Release);
@@ -1013,7 +1067,9 @@ fn handle_shop_menu_event(ev: [u32; 6], now: u64, refresh_tabs: impl FnOnce()) -
             };
             CUR_TAB.store(next, Ordering::Release);
             if am_idx != u32::MAX && next == am_idx {
-                ON_AM_TAB.store(true, Ordering::Release);
+                if !ON_AM_TAB.swap(true, Ordering::AcqRel) {
+                    AM_TAB_ENTERED_PENDING.store(true, Ordering::Release);
+                }
                 ACTIVE_CAT.store(u32::MAX, Ordering::Release);
                 PENDING_DRILL_CAT.store(u32::MAX, Ordering::Release);
                 LAST_LEAF_RENDER_CAT.store(u32::MAX, Ordering::Release);
@@ -1066,16 +1122,22 @@ fn handle_shop_menu_event(ev: [u32; 6], now: u64, refresh_tabs: impl FnOnce()) -
                 leave_am_tab_at(true, now);
             }
             _ if is_select => {
-                let cat_n = CAT_COUNT.load(Ordering::Acquire);
-                let ci = if ev[0] == EV_ITEM_SELECTED && ev[1] < cat_n {
-                    ev[1]
-                } else {
-                    FOCUSED_IDX.load(Ordering::Acquire)
-                };
-                if ci < cat_n {
-                    PENDING_DRILL_CAT.store(ci, Ordering::Release);
+                // Guard against GTA VI firing a paired `EV_SCREEN_HOTKEY(HK_SELECT)` 0–20 ms after
+                // `EV_ITEM_SELECTED(ci)` overwriting `PENDING_DRILL_CAT` with a stale `FOCUSED_IDX`.
+                let prev_pending = PENDING_DRILL_CAT.load(Ordering::Acquire);
+                let prev_sel_ms = LAST_CAT_SELECT_MS.load(Ordering::Acquire);
+                if prev_pending == u32::MAX || now.saturating_sub(prev_sel_ms) >= 120 {
+                    let cat_n = CAT_COUNT.load(Ordering::Acquire);
+                    let ci = if ev[0] == EV_ITEM_SELECTED && ev[1] < cat_n {
+                        ev[1]
+                    } else {
+                        FOCUSED_IDX.load(Ordering::Acquire)
+                    };
+                    if ci < cat_n {
+                        PENDING_DRILL_CAT.store(ci, Ordering::Release);
+                    }
+                    LAST_CAT_SELECT_MS.store(now, Ordering::Release);
                 }
-                LAST_CAT_SELECT_MS.store(now, Ordering::Release);
             }
             _ => {}
         }
@@ -1090,25 +1152,23 @@ fn handle_shop_menu_event(ev: [u32; 6], now: u64, refresh_tabs: impl FnOnce()) -
         match ev[0] {
             EV_ITEM_FOCUSED if ev[2] != TAB_GROUP_ID => {
                 if ev[1] < count
-                    && now.saturating_sub(LAST_SELECT_MS.load(Ordering::Acquire)) >= 200
+                    && now.saturating_sub(LAST_SELECT_MS.load(Ordering::Acquire)) >= 350
                 {
                     FOCUSED_IDX.store(ev[1], Ordering::Release);
                     PREVIEW_DIRTY.store(true, Ordering::Release);
-                    post_command(
-                        CMD_PREVIEW,
-                        pack_idx(active_cat, ev[1]),
-                        now.saturating_add(120),
-                    );
+                    post_preview(pack_idx(active_cat, ev[1]), now.saturating_add(120));
                 }
             }
             _ if is_back => {
+                LAST_CLOSED_CAT.store(active_cat, Ordering::Release);
                 ACTIVE_CAT.store(u32::MAX, Ordering::Release);
                 PENDING_DRILL_CAT.store(u32::MAX, Ordering::Release);
                 LAST_LEAF_RENDER_CAT.store(u32::MAX, Ordering::Release);
                 TAB_BAR_VISIBLE.store(true, Ordering::Release);
                 FOCUSED_IDX.store(0, Ordering::Release);
+                AM_TAB_ENTERED_PENDING.store(true, Ordering::Release);
                 if PREVIEW_DIRTY.swap(false, Ordering::AcqRel) {
-                    post_command(CMD_RESTORE, 0, now.saturating_add(100));
+                    post_restore(now.saturating_add(100));
                 }
             }
             _ if is_select => {
@@ -1123,7 +1183,7 @@ fn handle_shop_menu_event(ev: [u32; 6], now: u64, refresh_tabs: impl FnOnce()) -
                 if since_enter >= 200 && since_sel >= 160 && idx < count {
                     LAST_SELECT_MS.store(now, Ordering::Release);
                     PREVIEW_DIRTY.store(false, Ordering::Release);
-                    post_command(CMD_COMMIT, pack_idx(active_cat, idx), now);
+                    post_commit(pack_idx(active_cat, idx));
                 }
                 // Always swallow Select inside any Appearance Menu leaf submenu!
                 return true;
@@ -2069,12 +2129,20 @@ mod tests {
         assert!(lookup_local_label(0xBEBE_6000).is_null());
 
         // Lifecycle open/exit events drain immediately and never get dropped by a hover preview.
-        post_command(CMD_PREVIEW, pack_idx(1, 0), 500);
+        post_preview(pack_idx(1, 0), 500);
         WARDROBE_OPENED_PENDING.store(true, Ordering::Release);
         assert!(has_pending());
         assert_eq!(poll_command(400), Some(PendingCommand::WardrobeOpened));
         assert_eq!(poll_command(400), None);
         assert_eq!(poll_command(500), Some(PendingCommand::Preview { cat: 1, idx: 0 }));
+        assert!(!has_pending());
+
+        // Commit can NEVER be overwritten or dropped by a trailing hover preview or Back restore!
+        post_commit(pack_idx(0, 1));
+        post_preview(pack_idx(0, 0), 505);
+        post_restore(505);
+        assert_eq!(poll_command(505), Some(PendingCommand::Commit { cat: 0, idx: 1 }));
+        assert_eq!(poll_command(505), Some(PendingCommand::RestorePreview));
         assert!(!has_pending());
 
         WARDROBE_EXITED_PENDING.store(true, Ordering::Release);
@@ -2145,6 +2213,8 @@ mod tests {
         assert!(!handle_shop_menu_event([EV_TAB_PREV, 0, 0, 0, 0, 0], 1500, || {}));
         assert!(ON_AM_TAB.load(Ordering::Acquire));
         assert_eq!(ACTIVE_CAT.load(Ordering::Acquire), u32::MAX);
+        // Entering AM tab fires `EnteredAmTab` so `Worn Pieces (Remove)` refreshes from live ped!
+        assert_eq!(poll_command(1500), Some(PendingCommand::EnteredAmTab));
         // Stale background `leaf_hash(1, 5)` while sitting on Category list MUST NOT hijack `ACTIVE_CAT`!
         observe_text_lookup(leaf_hash(1, 5), 1520);
         assert_eq!(ACTIVE_CAT.load(Ordering::Acquire), u32::MAX);
@@ -2175,21 +2245,29 @@ mod tests {
         assert!(handle_shop_menu_event([EV_ITEM_SELECTED, 6, 0, 0, 0, 0], 2300, || {}));
         assert_eq!(poll_command(2300), Some(PendingCommand::Commit { cat: 2, idx: 6 }));
 
-        // 5. Press Back -> cleanly returns to Category list.
+        // 5. Press Back -> cleanly returns to Category list (and schedules `EnteredAmTab` refresh).
         assert!(!handle_shop_menu_event([EV_SCREEN_HOTKEY, HK_BACK_LO, 0, 0, 0, 0], 2500, || {}));
         assert_eq!(ACTIVE_CAT.load(Ordering::Acquire), u32::MAX);
         assert!(TAB_BAR_VISIBLE.load(Ordering::Acquire));
+        assert_eq!(poll_command(2500), Some(PendingCommand::EnteredAmTab));
 
-        // 6. Drill into Height Scale (cat 1) EVEN IF GTA VI cached `GET_CATALOG_SUBCATEGORIES`
-        //    and NEVER re-called `hook_cat_subcats(count == 3)`! Scaleform's `hook_text_lookup`
-        //    on `leaf_hash(1, 0)` + `leaf_hash(1, 1)` MUST self-heal `ACTIVE_CAT = 1`!
+        // 5b. REGRESSION TEST FOR C_PREV CATEGORY STEAL (proven in beta.14 live log!):
+        //     User just backed out of Tops (cat 2) and clicks Height Scale (cat 1) at t=3000.
+        //     Scaleform flushes cached leaves from Tops (`leaf_hash(2, 0)` + `leaf_hash(2, 1)`)
+        //     at t=3010 BEFORE drawing Height Scale (`leaf_hash(1, 0)` at t=3020)!
+        //     `C_prev` (cat 2) MUST NEVER steal `ACTIVE_CAT` from `PENDING_DRILL_CAT` (cat 1)!
         assert!(!handle_shop_menu_event([EV_ITEM_SELECTED, 1, 0, 0, 0, 0], 3000, || {}));
+        observe_text_lookup(leaf_hash(2, 0), 3010);
+        observe_text_lookup(leaf_hash(2, 1), 3011);
+        assert_eq!(ACTIVE_CAT.load(Ordering::Acquire), u32::MAX);
+        assert_eq!(PENDING_DRILL_CAT.load(Ordering::Acquire), 1);
         observe_text_lookup(leaf_hash(1, 0), 3020);
         observe_text_lookup(leaf_hash(1, 1), 3021);
         assert!(ON_AM_TAB.load(Ordering::Acquire));
         assert_eq!(ACTIVE_CAT.load(Ordering::Acquire), 1);
 
-        // Selecting Height Scale option 17 (1.50x) MUST be swallowed and commit (1, 17)!
+        // Selecting Height Scale option 17 (1.50x) MUST be swallowed and commit (1, 17) even if
+        // Back is pressed immediately afterward before the next script-thread poll!
         assert!(handle_shop_menu_event([EV_ITEM_SELECTED, 17, 0, 0, 0, 0], 3400, || {}));
         // Trailing `EV_ITEM_FOCUSED` 20 ms after commit MUST NOT overwrite the commit with a stale preview!
         assert!(!handle_shop_menu_event([EV_ITEM_FOCUSED, 4, 0, 0, 0, 0], 3420, || {}));
@@ -2202,6 +2280,7 @@ mod tests {
         //    so clicking Category 2 (Tops) at t=4300 passes through and opens Tops!
         assert!(!handle_shop_menu_event([EV_ITEM_SELECTED, 0, HK_BACK_LO, 0, 0, 0], 4000, || {}));
         assert_eq!(ACTIVE_CAT.load(Ordering::Acquire), u32::MAX);
+        assert_eq!(poll_command(4000), Some(PendingCommand::EnteredAmTab));
         // Outgoing Scaleform leaf frame 33ms after Back MUST be ignored!
         observe_text_lookup(leaf_hash(1, 5), 4033);
         assert_eq!(ACTIVE_CAT.load(Ordering::Acquire), u32::MAX);
@@ -2216,6 +2295,7 @@ mod tests {
         observe_text_lookup(cat_hash(0), 4060);
         observe_text_lookup(cat_hash(2), 4061);
         assert_eq!(ACTIVE_CAT.load(Ordering::Acquire), u32::MAX);
+        assert_eq!(poll_command(4061), Some(PendingCommand::EnteredAmTab));
         // Clicking Category 2 (Tops) at t=4300 passes through (returns false) and drills into Tops!
         assert!(!handle_shop_menu_event([EV_ITEM_SELECTED, 2, 0, 0, 0, 0], 4300, || {}));
         // Even within 500ms of Back, `matches_pending` lets the newly clicked category enter!
@@ -2240,6 +2320,7 @@ mod tests {
         assert!(!handle_shop_menu_event([EV_TAB_PREV, 0, 0, 0, 0, 0], 5400, || {}));
         assert!(ON_AM_TAB.load(Ordering::Acquire));
         assert_eq!(CUR_TAB.load(Ordering::Acquire), 6);
+        assert_eq!(poll_command(5400), Some(PendingCommand::EnteredAmTab));
         // Even if `CUR_TAB` had drifted to 5, a 3-category burst right after tab switch self-heals it!
         CUR_TAB.store(5, Ordering::Release);
         ON_AM_TAB.store(false, Ordering::Release);
@@ -2248,8 +2329,9 @@ mod tests {
         observe_text_lookup(cat_hash(2), 5430);
         assert!(ON_AM_TAB.load(Ordering::Acquire));
         assert_eq!(CUR_TAB.load(Ordering::Acquire), 6);
-        // Click category 1 even if `FOCUSED_IDX` was stale (`0` instead of `1`) -> 2-leaf burst enters cat 1!
-        assert!(!handle_shop_menu_event([EV_SCREEN_HOTKEY, HK_SELECT_LO, 0, 0, 0, 0], 5500, || {}));
+        assert_eq!(poll_command(5430), Some(PendingCommand::EnteredAmTab));
+        // Click category 1 via explicit `EV_ITEM_SELECTED(1)` -> enters cat 1!
+        assert!(!handle_shop_menu_event([EV_ITEM_SELECTED, 1, 0, 0, 0, 0], 5500, || {}));
         observe_text_lookup(leaf_hash(1, 0), 5530);
         observe_text_lookup(leaf_hash(1, 1), 5535);
         assert_eq!(ACTIVE_CAT.load(Ordering::Acquire), 1);

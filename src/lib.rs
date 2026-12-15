@@ -80,6 +80,7 @@ fn register(m: &mut Mod) {
     let persist_bh_toml = m.setting_bool("persist_body_hair");
     let yield_intimacy_toml = m.setting_bool("yield_scale_in_intimacy");
     let auto_align_toml = m.setting_bool("auto_align_intimacy");
+    let auto_reset_align_toml = m.setting_bool("auto_reset_align_on_exit");
     let align_mode_toml = m.setting("align_contact_mode").and_then(height::AlignContactMode::parse_key);
     let height_jason_toml = m.setting("height_jason").and_then(height::parse_value);
     let height_lucia_toml = m.setting("height_lucia").and_then(height::parse_value);
@@ -95,6 +96,7 @@ fn register(m: &mut Mod) {
         persist_bh_toml,
         yield_intimacy_toml,
         auto_align_toml,
+        auto_reset_align_toml,
         align_mode_toml,
         [height_jason_toml, height_lucia_toml],
         [head_jason_toml, head_lucia_toml],
@@ -298,10 +300,9 @@ impl MenuHandler for SharedMenu {
         let mut w = self.0.borrow_mut();
         w.menu_open = true;
         w.opened_on_phone = height::is_cellphone_active();
-        w.phone_in_visual = false;
         if w.opened_on_phone {
             viper::log!(
-                "appearance: opened while native cellphone / Phone OS is active — phone camera on top menu, switching to preview/wardrobe view inside Clothes & Body editor"
+                "appearance: opened while native cellphone / Phone OS is active — keeping 3D phone framing on menu pages, using main-screen Wardrobe UI + camera inside piece browsers"
             );
         }
         let reopen = w.reopen.take();
@@ -332,7 +333,6 @@ impl MenuHandler for SharedMenu {
         let mut w = self.0.borrow_mut();
         w.menu_open = false;
         w.opened_on_phone = false;
-        w.phone_in_visual = false;
         w.leave_shop(g);
         w.camera.off(g);
         w.free_other(g);
@@ -886,12 +886,12 @@ struct Wardrobe {
     /// Channel index currently open inside `FACE_SCULPT_EDIT`.
     face_open_idx: usize,
     /// `true` when Appearance Menu was opened while GTA VI's native 3D cellphone (e.g. VIper Phone OS)
-    /// is active, so top-level pages keep the 3D phone camera while entering Clothes / Body editor
-    /// switches cleanly to the Wardrobe/preview camera (`phone_in_visual`).
+    /// is active: keeps the 3D phone camera on all `viper::menu` pages (so the phone screen stays
+    /// readable!) while switching cleanly to main-screen `screen.gfx` + Wardrobe framing inside piece browsers.
     opened_on_phone: bool,
-    /// `true` while navigating inside a visual editing submenu (`Clothes` / `Body editor` / scales)
-    /// after opening from VIper Phone OS so the player can see live changes on their character.
-    phone_in_visual: bool,
+    /// World position recorded when the player manually nudged Scene/Intimacy alignment per slot,
+    /// used by `auto_reset_align_on_exit` to clear manual offsets once they walk away / enter a vehicle.
+    align_anchor_pos: [Option<[f32; 3]>; 2],
     /// One-shot log guard per protagonist slot (`[Jason, Lucia]`) when custom height applies live.
     height_apply_logged: [bool; 2],
     /// Per-protagonist external matrix-lock yield guard (detects VISF/intimacy `anchor_ped_matrix`
@@ -4024,47 +4024,19 @@ impl Wardrobe {
         self.draw_shop(g, menu);
     }
 
-    /// Returns `true` for visual editing pages where opening from VIper Phone OS should switch
-    /// from the 3D phone camera into the character framing / Wardrobe preview view.
-    #[inline]
-    fn is_visual_page(id: u32) -> bool {
-        matches!(
-            id,
-            CLOTHES
-                | BODY_MENU
-                | BODY_EDITOR
-                | BODY_PIECE
-                | WORN
-                | SETS
-                | LIST
-                | PREVIEW
-                | SHOP
-                | BODY_SLIDERS
-                | SLIDER_PRESETS
-                | SLIDER_CAT
-                | SLIDER_EDIT
-                | HEIGHT_EDIT
-                | HEAD_SCALE_EDIT
-                | JIGGLE_EDIT
-                | ALIGN_EDIT
-                | FACE_SCULPT
-                | FACE_SCULPT_EDIT
-        ) || (TREE..TREE_END).contains(&id)
-            || (CUSTOM..CUSTOM_END).contains(&id)
-    }
-
     /// True when GTA VI's native 3D cellphone (e.g. VIper Phone OS) is active AND we are on a
-    /// top-level/non-visual menu page (so we keep the 3D phone camera on top-level menus, then
-    /// smoothly switch to Wardrobe/preview framing as soon as the player enters Clothes or Body editor!).
+    /// `viper::menu` page (which Phone OS mirrors onto the 3D phone glass!), so we keep the 3D
+    /// phone right in front of the camera. When entering Appearance Menu's dedicated main-screen
+    /// Wardrobe browser (`self.shop.is_some()`), returns `false` so the Wardrobe camera frames the character!
     #[inline]
     fn on_cellphone(&self) -> bool {
-        (self.opened_on_phone || height::is_cellphone_active()) && !self.phone_in_visual
+        (self.opened_on_phone || height::is_cellphone_active()) && self.shop.is_none()
     }
 
     /// True when the fullscreen wardrobe screen (`screen.gfx`) should be used instead of plain lists.
     #[inline]
     fn use_shop_screen(&self) -> bool {
-        self.shop_on && !self.screen.failed() && !self.on_cellphone()
+        self.shop_on && !self.screen.failed()
     }
 
     /// The camera while the menu is open and no piece is being chosen: the whole character.
@@ -5997,6 +5969,33 @@ impl Wardrobe {
                     } else {
                         height::decay_auto_align(slot);
                     }
+
+                    // Auto-reset manual Scene/Intimacy alignment once the scene ends (entering a
+                    // vehicle, opening Wardrobe, or walking > 1.25 m away with no active contact).
+                    if self.sliders.auto_reset_align_on_exit && height::has_align_offset(slot) {
+                        if let Ok(my_pos) = me.position() {
+                            let cur = [my_pos.x, my_pos.y, my_pos.z];
+                            let anchor = *self.align_anchor_pos[slot].get_or_insert(cur);
+                            let contact_active =
+                                height::active_auto_contact(slot) != height::ActiveContact::None;
+                            if height::should_auto_reset_align(
+                                anchor,
+                                cur,
+                                !on_foot,
+                                in_wardrobe,
+                                contact_active,
+                            ) {
+                                height::reset_align(slot);
+                                self.align_anchor_pos[slot] = None;
+                                let who = if slot == 0 { "Jason" } else { "Lucia" };
+                                viper::log!(
+                                    "height: auto-reset manual scene alignment to 0 cm on {who} after leaving scene"
+                                );
+                            }
+                        }
+                    } else if !height::has_align_offset(slot) {
+                        self.align_anchor_pos[slot] = None;
+                    }
                 }
             }
             if !allow_yield {
@@ -6308,6 +6307,11 @@ impl Wardrobe {
         let slot = self.slider_slot(g);
         let who = if slot == 0 { "Jason" } else { "Lucia" };
         let mm = height::nudge_align_mm(slot, axis, delta_mm);
+        if mm == [0, 0, 0] {
+            self.align_anchor_pos[slot] = None;
+        } else if let Ok(p) = g.player().and_then(|me| me.position()) {
+            self.align_anchor_pos[slot] = Some([p.x, p.y, p.z]);
+        }
         let (body_m, head_m, jig_m) = self.effective_scales(slot);
         let _ = self.apply_scales_now(g, slot, body_m, head_m, jig_m, true);
         say(g, &format!("{who} alignment: {}", height::format_align_cm(mm)));
@@ -6317,6 +6321,7 @@ impl Wardrobe {
         let slot = self.slider_slot(g);
         let who = if slot == 0 { "Jason" } else { "Lucia" };
         height::reset_align(slot);
+        self.align_anchor_pos[slot] = None;
         let (body_m, head_m, jig_m) = self.effective_scales(slot);
         let _ = self.apply_scales_now(g, slot, body_m, head_m, jig_m, true);
         say(g, &format!("Reset {who}'s scene alignment to 0 cm"));
@@ -6444,8 +6449,9 @@ impl Wardrobe {
             }
         };
         let mode_lbl = self.sliders.align_contact_mode.label();
+        let auto_reset_lbl = if self.sliders.auto_reset_align_on_exit { "ON" } else { "OFF" };
         let desc = format!(
-            "Manual fine-tune for {who}: {txt} (stacks additively with Auto-align!). Bindable live via align_up/down/fwd/back/left/right/reset hotkeys."
+            "Manual fine-tune for {who}: {txt} (range +/-150 cm Z, +/-100 cm X/Y; stacks additively with Auto-align!). Bindable via VIper Launcher -> Appearance Menu -> Hotkeys."
         );
         let rows = alloc::vec![
             Row::action("Auto-align scaled peds in intimacy")
@@ -6454,10 +6460,15 @@ impl Wardrobe {
             Row::action("Auto-align contact mode")
                 .detail(mode_lbl)
                 .description("Cycles contact anchor detection: Auto (Pelvis / Oral / Hand), Pelvis<->Pelvis, Oral (Mouth<->Pelvis), or Hand<->Pelvis."),
+            Row::action("Auto-reset manual alignment on scene end")
+                .detail(auto_reset_lbl)
+                .description("ON (default): automatically clears manual X/Y/Z alignment back to 0 cm when walking > 1.25 m away after a scene, entering a vehicle, or opening the Wardrobe so you never stay stuck clipping into the ground."),
             Row::action("Height Up +2 cm (Z+)").detail(txt.clone()).description(desc.clone()),
             Row::action("Height Down -2 cm (Z-)").detail(txt.clone()).description(desc.clone()),
             Row::action("Height Up +5 cm (fast)").detail(txt.clone()).description(desc.clone()),
             Row::action("Height Down -5 cm (fast)").detail(txt.clone()).description(desc.clone()),
+            Row::action("Height Up +15 cm (large)").detail(txt.clone()).description(desc.clone()),
+            Row::action("Height Down -15 cm (large)").detail(txt.clone()).description(desc.clone()),
             Row::action("Forward +2 cm (Y+)").detail(txt.clone()).description(desc.clone()),
             Row::action("Back -2 cm (Y-)").detail(txt.clone()).description(desc.clone()),
             Row::action("Right +2 cm (X+)").detail(txt.clone()).description(desc.clone()),
@@ -6490,15 +6501,29 @@ impl Wardrobe {
                 self.write_sliders(g);
                 say(g, &format!("Auto-align contact mode: {}", self.sliders.align_contact_mode.label()));
             }
-            2 => self.nudge_scene_align(g, 2, 20),
-            3 => self.nudge_scene_align(g, 2, -20),
-            4 => self.nudge_scene_align(g, 2, 50),
-            5 => self.nudge_scene_align(g, 2, -50),
-            6 => self.nudge_scene_align(g, 1, 20),
-            7 => self.nudge_scene_align(g, 1, -20),
-            8 => self.nudge_scene_align(g, 0, 20),
-            9 => self.nudge_scene_align(g, 0, -20),
-            10 => self.reset_scene_align(g),
+            2 => {
+                self.sliders.auto_reset_align_on_exit = !self.sliders.auto_reset_align_on_exit;
+                self.write_sliders(g);
+                say(
+                    g,
+                    if self.sliders.auto_reset_align_on_exit {
+                        "Auto-reset alignment on scene end: ON"
+                    } else {
+                        "Auto-reset alignment on scene end: OFF"
+                    },
+                );
+            }
+            3 => self.nudge_scene_align(g, 2, 20),
+            4 => self.nudge_scene_align(g, 2, -20),
+            5 => self.nudge_scene_align(g, 2, 50),
+            6 => self.nudge_scene_align(g, 2, -50),
+            7 => self.nudge_scene_align(g, 2, 150),
+            8 => self.nudge_scene_align(g, 2, -150),
+            9 => self.nudge_scene_align(g, 1, 20),
+            10 => self.nudge_scene_align(g, 1, -20),
+            11 => self.nudge_scene_align(g, 0, 20),
+            12 => self.nudge_scene_align(g, 0, -20),
+            13 => self.reset_scene_align(g),
             _ => return,
         }
         let updated = self.align_edit_page(g);
@@ -7373,6 +7398,12 @@ impl Wardrobe {
                         Ok(())
                     });
                 }
+                wardrobe_native::PendingCommand::EnteredAmTab => {
+                    // Refresh `Worn Pieces (Remove)` and `[Worn]` tags live whenever the player
+                    // enters the Appearance Menu tab or returns from a submenu so pieces equipped
+                    // in vanilla Wardrobe tabs or `Mandy and Vicki` appear immediately!
+                    self.sync_native_wardrobe(g);
+                }
                 wardrobe_native::PendingCommand::RestorePreview => {
                     let mut restore_slots = [false; 2];
                     if let Some((slot, _)) = self.native_height_preview.take() {
@@ -8028,18 +8059,6 @@ impl MenuHandler for Wardrobe {
                 }
             }
             _ => {}
-        }
-        // When launched from VIper Phone OS / native cellphone: stay on the 3D phone camera at the
-        // top-level menu, and smoothly switch into Wardrobe/character preview view as soon as the
-        // player enters Clothes or Body editor (returning to the 3D phone when backing out to Main!).
-        if self.opened_on_phone {
-            let want_visual = menu.page().is_some_and(|p| Self::is_visual_page(p.id));
-            if want_visual != self.phone_in_visual {
-                self.phone_in_visual = want_visual;
-                if self.shop.is_none() {
-                    self.rest_camera(g);
-                }
-            }
         }
         Ok(())
     }
