@@ -681,6 +681,13 @@ fn observe_text_lookup(hash: u32, now: u64) {
     }
     if let Some((ci, li)) = decode_leaf_hash(hash) {
         let cat_u32 = ci as u32;
+        let matches_pending = PENDING_DRILL_CAT.load(Ordering::Acquire) == cat_u32;
+        let last_back = LAST_BACK_MS.load(Ordering::Acquire);
+        // Ignore outgoing stale leaf lookups rendered in the final frames right after pressing
+        // Back unless the player already drilled back into `cat_u32` (`matches_pending`).
+        if !matches_pending && last_back > 0 && now.saturating_sub(last_back) <= 500 {
+            return;
+        }
         LAST_LEAF_RENDER_CAT.store(cat_u32, Ordering::Release);
         LAST_LEAF_RENDER_MS.store(now, Ordering::Release);
         let prev = ACTIVE_CAT.load(Ordering::Acquire);
@@ -688,7 +695,6 @@ fn observe_text_lookup(hash: u32, now: u64) {
             // Confirm this is a genuine rendered leaf list (either multiple rows rendered,
             // matches a pending drill-down, or arrived shortly after a user Select press).
             let recent_select = now.saturating_sub(LAST_ANY_SELECT_MS.load(Ordering::Acquire)) <= 2000;
-            let matches_pending = PENDING_DRILL_CAT.load(Ordering::Acquire) == cat_u32;
             if li > 0 || recent_select || matches_pending {
                 ON_AM_TAB.store(true, Ordering::Release);
                 ACTIVE_CAT.store(cat_u32, Ordering::Release);
@@ -709,6 +715,11 @@ fn observe_text_lookup(hash: u32, now: u64) {
         let prev_ms = LAST_CAT_RENDER_MS.swap(now, Ordering::AcqRel);
         if prev_h != 0 && prev_h != hash && now.saturating_sub(prev_ms) <= 250 {
             let cur_active = ACTIVE_CAT.load(Ordering::Acquire);
+            let last_back = LAST_BACK_MS.load(Ordering::Acquire);
+            let last_cat_sel = LAST_CAT_SELECT_MS
+                .load(Ordering::Acquire)
+                .max(LAST_ANY_SELECT_MS.load(Ordering::Acquire));
+            let backed_out = last_back > 0 && last_back > last_cat_sel;
             if cur_active == u32::MAX {
                 ON_AM_TAB.store(true, Ordering::Release);
                 TAB_BAR_VISIBLE.store(true, Ordering::Release);
@@ -716,8 +727,9 @@ fn observe_text_lookup(hash: u32, now: u64) {
                 if am_idx != u32::MAX {
                     CUR_TAB.store(am_idx, Ordering::Release);
                 }
-            } else if now.saturating_sub(LAST_LEAF_RENDER_MS.load(Ordering::Acquire)) > 300
-                && now.saturating_sub(LAST_BACK_MS.load(Ordering::Acquire)) <= 1500
+            } else if backed_out
+                || (now.saturating_sub(LAST_LEAF_RENDER_MS.load(Ordering::Acquire)) > 300
+                    && now.saturating_sub(last_back) <= 1500)
             {
                 // Confirmed backed out to the top-level Category list.
                 ACTIVE_CAT.store(u32::MAX, Ordering::Release);
@@ -725,6 +737,10 @@ fn observe_text_lookup(hash: u32, now: u64) {
                 LAST_LEAF_RENDER_CAT.store(u32::MAX, Ordering::Release);
                 ON_AM_TAB.store(true, Ordering::Release);
                 TAB_BAR_VISIBLE.store(true, Ordering::Release);
+                let am_idx = AM_TAB_IDX.load(Ordering::Acquire);
+                if am_idx != u32::MAX {
+                    CUR_TAB.store(am_idx, Ordering::Release);
+                }
             }
         }
     }
@@ -2014,7 +2030,37 @@ mod tests {
         assert!(handle_shop_menu_event([EV_ITEM_SELECTED, 17, 0, 0, 0, 0], 3400, || {}));
         assert_eq!(poll_command(3400), Some(PendingCommand::Commit { cat: 1, idx: 17 }));
 
-        // 7. Save reload calls `reset_session_state()` -> zero stale state leaks across saves.
+        // 7. REGRESSION TEST FOR BACK-PRESS SCALEFORM RACE:
+        //    Inside Height Scale (cat 1), press Back at t=4000; Scaleform repaints one outgoing
+        //    frame of Height Scale leaves (`leaf_hash(1, 5)`) at t=4033, then renders the Category
+        //    list burst (`cat_hash(0)`, `cat_hash(1)`) at t=4050. `ACTIVE_CAT` MUST stay cleared
+        //    so clicking Category 2 (Tops) at t=4300 passes through and opens Tops!
+        assert!(!handle_shop_menu_event([EV_ITEM_SELECTED, 0, HK_BACK_LO, 0, 0, 0], 4000, || {}));
+        assert_eq!(ACTIVE_CAT.load(Ordering::Acquire), u32::MAX);
+        // Outgoing Scaleform leaf frame 33ms after Back MUST be ignored!
+        observe_text_lookup(leaf_hash(1, 5), 4033);
+        assert_eq!(ACTIVE_CAT.load(Ordering::Acquire), u32::MAX);
+        // Category list burst at t=4050 keeps us cleanly on Category list.
+        observe_text_lookup(cat_hash(0), 4050);
+        observe_text_lookup(cat_hash(1), 4051);
+        assert!(ON_AM_TAB.load(Ordering::Acquire));
+        assert_eq!(ACTIVE_CAT.load(Ordering::Acquire), u32::MAX);
+        // Even if `ACTIVE_CAT` was still set from before Back, 2 distinct `cat_hash`es when
+        // `LAST_BACK_MS > LAST_CAT_SELECT_MS` clear `ACTIVE_CAT` immediately (no 300ms delay!).
+        ACTIVE_CAT.store(1, Ordering::Release);
+        observe_text_lookup(cat_hash(0), 4060);
+        observe_text_lookup(cat_hash(2), 4061);
+        assert_eq!(ACTIVE_CAT.load(Ordering::Acquire), u32::MAX);
+        // Clicking Category 2 (Tops) at t=4300 passes through (returns false) and drills into Tops!
+        assert!(!handle_shop_menu_event([EV_ITEM_SELECTED, 2, 0, 0, 0, 0], 4300, || {}));
+        // Even within 500ms of Back, `matches_pending` lets the newly clicked category enter!
+        observe_text_lookup(leaf_hash(2, 0), 4320);
+        assert_eq!(ACTIVE_CAT.load(Ordering::Acquire), 2);
+        // Clicking leaf 3 in Tops at t=4600 is swallowed and commits (2, 3)!
+        assert!(handle_shop_menu_event([EV_ITEM_SELECTED, 3, 0, 0, 0, 0], 4600, || {}));
+        assert_eq!(poll_command(4600), Some(PendingCommand::Commit { cat: 2, idx: 3 }));
+
+        // 8. Save reload calls `reset_session_state()` -> zero stale state leaks across saves.
         reset_session_state();
         assert!(!is_in_wardrobe());
         assert!(!ON_AM_TAB.load(Ordering::Acquire));

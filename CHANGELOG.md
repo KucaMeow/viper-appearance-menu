@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.22-beta.11
+
+- **Hardened Native Safehouse Wardrobe Back-Press Submenu Transition (`observe_text_lookup`)**:
+  - Guarded `decode_leaf_hash` against outgoing Scaleform repaint frames rendered within 500 ms after pressing Back (`now - LAST_BACK_MS <= 500 && !matches_pending`), so exiting a category (e.g. `Height Scale`) can never briefly re-arm `ACTIVE_CAT` on the outgoing frame while still allowing instant drill-down into a newly clicked category via `matches_pending`.
+  - Cleared `ACTIVE_CAT` immediately upon observing 2 distinct top-level `cat_hash` lookups whenever `LAST_BACK_MS > LAST_CAT_SELECT_MS` (no 300 ms delay), guaranteeing rapid `Back -> pick another Category` navigation inside the native Wardrobe `"Appearance Menu"` tab stays 100% race-free alongside `bbc-mods` (`Mandy and Vicki` / `Body Studio`).
+
 ## v0.1.22-beta.10
 
 - **Fixed Native Safehouse Wardrobe Routing Hijack When Coexisting With `bbc-mods` (`Mandy and Vicki` / `Body Studio`) & Across Save Reloads**:
