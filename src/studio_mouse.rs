@@ -104,16 +104,21 @@ impl PanelLayout {
     }
 }
 
-/// Progressive velocity curve for controller D-Pad / keyboard arrow hold-to-scrub on slider rows.
+/// Progressive velocity curve for controller D-Pad / keyboard arrow single-tap ±1 + hold-to-scrub
+/// on slider rows.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ScrubAccel {
     dir: i8,
     hold_ms: u64,
     last_ms: u64,
+    last_edge_ms: u64,
     accum: f32,
 }
 
 impl ScrubAccel {
+    /// Hold duration before continuous scrolling begins after an initial single-tap ±1 step.
+    pub const TAP_REPEAT_DELAY_MS: u64 = 260;
+
     pub fn reset(&mut self) {
         self.dir = 0;
         self.hold_ms = 0;
@@ -121,9 +126,18 @@ impl ScrubAccel {
         self.accum = 0.0;
     }
 
-    /// Advances hold-to-scrub for `dir` (`-1`, `0`, `+1`) at timestamp `now_ms`.
-    /// Returns the signed step multiplier to apply this frame (`0.0` while idle or during the
-    /// initial 220 ms tap debounce, then smoothly ramping from `1×` to `4×` over 1.2 s).
+    /// Returns `true` if `ScrubAccel` already emitted an immediate rising-edge tap step within the
+    /// last `200 ms`, so `Event::Side` does not double-step the same tap.
+    #[inline]
+    pub fn recently_stepped_edge(&self, now_ms: u64) -> bool {
+        self.last_edge_ms != 0 && now_ms.saturating_sub(self.last_edge_ms) <= 200
+    }
+
+    /// Advances single-tap + hold-to-scrub for `dir` (`-1`, `0`, `+1`) at timestamp `now_ms`.
+    /// - On rising edge (`dir != self.dir`): immediately returns `(dir as f32) * mod_mult`
+    ///   (`±1.0` single step, `±0.20` with `LT`/`Shift` Fine, `±3.00` with `RT`/`Ctrl` Fast!).
+    /// - During the `260 ms` post-tap repeat delay: returns `0.0` so taps never double-step.
+    /// - After `260 ms` continuous hold: smoothly ramps from `1×` to `4×` over `1.2 s`.
     pub fn tick(&mut self, dir: i8, now_ms: u64, fine: bool, fast: bool) -> f32 {
         if dir == 0 {
             self.reset();
@@ -140,17 +154,17 @@ impl ScrubAccel {
             self.dir = dir;
             self.hold_ms = 0;
             self.last_ms = now_ms;
+            self.last_edge_ms = now_ms;
             self.accum = 0.0;
-            // First press is handled by `Event::Side` (or immediate caller); hold ramps after 220 ms.
-            return 0.0;
+            return (dir as f32) * mod_mult;
         }
         let dt_ms = now_ms.saturating_sub(self.last_ms).min(100);
         self.last_ms = now_ms;
         self.hold_ms = self.hold_ms.saturating_add(dt_ms);
-        if self.hold_ms < 220 || dt_ms == 0 {
+        if self.hold_ms < Self::TAP_REPEAT_DELAY_MS || dt_ms == 0 {
             return 0.0;
         }
-        let ramp = ((self.hold_ms - 220) as f32 / 1200.0).clamp(0.0, 1.0);
+        let ramp = ((self.hold_ms - Self::TAP_REPEAT_DELAY_MS) as f32 / 1200.0).clamp(0.0, 1.0);
         let speed = 1.0 + 3.0 * ramp * ramp; // 1x -> 4x smooth quadratic acceleration
         // Base repeat rate: ~12 standard steps/second at 1x speed.
         let delta_steps = (dt_ms as f32 / 1000.0) * 12.0 * speed * mod_mult;
@@ -588,26 +602,44 @@ mod tests {
     }
 
     #[test]
-    fn scrub_accel_ramps_smoothly_and_respects_modifiers() {
+    fn scrub_accel_single_tap_steps_immediately_then_holds_smoothly() {
         let mut acc = ScrubAccel::default();
-        assert_eq!(acc.tick(1, 1000, false, false), 0.0); // initial edge
-        assert_eq!(acc.tick(1, 1100, false, false), 0.0); // 100 ms (inside 220 ms debounce)
-        assert_eq!(acc.tick(1, 1200, false, false), 0.0); // 200 ms (still inside debounce)
-        let slow_step = acc.tick(1, 1250, false, false);  // 250 ms -> scrubbing begins!
-        assert!(slow_step > 0.0, "must begin scrubbing after 220 ms hold");
+        // Rising edge: immediate exact +1.0 single-tap step!
+        assert!((acc.tick(1, 1000, false, false) - 1.0).abs() < 1e-6);
+        assert!(acc.recently_stepped_edge(1050));
+        // Inside 260 ms repeat delay -> 0.0 (never double-steps a quick tap!)
+        assert_eq!(acc.tick(1, 1100, false, false), 0.0);
+        assert_eq!(acc.tick(1, 1200, false, false), 0.0);
+        assert_eq!(acc.tick(1, 1250, false, false), 0.0);
+        // Past 260 ms -> smooth continuous hold scrolling begins!
+        let slow_step = acc.tick(1, 1300, false, false);
+        assert!(slow_step > 0.0, "must begin continuous scrolling after 260 ms hold");
+
+        // Release and immediately re-tap Left -> exact -1.0 single step!
+        assert_eq!(acc.tick(0, 1320, false, false), 0.0);
+        assert!((acc.tick(-1, 1360, false, false) + 1.0).abs() < 1e-6);
+
+        // Single-tap with LT/Shift Fine -> exact +0.20; with RT/Ctrl Fast -> exact +3.00!
+        acc.reset();
+        assert!((acc.tick(1, 2000, true, false) - 0.20).abs() < 1e-6);
+        acc.reset();
+        assert!((acc.tick(-1, 2100, false, true) + 3.00).abs() < 1e-6);
+
         // Hold for ~1.1 s in realistic 50 ms steps to reach ramp peak, then test RT/Ctrl fast.
-        let mut t = 1300;
-        for _ in 0..22 {
+        acc.reset();
+        let _ = acc.tick(1, 3000, false, false);
+        let mut t = 3050;
+        for _ in 0..28 {
             let _ = acc.tick(1, t, false, false);
             t += 50;
         }
         let fast_step = acc.tick(1, t + 50, false, true);
         assert!(fast_step > slow_step * 2.0, "RT/Ctrl fast + ramp must accelerate");
         acc.reset();
-        let _ = acc.tick(-1, 3000, true, false);
-        let _ = acc.tick(-1, 3100, true, false);
-        let _ = acc.tick(-1, 3200, true, false);
-        let fine_step = acc.tick(-1, 3250, true, false);
+        let _ = acc.tick(-1, 5000, true, false);
+        let _ = acc.tick(-1, 5100, true, false);
+        let _ = acc.tick(-1, 5200, true, false);
+        let fine_step = acc.tick(-1, 5300, true, false);
         assert!(fine_step < 0.0 && fine_step.abs() < slow_step, "LT/Shift fine must slow scrubbing");
     }
 }

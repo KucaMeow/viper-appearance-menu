@@ -17,6 +17,7 @@
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::{String, ToString};
+use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 /// Persisted slider & compatibility settings file under `mods/viper_appearance_menu/`.
@@ -1021,6 +1022,898 @@ impl CharacterSliders {
             self.set(k, v);
         }
     }
+
+    pub fn apply_disk_preset(&mut self, preset: &CbbeDiskPreset) {
+        self.values.clear();
+        self.active_preset = preset.name.clone();
+        for (k, &v) in &preset.values {
+            self.set(k, v);
+        }
+    }
+}
+
+// =================================================================================================
+// Live Bidirectional CBBE / VI Body Studio Preset Sync (`mods\body_studio\presets\*.json`)
+// =================================================================================================
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PresetGender {
+    #[default]
+    Any,
+    Female,
+    Male,
+}
+
+impl PresetGender {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Any => "any",
+            Self::Female => "female",
+            Self::Male => "male",
+        }
+    }
+
+    pub fn parse(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "female" | "f" | "lucia" => Self::Female,
+            "male" | "m" | "jason" => Self::Male,
+            _ => Self::Any,
+        }
+    }
+
+    #[inline]
+    pub fn matches_slot(self, is_male: bool) -> bool {
+        match self {
+            Self::Any => true,
+            Self::Female => !is_male,
+            Self::Male => is_male,
+        }
+    }
+}
+
+/// A live CBBE / VI Body Studio JSON preset synced from `<runtime_root>\mods\body_studio\presets\*.json`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CbbeDiskPreset {
+    pub slug: String,
+    pub name: String,
+    pub author: String,
+    pub description: String,
+    pub gender: PresetGender,
+    pub uncapped: bool,
+    pub normal_tier: String,
+    pub values: BTreeMap<String, f32>,
+    /// `true` for user-created presets (e.g. saved in Safehouse Wardrobe `BODY STUDIO` or AM).
+    pub is_custom: bool,
+}
+
+impl CbbeDiskPreset {
+    pub fn compatible_with_slot(&self, is_male: bool) -> bool {
+        if self.gender != PresetGender::Any {
+            return self.gender.matches_slot(is_male);
+        }
+        // Heuristic fallback for legacy `"gender": "any"` presets with breast morphs.
+        let has_female_chest = self.values.iter().any(|(k, &v)| {
+            v.abs() >= 0.005
+                && matches!(
+                    k.as_str(),
+                    "gcbreasts" | "gcbreastheight" | "gcbreastspacing" | "gccleavage" | "gcplasticbreasts"
+                )
+        });
+        if has_female_chest {
+            !is_male
+        } else {
+            true
+        }
+    }
+}
+
+/// Matches VICBBE's `body_core::slugify`: lowercase ASCII alphanumerics separated by single `_`.
+pub fn slugify_preset_name(name: &str) -> String {
+    let mut out = String::new();
+    let mut prev_sep = true;
+    for b in name.bytes() {
+        if b.is_ascii_alphanumeric() {
+            out.push((b.to_ascii_lowercase()) as char);
+            prev_sep = false;
+        } else if !prev_sep && !out.is_empty() {
+            out.push('_');
+            prev_sep = true;
+        }
+    }
+    while out.ends_with('_') {
+        out.pop();
+    }
+    if out.is_empty() {
+        String::from("custom_preset")
+    } else {
+        out
+    }
+}
+
+fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Minimal, allocation-safe `#![no_std]` JSON scanner helpers for VICBBE preset & assignment files.
+fn skip_ws(bytes: &[u8], mut i: usize) -> usize {
+    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | b'\r' | b'\n') {
+        i += 1;
+    }
+    i
+}
+
+fn parse_json_string(bytes: &[u8], start: usize) -> Option<(String, usize)> {
+    let mut i = skip_ws(bytes, start);
+    if i >= bytes.len() || bytes[i] != b'"' {
+        return None;
+    }
+    i += 1;
+    let mut out = String::new();
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'"' {
+            return Some((out, i + 1));
+        }
+        if b == b'\\' && i + 1 < bytes.len() {
+            i += 1;
+            match bytes[i] {
+                b'"' => out.push('"'),
+                b'\\' => out.push('\\'),
+                b'/' => out.push('/'),
+                b'n' => out.push('\n'),
+                b'r' => out.push('\r'),
+                b't' => out.push('\t'),
+                other => out.push(other as char),
+            }
+            i += 1;
+            continue;
+        }
+        // Decode UTF-8 cleanly from slice.
+        let rest = core::str::from_utf8(&bytes[i..]).ok()?;
+        let ch = rest.chars().next()?;
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    None
+}
+
+fn parse_json_token<'a>(bytes: &'a [u8], start: usize) -> Option<(&'a str, usize)> {
+    let i = skip_ws(bytes, start);
+    let mut end = i;
+    while end < bytes.len() && !matches!(bytes[end], b',' | b'}' | b']' | b' ' | b'\t' | b'\r' | b'\n') {
+        end += 1;
+    }
+    if end == i {
+        return None;
+    }
+    let s = core::str::from_utf8(&bytes[i..end]).ok()?;
+    Some((s, end))
+}
+
+/// Finds the matching `}` (or `]`) closing the compound value starting at `open_idx`.
+fn skip_json_value(bytes: &[u8], start: usize) -> Option<usize> {
+    let i = skip_ws(bytes, start);
+    if i >= bytes.len() {
+        return None;
+    }
+    match bytes[i] {
+        b'"' => parse_json_string(bytes, i).map(|(_, next)| next),
+        b'{' | b'[' => {
+            let mut depth = 0i32;
+            let mut cur = i;
+            while cur < bytes.len() {
+                match bytes[cur] {
+                    b'"' => {
+                        let (_, next) = parse_json_string(bytes, cur)?;
+                        cur = next;
+                        continue;
+                    }
+                    b'{' | b'[' => depth += 1,
+                    b'}' | b']' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return Some(cur + 1);
+                        }
+                    }
+                    _ => {}
+                }
+                cur += 1;
+            }
+            None
+        }
+        _ => parse_json_token(bytes, i).map(|(_, next)| next),
+    }
+}
+
+fn parse_json_f32_map(bytes: &[u8], start: usize) -> Option<(BTreeMap<String, f32>, usize)> {
+    let mut i = skip_ws(bytes, start);
+    if i >= bytes.len() || bytes[i] != b'{' {
+        return None;
+    }
+    i += 1;
+    let mut map = BTreeMap::new();
+    loop {
+        i = skip_ws(bytes, i);
+        if i >= bytes.len() {
+            return None;
+        }
+        if bytes[i] == b'}' {
+            return Some((map, i + 1));
+        }
+        let (key, after_k) = parse_json_string(bytes, i)?;
+        i = skip_ws(bytes, after_k);
+        if i >= bytes.len() || bytes[i] != b':' {
+            return None;
+        }
+        let (tok, after_v) = parse_json_token(bytes, i + 1)?;
+        if let Ok(v) = tok.parse::<f32>() {
+            if v.is_finite() {
+                let k_low = key.to_ascii_lowercase();
+                if let Some(ch_idx) = channel_index(&k_low) {
+                    let ch = &CHANNELS[ch_idx];
+                    if v.abs() >= 0.001 {
+                        map.insert(ch.id.to_string(), v.clamp(ch.ext_min, ch.ext_max));
+                    }
+                }
+            }
+        }
+        i = skip_ws(bytes, after_v);
+        if i < bytes.len() && bytes[i] == b',' {
+            i += 1;
+        } else if i < bytes.len() && bytes[i] == b'}' {
+            return Some((map, i + 1));
+        } else {
+            return None;
+        }
+    }
+}
+
+fn parse_json_string_map(bytes: &[u8], start: usize) -> Option<(BTreeMap<String, String>, usize)> {
+    let mut i = skip_ws(bytes, start);
+    if i >= bytes.len() || bytes[i] != b'{' {
+        return None;
+    }
+    i += 1;
+    let mut map = BTreeMap::new();
+    loop {
+        i = skip_ws(bytes, i);
+        if i >= bytes.len() {
+            return None;
+        }
+        if bytes[i] == b'}' {
+            return Some((map, i + 1));
+        }
+        let (key, after_k) = parse_json_string(bytes, i)?;
+        i = skip_ws(bytes, after_k);
+        if i >= bytes.len() || bytes[i] != b':' {
+            return None;
+        }
+        let (val, after_v) = parse_json_string(bytes, i + 1)?;
+        map.insert(key, val);
+        i = skip_ws(bytes, after_v);
+        if i < bytes.len() && bytes[i] == b',' {
+            i += 1;
+        } else if i < bytes.len() && bytes[i] == b'}' {
+            return Some((map, i + 1));
+        } else {
+            return None;
+        }
+    }
+}
+
+/// Parses a VICBBE / VI Body Studio `mods\body_studio\presets\<slug>.json` file.
+pub fn parse_cbbe_preset_json(slug: &str, json: &str) -> Option<CbbeDiskPreset> {
+    let bytes = json.as_bytes();
+    let mut i = skip_ws(bytes, 0);
+    if i >= bytes.len() || bytes[i] != b'{' {
+        return None;
+    }
+    i += 1;
+    let mut name = String::new();
+    let mut author = String::new();
+    let mut description = String::new();
+    let mut gender = PresetGender::Any;
+    let mut uncapped = false;
+    let mut normal_tier = String::from("auto");
+    let mut values = BTreeMap::new();
+    let mut saw_field = false;
+
+    loop {
+        i = skip_ws(bytes, i);
+        if i >= bytes.len() {
+            break;
+        }
+        if bytes[i] == b'}' {
+            break;
+        }
+        let (key, after_k) = parse_json_string(bytes, i)?;
+        i = skip_ws(bytes, after_k);
+        if i >= bytes.len() || bytes[i] != b':' {
+            return None;
+        }
+        let v_start = skip_ws(bytes, i + 1);
+        match key.as_str() {
+            "name" => {
+                let (s, next) = parse_json_string(bytes, v_start)?;
+                name = s;
+                saw_field = true;
+                i = next;
+            }
+            "author" => {
+                let (s, next) = parse_json_string(bytes, v_start)?;
+                author = s;
+                i = next;
+            }
+            "description" => {
+                let (s, next) = parse_json_string(bytes, v_start)?;
+                description = s;
+                i = next;
+            }
+            "gender" => {
+                let (s, next) = parse_json_string(bytes, v_start)?;
+                gender = PresetGender::parse(&s);
+                i = next;
+            }
+            "normal_tier" => {
+                let (s, next) = parse_json_string(bytes, v_start)?;
+                normal_tier = s;
+                i = next;
+            }
+            "uncapped" => {
+                let (tok, next) = parse_json_token(bytes, v_start)?;
+                uncapped = tok.eq_ignore_ascii_case("true");
+                i = next;
+            }
+            "morphs" => {
+                let (m, next) = parse_json_f32_map(bytes, v_start)?;
+                values = m;
+                saw_field = true;
+                i = next;
+            }
+            _ => {
+                i = skip_json_value(bytes, v_start)?;
+            }
+        }
+        i = skip_ws(bytes, i);
+        if i < bytes.len() && bytes[i] == b',' {
+            i += 1;
+        } else if i < bytes.len() && bytes[i] == b'}' {
+            break;
+        }
+    }
+
+    if !saw_field {
+        return None;
+    }
+    if name.trim().is_empty() {
+        name = slug.replace('_', " ");
+    }
+    let is_custom = !author.eq_ignore_ascii_case("VI Body Studio")
+        && !STARTER_PRESETS
+            .iter()
+            .any(|sp| sp.id.eq_ignore_ascii_case(slug) || sp.name.eq_ignore_ascii_case(&name));
+    if description.trim().is_empty() {
+        description = if is_custom {
+            String::from("Custom CBBE preset synced from Wardrobe Body Studio.")
+        } else {
+            String::from("Synced CBBE Body Studio preset.")
+        };
+    }
+    Some(CbbeDiskPreset {
+        slug: slugify_preset_name(slug),
+        name,
+        author,
+        description,
+        gender,
+        uncapped,
+        normal_tier,
+        values,
+        is_custom,
+    })
+}
+
+/// Serializes a preset in 100% VICBBE `schema_version: 1` JSON format so `vi_body.dll` hot-reloads
+/// it cleanly inside Safehouse Wardrobe `BODY STUDIO`.
+pub fn format_cbbe_preset_json(preset: &CbbeDiskPreset) -> String {
+    let mut out = String::new();
+    out.push_str("{\n");
+    out.push_str("  \"schema_version\": 1,\n");
+    out.push_str(&format!("  \"name\": \"{}\",\n", json_escape(&preset.name)));
+    let author = if preset.author.is_empty() { "Appearance Menu" } else { &preset.author };
+    out.push_str(&format!("  \"author\": \"{}\",\n", json_escape(author)));
+    out.push_str(&format!("  \"gender\": \"{}\",\n", preset.gender.as_str()));
+    out.push_str(&format!("  \"description\": \"{}\",\n", json_escape(&preset.description)));
+    out.push_str(&format!("  \"uncapped\": {},\n", if preset.uncapped { "true" } else { "false" }));
+    let tier = if preset.normal_tier.is_empty() { "auto" } else { &preset.normal_tier };
+    out.push_str(&format!("  \"normal_tier\": \"{}\",\n", json_escape(tier)));
+    out.push_str("  \"morphs\": {");
+    if !preset.values.is_empty() {
+        out.push('\n');
+        let total = preset.values.len();
+        for (idx, (k, &v)) in preset.values.iter().enumerate() {
+            let comma = if idx + 1 < total { "," } else { "" };
+            out.push_str(&format!("    \"{}\": {:.3}{comma}\n", json_escape(k), v));
+        }
+        out.push_str("  },\n");
+    } else {
+        out.push_str("},\n");
+    }
+    out.push_str("  \"bones\": {\n");
+    out.push_str("    \"penis_length\": 1.0,\n");
+    out.push_str("    \"penis_girth\": 1.0,\n");
+    out.push_str("    \"penis_head\": 1.0,\n");
+    out.push_str("    \"scrotum_size\": 1.0,\n");
+    out.push_str("    \"breast_bone_scale\": 1.0,\n");
+    out.push_str("    \"butt_bone_scale\": 1.0,\n");
+    out.push_str("    \"waist_bone_scale\": 1.0,\n");
+    out.push_str("    \"thigh_bone_scale\": 1.0\n");
+    out.push_str("  }\n");
+    out.push_str("}\n");
+    out
+}
+
+/// Updates `mods\body_studio\assignments.json` cleanly, setting `characters[char_key] = slug` and
+/// bumping `revision += 1` so `vi_body.dll` hot-reloads the preset immediately in-game!
+pub fn update_assignments_json(existing_json: Option<&str>, char_key: &str, slug: &str) -> String {
+    let mut enabled = true;
+    let mut apply_to_npcs = true;
+    let mut revision: u64 = 0;
+    let mut chars: BTreeMap<String, String> = BTreeMap::new();
+    chars.insert(String::from("jason"), String::new());
+    chars.insert(String::from("lucia"), String::new());
+    chars.insert(String::from("mandy"), String::new());
+    chars.insert(String::from("vicky"), String::new());
+
+    if let Some(json) = existing_json {
+        let bytes = json.as_bytes();
+        let mut i = skip_ws(bytes, 0);
+        if i < bytes.len() && bytes[i] == b'{' {
+            i += 1;
+            while i < bytes.len() {
+                i = skip_ws(bytes, i);
+                if i >= bytes.len() || bytes[i] == b'}' {
+                    break;
+                }
+                let Some((key, after_k)) = parse_json_string(bytes, i) else { break };
+                i = skip_ws(bytes, after_k);
+                if i >= bytes.len() || bytes[i] != b':' {
+                    break;
+                }
+                let v_start = skip_ws(bytes, i + 1);
+                match key.as_str() {
+                    "enabled" => {
+                        if let Some((tok, next)) = parse_json_token(bytes, v_start) {
+                            enabled = tok.eq_ignore_ascii_case("true");
+                            i = next;
+                        } else {
+                            break;
+                        }
+                    }
+                    "apply_to_npcs" => {
+                        if let Some((tok, next)) = parse_json_token(bytes, v_start) {
+                            apply_to_npcs = tok.eq_ignore_ascii_case("true");
+                            i = next;
+                        } else {
+                            break;
+                        }
+                    }
+                    "revision" => {
+                        if let Some((tok, next)) = parse_json_token(bytes, v_start) {
+                            if let Ok(r) = tok.parse::<u64>() {
+                                revision = r;
+                            }
+                            i = next;
+                        } else {
+                            break;
+                        }
+                    }
+                    "characters" => {
+                        if let Some((map, next)) = parse_json_string_map(bytes, v_start) {
+                            for (ck, cv) in map {
+                                chars.insert(ck, cv);
+                            }
+                            i = next;
+                        } else {
+                            break;
+                        }
+                    }
+                    _ => {
+                        let Some(next) = skip_json_value(bytes, v_start) else { break };
+                        i = next;
+                    }
+                }
+                i = skip_ws(bytes, i);
+                if i < bytes.len() && bytes[i] == b',' {
+                    i += 1;
+                }
+            }
+        }
+    }
+
+    chars.insert(String::from(char_key), String::from(slug));
+    revision = revision.saturating_add(1);
+
+    let mut out = String::new();
+    out.push_str("{\n");
+    out.push_str("  \"schema_version\": 1,\n");
+    out.push_str(&format!("  \"enabled\": {},\n", if enabled { "true" } else { "false" }));
+    out.push_str(&format!("  \"apply_to_npcs\": {},\n", if apply_to_npcs { "true" } else { "false" }));
+    out.push_str(&format!("  \"revision\": {revision},\n"));
+    out.push_str("  \"characters\": {\n");
+    let total = chars.len();
+    for (idx, (k, v)) in chars.iter().enumerate() {
+        let comma = if idx + 1 < total { "," } else { "" };
+        out.push_str(&format!("    \"{}\": \"{}\"{comma}\n", json_escape(k), json_escape(v)));
+    }
+    out.push_str("  }\n");
+    out.push_str("}\n");
+    out
+}
+
+/// Builds a next available numbered custom CBBE preset (`Lucia Preset 1`, `Jason Preset 1`, etc.)
+/// that never collides with any existing slug on disk.
+pub fn next_custom_cbbe_preset_name(is_male: bool, existing: &[CbbeDiskPreset]) -> (String, String) {
+    let prefix = if is_male { "Jason Preset" } else { "Lucia Preset" };
+    for n in 1..=999u32 {
+        let candidate = format!("{prefix} {n}");
+        let slug = slugify_preset_name(&candidate);
+        if !existing.iter().any(|p| p.slug.eq_ignore_ascii_case(&slug)) {
+            return (slug, candidate);
+        }
+    }
+    let fallback = format!("{prefix} Custom");
+    (slugify_preset_name(&fallback), fallback)
+}
+
+#[cfg(all(not(test), target_os = "windows", target_arch = "x86_64"))]
+mod cbbe_disk {
+    use super::*;
+    use core::ffi::c_void;
+    use viper_rt::win32;
+
+    const INVALID_HANDLE_VALUE: *mut c_void = (-1isize) as *mut c_void;
+    const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
+    const GENERIC_READ: u32 = 0x8000_0000;
+    const GENERIC_WRITE: u32 = 0x4000_0000;
+    const FILE_SHARE_READ: u32 = 0x0000_0001;
+    const FILE_SHARE_WRITE: u32 = 0x0000_0002;
+    const OPEN_EXISTING: u32 = 3;
+    const CREATE_ALWAYS: u32 = 2;
+    const FILE_ATTRIBUTE_NORMAL: u32 = 0x80;
+
+    #[repr(C)]
+    struct Win32FindDataW {
+        file_attributes: u32,
+        creation_time: [u32; 2],
+        last_access_time: [u32; 2],
+        last_write_time: [u32; 2],
+        file_size_high: u32,
+        file_size_low: u32,
+        reserved0: u32,
+        reserved1: u32,
+        file_name: [u16; 260],
+        alternate_file_name: [u16; 14],
+    }
+
+    struct K32Fs {
+        get_module_file_name_w: unsafe extern "system" fn(*mut c_void, *mut u16, u32) -> u32,
+        get_current_directory_w: unsafe extern "system" fn(u32, *mut u16) -> u32,
+        get_env_w: unsafe extern "system" fn(*const u16, *mut u16, u32) -> u32,
+        find_first_file_w: unsafe extern "system" fn(*const u16, *mut Win32FindDataW) -> *mut c_void,
+        find_next_file_w: unsafe extern "system" fn(*mut c_void, *mut Win32FindDataW) -> i32,
+        find_close: unsafe extern "system" fn(*mut c_void) -> i32,
+        create_directory_w: unsafe extern "system" fn(*const u16, *mut c_void) -> i32,
+        create_file_w: unsafe extern "system" fn(*const u16, u32, u32, *mut c_void, u32, u32, *mut c_void) -> *mut c_void,
+        read_file: unsafe extern "system" fn(*mut c_void, *mut u8, u32, *mut u32, *mut c_void) -> i32,
+        write_file: unsafe extern "system" fn(*mut c_void, *const u8, u32, *mut u32, *mut c_void) -> i32,
+        close_handle: unsafe extern "system" fn(*mut c_void) -> i32,
+        get_file_attributes_w: unsafe extern "system" fn(*const u16) -> u32,
+    }
+
+    unsafe fn resolve_fs() -> Option<K32Fs> {
+        Some(K32Fs {
+            get_module_file_name_w: core::mem::transmute(win32::resolve_proc("kernel32.dll", "GetModuleFileNameW")?),
+            get_current_directory_w: core::mem::transmute(win32::resolve_proc("kernel32.dll", "GetCurrentDirectoryW")?),
+            get_env_w: core::mem::transmute(win32::resolve_proc("kernel32.dll", "GetEnvironmentVariableW")?),
+            find_first_file_w: core::mem::transmute(win32::resolve_proc("kernel32.dll", "FindFirstFileW")?),
+            find_next_file_w: core::mem::transmute(win32::resolve_proc("kernel32.dll", "FindNextFileW")?),
+            find_close: core::mem::transmute(win32::resolve_proc("kernel32.dll", "FindClose")?),
+            create_directory_w: core::mem::transmute(win32::resolve_proc("kernel32.dll", "CreateDirectoryW")?),
+            create_file_w: core::mem::transmute(win32::resolve_proc("kernel32.dll", "CreateFileW")?),
+            read_file: core::mem::transmute(win32::resolve_proc("kernel32.dll", "ReadFile")?),
+            write_file: core::mem::transmute(win32::resolve_proc("kernel32.dll", "WriteFile")?),
+            close_handle: core::mem::transmute(win32::resolve_proc("kernel32.dll", "CloseHandle")?),
+            get_file_attributes_w: core::mem::transmute(win32::resolve_proc("kernel32.dll", "GetFileAttributesW")?),
+        })
+    }
+
+    fn wide_nul(s: &str) -> Vec<u16> {
+        let mut out: Vec<u16> = s.encode_utf16().collect();
+        out.push(0);
+        out
+    }
+
+    fn from_wide(slice: &[u16]) -> String {
+        let end = slice.iter().position(|&c| c == 0).unwrap_or(slice.len());
+        let mut s = String::with_capacity(end);
+        for c in core::char::decode_utf16(slice[..end].iter().copied()) {
+            if let Ok(ch) = c {
+                s.push(ch);
+            }
+        }
+        s
+    }
+
+    fn env_str(fs: &K32Fs, name: &str) -> Option<String> {
+        let wn = wide_nul(name);
+        let mut buf = [0u16; 1024];
+        let n = unsafe { (fs.get_env_w)(wn.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) } as usize;
+        if n == 0 || n >= buf.len() {
+            return None;
+        }
+        let s = from_wide(&buf[..n]);
+        let trimmed = s.trim();
+        (!trimmed.is_empty()).then(|| String::from(trimmed))
+    }
+
+    fn parent_dir(path: &str) -> Option<&str> {
+        let t = path.trim_end_matches(|c| c == '\\' || c == '/');
+        let idx = t.rfind(|c| c == '\\' || c == '/')?;
+        let p = &t[..idx];
+        (!p.is_empty()).then_some(p)
+    }
+
+    fn dir_exists(fs: &K32Fs, path: &str) -> bool {
+        let w = wide_nul(path);
+        let attr = unsafe { (fs.get_file_attributes_w)(w.as_ptr()) };
+        attr != u32::MAX && (attr & FILE_ATTRIBUTE_DIRECTORY) != 0
+    }
+
+    fn ensure_dir_chain(fs: &K32Fs, path: &str) {
+        let clean = path.trim_end_matches(|c| c == '\\' || c == '/');
+        if clean.is_empty() || dir_exists(fs, clean) {
+            return;
+        }
+        if let Some(p) = parent_dir(clean) {
+            if p.len() >= 3 {
+                ensure_dir_chain(fs, p);
+            }
+        }
+        let w = wide_nul(clean);
+        unsafe {
+            let _ = (fs.create_directory_w)(w.as_ptr(), core::ptr::null_mut());
+        }
+    }
+
+    /// Resolves `mods\body_studio` using the exact same priority order as `VICBBE/crates/vi-body/src/state.rs`.
+    fn resolve_body_studio_roots(fs: &K32Fs) -> Vec<String> {
+        let mut roots: Vec<String> = Vec::new();
+        let mut push_unique = |p: String| {
+            let clean = p.trim_end_matches(|c| c == '\\' || c == '/');
+            if !clean.is_empty() && !roots.iter().any(|e| e.eq_ignore_ascii_case(clean)) {
+                roots.push(String::from(clean));
+            }
+        };
+        if let Some(vr) = env_str(fs, "VI_BODY_ROOT") {
+            push_unique(vr);
+        }
+        let mut buf = [0u16; 1024];
+        let n = unsafe { (fs.get_module_file_name_w)(core::ptr::null_mut(), buf.as_mut_ptr(), buf.len() as u32) } as usize;
+        if n > 0 && n < buf.len() {
+            let full = from_wide(&buf[..n]);
+            if let Some(exe_dir) = parent_dir(&full) {
+                let tail = exe_dir.rsplit(|c| c == '\\' || c == '/').next().unwrap_or("");
+                let base = if tail.eq_ignore_ascii_case("bin") {
+                    parent_dir(exe_dir).unwrap_or(exe_dir)
+                } else {
+                    exe_dir
+                };
+                push_unique(format!("{base}\\mods\\body_studio"));
+                if base != exe_dir {
+                    push_unique(format!("{exe_dir}\\mods\\body_studio"));
+                }
+            }
+        }
+        let cn = unsafe { (fs.get_current_directory_w)(buf.len() as u32, buf.as_mut_ptr()) } as usize;
+        if cn > 0 && cn < buf.len() {
+            let cwd = from_wide(&buf[..cn]);
+            push_unique(format!("{}\\mods\\body_studio", cwd.trim_end_matches(|c| c == '\\' || c == '/')));
+        }
+        if let Some(la) = env_str(fs, "LOCALAPPDATA") {
+            push_unique(format!("{}\\VIper\\mods\\body_studio", la.trim_end_matches(|c| c == '\\' || c == '/')));
+        }
+        roots
+    }
+
+    fn primary_root(fs: &K32Fs) -> Option<String> {
+        let roots = resolve_body_studio_roots(fs);
+        for r in &roots {
+            if dir_exists(fs, &format!("{r}\\presets")) || dir_exists(fs, r) {
+                return Some(r.clone());
+            }
+        }
+        roots.into_iter().next()
+    }
+
+    fn read_small_utf8(fs: &K32Fs, path: &str) -> Option<String> {
+        let w = wide_nul(path);
+        let h = unsafe {
+            (fs.create_file_w)(
+                w.as_ptr(),
+                GENERIC_READ,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                core::ptr::null_mut(),
+                OPEN_EXISTING,
+                FILE_ATTRIBUTE_NORMAL,
+                core::ptr::null_mut(),
+            )
+        };
+        if h.is_null() || h == INVALID_HANDLE_VALUE {
+            return None;
+        }
+        let mut out = Vec::new();
+        let mut chunk = [0u8; 4096];
+        loop {
+            let mut got = 0u32;
+            let ok = unsafe { (fs.read_file)(h, chunk.as_mut_ptr(), chunk.len() as u32, &mut got, core::ptr::null_mut()) };
+            if ok == 0 || got == 0 {
+                break;
+            }
+            if out.len() + got as usize > 256 * 1024 {
+                break;
+            }
+            out.extend_from_slice(&chunk[..got as usize]);
+        }
+        unsafe { (fs.close_handle)(h) };
+        String::from_utf8(out).ok()
+    }
+
+    fn write_utf8(fs: &K32Fs, path: &str, text: &str) -> bool {
+        let w = wide_nul(path);
+        let h = unsafe {
+            (fs.create_file_w)(
+                w.as_ptr(),
+                GENERIC_WRITE,
+                FILE_SHARE_READ,
+                core::ptr::null_mut(),
+                CREATE_ALWAYS,
+                FILE_ATTRIBUTE_NORMAL,
+                core::ptr::null_mut(),
+            )
+        };
+        if h.is_null() || h == INVALID_HANDLE_VALUE {
+            return false;
+        }
+        let bytes = text.as_bytes();
+        let mut written = 0u32;
+        let ok = unsafe {
+            (fs.write_file)(
+                h,
+                bytes.as_ptr(),
+                bytes.len() as u32,
+                &mut written,
+                core::ptr::null_mut(),
+            )
+        };
+        unsafe { (fs.close_handle)(h) };
+        ok != 0 && written as usize == bytes.len()
+    }
+
+    pub fn scan_presets() -> Vec<CbbeDiskPreset> {
+        let Some(fs) = (unsafe { resolve_fs() }) else {
+            return Vec::new();
+        };
+        let mut found: Vec<CbbeDiskPreset> = Vec::new();
+        for root in resolve_body_studio_roots(&fs) {
+            let pdir = format!("{root}\\presets");
+            if !dir_exists(&fs, &pdir) {
+                continue;
+            }
+            let pat = wide_nul(&format!("{pdir}\\*.json"));
+            let mut data = core::mem::MaybeUninit::<Win32FindDataW>::zeroed();
+            let h = unsafe { (fs.find_first_file_w)(pat.as_ptr(), data.as_mut_ptr()) };
+            if h.is_null() || h == INVALID_HANDLE_VALUE {
+                continue;
+            }
+            loop {
+                let d = unsafe { &*data.as_ptr() };
+                if (d.file_attributes & FILE_ATTRIBUTE_DIRECTORY) == 0 {
+                    let fname = from_wide(&d.file_name);
+                    if let Some(stem) = fname.strip_suffix(".json").or_else(|| fname.strip_suffix(".JSON")) {
+                        let slug = slugify_preset_name(stem);
+                        if !found.iter().any(|p| p.slug.eq_ignore_ascii_case(&slug)) {
+                            let full = format!("{pdir}\\{fname}");
+                            if let Some(text) = read_small_utf8(&fs, &full) {
+                                if let Some(parsed) = parse_cbbe_preset_json(&slug, &text) {
+                                    found.push(parsed);
+                                }
+                            }
+                        }
+                    }
+                }
+                if unsafe { (fs.find_next_file_w)(h, data.as_mut_ptr()) } == 0 {
+                    break;
+                }
+            }
+            unsafe { (fs.find_close)(h) };
+        }
+        // Sort custom user Wardrobe presets first, then built-in starters, alphabetically within each group.
+        found.sort_by(|a, b| {
+            b.is_custom
+                .cmp(&a.is_custom)
+                .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+        });
+        found
+    }
+
+    pub fn save_preset(preset: &CbbeDiskPreset) -> Option<String> {
+        let fs = unsafe { resolve_fs() }?;
+        let root = primary_root(&fs)?;
+        let pdir = format!("{root}\\presets");
+        ensure_dir_chain(&fs, &pdir);
+        let slug = slugify_preset_name(&preset.slug);
+        let path = format!("{pdir}\\{slug}.json");
+        let text = format_cbbe_preset_json(preset);
+        if write_utf8(&fs, &path, &text) {
+            viper::log!("sliders: synced CBBE preset '{}' -> {}", preset.name, path);
+            Some(path)
+        } else {
+            None
+        }
+    }
+
+    pub fn sync_assignment(slot: usize, slug: &str) -> bool {
+        let Some(fs) = (unsafe { resolve_fs() }) else {
+            return false;
+        };
+        let Some(root) = primary_root(&fs) else {
+            return false;
+        };
+        ensure_dir_chain(&fs, &root);
+        let path = format!("{root}\\assignments.json");
+        let existing = read_small_utf8(&fs, &path);
+        let char_key = if slot == 0 { "jason" } else { "lucia" };
+        let updated = update_assignments_json(existing.as_deref(), char_key, slug);
+        write_utf8(&fs, &path, &updated)
+    }
+}
+
+#[cfg(not(all(not(test), target_os = "windows", target_arch = "x86_64")))]
+mod cbbe_disk {
+    use super::*;
+    pub fn scan_presets() -> Vec<CbbeDiskPreset> {
+        Vec::new()
+    }
+    pub fn save_preset(_preset: &CbbeDiskPreset) -> Option<String> {
+        None
+    }
+    pub fn sync_assignment(_slot: usize, _slug: &str) -> bool {
+        false
+    }
+}
+
+pub fn scan_cbbe_presets_from_disk() -> Vec<CbbeDiskPreset> {
+    cbbe_disk::scan_presets()
+}
+
+pub fn save_cbbe_preset_to_disk(preset: &CbbeDiskPreset) -> Option<String> {
+    cbbe_disk::save_preset(preset)
+}
+
+pub fn sync_cbbe_assignment_to_disk(slot: usize, slug: &str) -> bool {
+    cbbe_disk::sync_assignment(slot, slug)
 }
 
 /// Persistent store for Body Sliders, CBBE compatibility, Native Wardrobe, Anchor Accessory,
@@ -1050,6 +1943,8 @@ pub struct SliderStore {
     pub toml_height: [Option<f32>; 2],
     pub toml_head_scale: [Option<f32>; 2],
     pub toml_breast_jiggle: [Option<f32>; 2],
+    /// Live-synced CBBE / VI Body Studio presets loaded from `mods\body_studio\presets\*.json`.
+    pub cbbe_presets: Vec<CbbeDiskPreset>,
     pub loaded: bool,
 }
 
@@ -1079,6 +1974,7 @@ impl Default for SliderStore {
             toml_height: [None, None],
             toml_head_scale: [None, None],
             toml_breast_jiggle: [None, None],
+            cbbe_presets: Vec::new(),
             loaded: false,
         }
     }
@@ -1145,11 +2041,18 @@ impl SliderStore {
                 toml_breast_jiggle[0].map(crate::height::clamp_jiggle),
                 toml_breast_jiggle[1].map(crate::height::clamp_jiggle),
             ],
+            cbbe_presets: scan_cbbe_presets_from_disk(),
             loaded: false,
         };
         crate::height::set_yield_in_intimacy(store.yield_scale_in_intimacy);
         crate::height::set_auto_align_config(store.auto_align_intimacy, store.align_contact_mode);
         store
+    }
+
+    /// Re-scans `mods\body_studio\presets\*.json` live from disk so any custom preset saved inside
+    /// Safehouse Wardrobe `BODY STUDIO` immediately appears in Appearance Menu's preset list.
+    pub fn refresh_cbbe_presets(&mut self) {
+        self.cbbe_presets = scan_cbbe_presets_from_disk();
     }
 
     /// True if Appearance Menu should yield body morphs & CBBE base meshes to an external mod.
@@ -2303,5 +3206,82 @@ mod tests {
         assert!(!loaded.leads[1].jiggle_mirror_all);
         assert!((loaded.leads[1].jiggle_zone(crate::height::JiggleZone::Butt) - 2.25).abs() < 0.01);
         assert!((loaded.leads[1].jiggle_zone(crate::height::JiggleZone::Thighs) - 1.50).abs() < 0.01);
+    }
+
+    #[test]
+    fn cbbe_json_preset_parses_real_vicbbe_schema_and_round_trips() {
+        let real_vicbbe = r#"{
+  "schema_version": 1,
+  "name": "Lucia Preset 1",
+  "author": "Custom (In-Game)",
+  "gender": "female",
+  "description": "Custom body preset created in-game for Lucia.",
+  "uncapped": true,
+  "normal_tier": "auto",
+  "morphs": {
+    "gcbreastheight": 0.25,
+    "gcbreasts": 1.1,
+    "gcbreastspacing": -0.25,
+    "gcbutt": 0.1,
+    "gccleavage": 0.7,
+    "gchipwidth": 1.0,
+    "gcmusclebutt": 1.0,
+    "gcweightbelly": -0.4
+  },
+  "bones": {
+    "penis_length": 1.0,
+    "breast_bone_scale": 1.03
+  }
+}"#;
+        let parsed = parse_cbbe_preset_json("lucia_preset_1", real_vicbbe).expect("must parse real VICBBE JSON");
+        assert_eq!(parsed.slug, "lucia_preset_1");
+        assert_eq!(parsed.name, "Lucia Preset 1");
+        assert_eq!(parsed.gender, PresetGender::Female);
+        assert!(parsed.uncapped);
+        assert!(parsed.is_custom, "Custom (In-Game) presets must be flagged as custom");
+        assert!(parsed.compatible_with_slot(false));
+        assert!(!parsed.compatible_with_slot(true));
+        assert!((parsed.values["gcbreasts"] - 1.1).abs() < 1e-4);
+        assert!((parsed.values["gcweightbelly"] + 0.4).abs() < 1e-4);
+
+        // Round-trip through our VICBBE serializer!
+        let serialized = format_cbbe_preset_json(&parsed);
+        assert!(serialized.contains("\"schema_version\": 1"));
+        assert!(serialized.contains("\"bones\": {"));
+        let reparsed = parse_cbbe_preset_json(&parsed.slug, &serialized).expect("round-trip must parse");
+        assert_eq!(reparsed.name, parsed.name);
+        assert_eq!(reparsed.gender, parsed.gender);
+        assert_eq!(reparsed.uncapped, parsed.uncapped);
+        assert_eq!(reparsed.values.len(), parsed.values.len());
+        for (k, v) in &parsed.values {
+            assert!((reparsed.values[k] - v).abs() < 1e-3, "mismatch on {k}");
+        }
+
+        // Next custom preset numbering skips existing slug cleanly.
+        let (slug2, name2) = next_custom_cbbe_preset_name(false, &[parsed]);
+        assert_eq!(slug2, "lucia_preset_2");
+        assert_eq!(name2, "Lucia Preset 2");
+    }
+
+    #[test]
+    fn cbbe_assignments_json_update_preserves_other_characters_and_bumps_revision() {
+        let initial = r#"{
+  "schema_version": 1,
+  "enabled": true,
+  "apply_to_npcs": true,
+  "revision": 7,
+  "characters": {
+    "jason": "jason_shredded_athletic",
+    "lucia": "cbbe_curvy_hourglass",
+    "mandy": "bombshell_voluptuous",
+    "vicky": "vicky_custom"
+  }
+}"#;
+        let updated = update_assignments_json(Some(initial), "lucia", "lucia_preset_1");
+        assert!(updated.contains("\"revision\": 8"), "revision must increment: {updated}");
+        assert!(updated.contains("\"lucia\": \"lucia_preset_1\""));
+        assert!(updated.contains("\"jason\": \"jason_shredded_athletic\""));
+        assert!(updated.contains("\"mandy\": \"bombshell_voluptuous\""));
+        assert!(updated.contains("\"vicky\": \"vicky_custom\""));
     }
 }

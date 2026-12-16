@@ -415,6 +415,7 @@ impl MenuHandler for SharedMenu {
             let returning_to_main = menu.page().is_some_and(|p| p.id == MAIN);
             w.screen.hide(g);
             studio_mouse::set_active(false);
+            camera::set_trigger_zoom_suppressed(false);
             w.studio_drag.clear();
             w.studio_scrub.reset();
             if w.opened_on_phone {
@@ -452,6 +453,7 @@ impl MenuHandler for SharedMenu {
         let mut w = self.0.borrow_mut();
         w.flush_sliders_if_due(g);
         w.tick_studio_interaction(g, menu);
+        w.camera.tick_if_fallback(g);
     }
 
     fn closed(&mut self, g: &Game<'_>) {
@@ -459,6 +461,7 @@ impl MenuHandler for SharedMenu {
         w.flush_sliders_now(g);
         w.menu_open = false;
         studio_mouse::set_active(false);
+        camera::set_trigger_zoom_suppressed(false);
         w.studio_drag.clear();
         w.studio_scrub.reset();
         w.screen.hide(g);
@@ -904,6 +907,15 @@ struct Preset {
 /// How long Test pieces waits for the copies of the models to load.
 const TEST_COPY_MS: u64 = 15_000;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum SliderPresetRow {
+    SaveCurrent,
+    Disk(usize),
+    Starter(usize),
+}
+
+const SLIDER_PRESET_SAVE_LABEL: &str = "Save current sliders as CBBE Preset";
+
 #[derive(Default)]
 struct Wardrobe {
     this: Weak<RefCell<Wardrobe>>,
@@ -1112,6 +1124,8 @@ struct Wardrobe {
     face_cat: face_sculpt::FaceCategory,
     /// Ordered channel indices currently shown inside `FACE_SCULPT_CAT`.
     face_channels: Vec<usize>,
+    /// Ordered merged preset rows currently shown inside `SLIDER_PRESETS` (custom CBBE disk + starters).
+    slider_preset_rows: Vec<SliderPresetRow>,
     /// Active mouse slider-drag session state for the wide Studio UI.
     studio_drag: studio_ui::SliderDrag,
     /// Smooth progressive controller/keyboard hold-to-scrub accelerator.
@@ -5891,20 +5905,58 @@ impl Wardrobe {
         page(BODY_SLIDERS, &format!("Body sliders: {who}"), rows)
     }
 
-    fn slider_presets_page(&self, g: &Game<'_>) -> Page {
+    fn slider_presets_page(&mut self, g: &Game<'_>) -> Page {
+        // Live-refresh `<runtime_root>\mods\body_studio\presets\*.json` on every open so custom
+        // presets saved inside Safehouse Wardrobe `BODY STUDIO` appear immediately!
+        self.sliders.refresh_cbbe_presets();
         let slot = self.slider_slot(g);
-        let active = &self.sliders.leads[slot].active_preset;
-        let rows: Vec<Row> = sliders::STARTER_PRESETS
-            .iter()
-            .map(|p| {
-                let mut r = Row::action(p.name).description(p.description);
-                if active == p.name {
-                    r = r.detail("Active");
-                }
-                r
-            })
-            .collect();
-        page(SLIDER_PRESETS, "Body slider presets", rows)
+        let is_male = slot == 0;
+        let who = if is_male { "Jason" } else { "Lucia" };
+        let active = self.sliders.leads[slot].active_preset.clone();
+
+        let mut rows: Vec<Row> = Vec::new();
+        let mut map: Vec<SliderPresetRow> = Vec::new();
+
+        rows.push(
+            Row::action(SLIDER_PRESET_SAVE_LABEL)
+                .detail(who)
+                .description("Saves your current body sliders as a new VICBBE .json preset inside mods\\body_studio\\presets\\ so it syncs with Safehouse Wardrobe too."),
+        );
+        map.push(SliderPresetRow::SaveCurrent);
+
+        let mut seen_slugs: BTreeSet<String> = BTreeSet::new();
+        for (idx, p) in self.sliders.cbbe_presets.iter().enumerate() {
+            if !p.compatible_with_slot(is_male) {
+                continue;
+            }
+            seen_slugs.insert(p.slug.clone());
+            let mut r = Row::action(&p.name).description(&p.description);
+            let is_active = active.eq_ignore_ascii_case(&p.name) || active.eq_ignore_ascii_case(&p.slug);
+            let tag = if p.is_custom { "CBBE Custom" } else { "CBBE" };
+            if is_active {
+                r = r.detail(format!("Active ({tag})"));
+            } else {
+                r = r.detail(tag);
+            }
+            rows.push(r);
+            map.push(SliderPresetRow::Disk(idx));
+        }
+
+        for (idx, p) in sliders::STARTER_PRESETS.iter().enumerate() {
+            let slug = sliders::slugify_preset_name(p.id);
+            if seen_slugs.contains(&slug) {
+                continue;
+            }
+            let mut r = Row::action(p.name).description(p.description);
+            if active == p.name {
+                r = r.detail("Active");
+            }
+            rows.push(r);
+            map.push(SliderPresetRow::Starter(idx));
+        }
+
+        self.slider_preset_rows = map;
+        page(SLIDER_PRESETS, &format!("Body slider presets ({who})"), rows)
     }
 
     fn slider_cat_page(&mut self, g: &Game<'_>, cat: sliders::SliderCategory) -> Page {
@@ -5929,7 +5981,7 @@ impl Wardrobe {
                 Row::action(ch.label)
                     .detail(format!("< {val:+.2} >"))
                     .description(format!(
-                        "Range {lo:+.1} to {hi:+.1}. Left/Right or drag bar to scrub; Shift/LT fine, Ctrl/RT fast, R-Click/X reset."
+                        "Range {lo:+.1} to {hi:+.1}. D-Pad tap: ±1, hold: scroll, drag bar; LT/Shift fine, RT/Ctrl fast, LB/RB zoom, R-Click/X reset."
                     ))
             })
             .collect();
@@ -5963,22 +6015,79 @@ impl Wardrobe {
     }
 
     fn slider_presets_event(&mut self, g: &Game<'_>, menu: &mut Menu, row: usize) -> Result<()> {
-        let Some(preset) = sliders::STARTER_PRESETS.get(row) else { return Ok(()) };
+        let Some(entry) = self.slider_preset_rows.get(row).cloned() else { return Ok(()) };
         let slot = self.slider_slot(g);
-        if preset.uncapped {
-            self.sliders.uncapped = true;
-        }
-        self.sliders.leads[slot].apply_starter(preset);
-        self.sliders.sync_atomics();
-        self.write_sliders(g);
-        let (e_ok, r_ok) = self.apply_sliders_now(g, slot);
-        if self.sliders.cbbe_yielding() {
-            say(g, "Saved preset (CBBE compat is yielding — switch to Off to apply via AM)");
-        } else if e_ok || r_ok {
-            say(g, &format!("Applied body preset: {}", preset.name));
-        } else {
-            let who = if slot == 0 { "Jason" } else { "Lucia" };
-            say(g, &format!("Saved body preset for {who}: {}", preset.name));
+        let is_male = slot == 0;
+        let who = if is_male { "Jason" } else { "Lucia" };
+
+        match entry {
+            SliderPresetRow::SaveCurrent => {
+                self.sliders.refresh_cbbe_presets();
+                let (slug, name) = sliders::next_custom_cbbe_preset_name(is_male, &self.sliders.cbbe_presets);
+                let preset = sliders::CbbeDiskPreset {
+                    slug: slug.clone(),
+                    name: name.clone(),
+                    author: String::from("Custom (Appearance Menu)"),
+                    description: format!("Custom body preset saved in Appearance Menu for {who}."),
+                    gender: if is_male { sliders::PresetGender::Male } else { sliders::PresetGender::Female },
+                    uncapped: self.sliders.uncapped,
+                    normal_tier: String::from("auto"),
+                    values: self.sliders.leads[slot].values.clone(),
+                    is_custom: true,
+                };
+                if sliders::save_cbbe_preset_to_disk(&preset).is_some() {
+                    self.sliders.leads[slot].active_preset = name.clone();
+                    let _ = sliders::sync_cbbe_assignment_to_disk(slot, &slug);
+                    self.write_sliders(g);
+                    say(g, &format!("Saved CBBE preset: {name} (synced to Wardrobe)"));
+                } else {
+                    say(g, "Could not write CBBE preset to mods\\body_studio\\presets\\");
+                }
+            }
+            SliderPresetRow::Disk(idx) => {
+                let Some(preset) = self.sliders.cbbe_presets.get(idx).cloned() else { return Ok(()) };
+                if preset.uncapped {
+                    self.sliders.uncapped = true;
+                }
+                self.sliders.leads[slot].apply_disk_preset(&preset);
+                self.sliders.sync_atomics();
+                self.write_sliders(g);
+                let synced_vi_body = sliders::sync_cbbe_assignment_to_disk(slot, &preset.slug);
+                let (e_ok, r_ok) = self.apply_sliders_now(g, slot);
+                if self.sliders.cbbe_yielding() {
+                    if synced_vi_body {
+                        say(g, &format!("Synced CBBE preset to Body Studio: {}", preset.name));
+                    } else {
+                        say(g, "Saved preset (CBBE compat is yielding — switch to Off to apply via AM)");
+                    }
+                } else if e_ok || r_ok {
+                    say(g, &format!("Applied CBBE preset: {}", preset.name));
+                } else {
+                    say(g, &format!("Saved CBBE preset for {who}: {}", preset.name));
+                }
+            }
+            SliderPresetRow::Starter(idx) => {
+                let Some(preset) = sliders::STARTER_PRESETS.get(idx) else { return Ok(()) };
+                if preset.uncapped {
+                    self.sliders.uncapped = true;
+                }
+                self.sliders.leads[slot].apply_starter(preset);
+                self.sliders.sync_atomics();
+                self.write_sliders(g);
+                let (e_ok, r_ok) = self.apply_sliders_now(g, slot);
+                if self.sliders.cbbe_yielding() {
+                    let slug = sliders::slugify_preset_name(preset.id);
+                    if sliders::sync_cbbe_assignment_to_disk(slot, &slug) {
+                        say(g, &format!("Synced starter preset to Body Studio: {}", preset.name));
+                    } else {
+                        say(g, "Saved preset (CBBE compat is yielding — switch to Off to apply via AM)");
+                    }
+                } else if e_ok || r_ok {
+                    say(g, &format!("Applied body preset: {}", preset.name));
+                } else {
+                    say(g, &format!("Saved body preset for {who}: {}", preset.name));
+                }
+            }
         }
         let updated = self.slider_presets_page(g);
         if let Some(p) = menu.page_mut() {
@@ -7332,7 +7441,7 @@ impl Wardrobe {
             _ => String::from(who),
         };
         let specs = self.studio_slider_specs(g, p.id);
-        let hints = "L/R or Drag: Scrub  Shift/LT: Fine  Ctrl/RT: Fast  R-Click/X: Reset  RMB-Drag: Orbit  B: Back";
+        let hints = "D-Pad Tap: ±1 | Hold: Scroll | LT Fine / RT Fast | LB/RB Zoom | X Reset | B Back";
         studio_ui::build_view(
             &p.title,
             &sub,
@@ -7468,6 +7577,7 @@ impl Wardrobe {
     fn tick_studio_interaction(&mut self, g: &Game<'_>, menu: &mut Menu) {
         let Some(page_id) = menu.page().map(|p| p.id) else {
             studio_mouse::set_active(false);
+            camera::set_trigger_zoom_suppressed(false);
             self.studio_drag.clear();
             self.studio_scrub.reset();
             return;
@@ -7475,20 +7585,32 @@ impl Wardrobe {
         let is_slider_pg = studio_slider_page(page_id);
         let is_shop = page_id == SHOP && self.shop.is_some();
         if !self.screen.is_shown() && !is_slider_pg {
+            camera::set_trigger_zoom_suppressed(false);
             return;
         }
 
         let now_ms = g.now_ms();
-        let pad = viper_rt::pad::read_game_pad(now_ms);
+        let pad = camera::read_unified_pad(now_ms, false);
         let shift_down = viper_rt::win32::async_key_down(0x10);
         let ctrl_down = viper_rt::win32::async_key_down(0x11);
-        let lt_down = pad.left_trigger > 80;
-        let rt_down = pad.right_trigger > 80;
+        let lt_down = pad.lt > 0.25;
+        let rt_down = pad.rt > 0.25;
         let fine = shift_down || lt_down;
         let fast = ctrl_down || rt_down;
 
-        // 1. Progressive controller D-Pad / keyboard Arrow hold-to-scrub & X/Del/R reset on slider pages.
-        if is_slider_pg {
+        // 1. Instant single-tap ±1 + progressive hold-to-scrub D-Pad / Arrow + X/Del/R reset on slider pages.
+        let sel = menu.page().map_or(0, |p| p.selected());
+        let on_slider_row = is_slider_pg
+            && self
+                .studio_slider_specs(g, page_id)
+                .get(sel)
+                .and_then(|o| o.as_ref())
+                .is_some();
+        // Suppress Studio Camera LT/RT zoom whenever the highlighted row is a continuous slider
+        // so LT (Fine) and RT (Fast) work purely as slider speed modifiers! (LB/RB still zoom.)
+        camera::set_trigger_zoom_suppressed(on_slider_row);
+
+        if is_slider_pg && on_slider_row {
             let left_held = (pad.buttons & viper_rt::pad::BTN_DPAD_LEFT != 0)
                 || viper_rt::win32::async_key_down(0x25);
             let right_held = (pad.buttons & viper_rt::pad::BTN_DPAD_RIGHT != 0)
@@ -7501,7 +7623,6 @@ impl Wardrobe {
             let scrub = self.studio_scrub.tick(dir, now_ms, fine, fast);
             if scrub.abs() > 1e-4 {
                 studio_mouse::hide_cursor();
-                let sel = menu.page().map_or(0, |p| p.selected());
                 let _ = self.step_studio_slider(g, menu, page_id, sel, scrub, true);
             }
 
@@ -7509,7 +7630,6 @@ impl Wardrobe {
                 || viper_rt::win32::async_key_down(0x2E) // VK_DELETE
                 || viper_rt::win32::async_key_down(0x52); // VK_R
             if reset_down && !self.studio_reset_was_down {
-                let sel = menu.page().map_or(0, |p| p.selected());
                 let _ = self.reset_studio_slider(g, menu, page_id, sel);
             }
             self.studio_reset_was_down = reset_down;
@@ -9019,19 +9139,22 @@ impl MenuHandler for Wardrobe {
             }
             Event::Side { page, right } if studio_slider_page(page) => {
                 let now_ms = g.now_ms();
-                let pad = viper_rt::pad::read_game_pad(now_ms);
-                let fine = viper_rt::win32::async_key_down(0x10) || pad.left_trigger > 80;
-                let fast = viper_rt::win32::async_key_down(0x11) || pad.right_trigger > 80;
-                let mag = if fine {
-                    0.20
-                } else if fast {
-                    3.00
-                } else {
-                    1.00
-                };
-                let step_mult = if right { mag } else { -mag };
-                let sel = menu.page().map_or(0, |p| p.selected());
-                let _ = self.step_studio_slider(g, menu, page, sel, step_mult, true);
+                // Skip if `tick_studio_interaction`'s `ScrubAccel` already emitted the rising-edge ±1 step!
+                if !self.studio_scrub.recently_stepped_edge(now_ms) {
+                    let pad = camera::read_unified_pad(now_ms, false);
+                    let fine = viper_rt::win32::async_key_down(0x10) || pad.lt > 0.25;
+                    let fast = viper_rt::win32::async_key_down(0x11) || pad.rt > 0.25;
+                    let mag = if fine {
+                        0.20
+                    } else if fast {
+                        3.00
+                    } else {
+                        1.00
+                    };
+                    let step_mult = if right { mag } else { -mag };
+                    let sel = menu.page().map_or(0, |p| p.selected());
+                    let _ = self.step_studio_slider(g, menu, page, sel, step_mult, true);
+                }
             }
             Event::Selected { page: at, row } if (CUSTOM..CUSTOM_END).contains(&at) => {
                 self.custom_event(g, menu, (at - CUSTOM) as usize, row)?;

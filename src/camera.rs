@@ -90,6 +90,19 @@ pub fn cubic_stick(v: f32) -> f32 {
     0.35 * c + 0.65 * c * c * c
 }
 
+/// Lock-free flag: when `true` (user is on a continuous slider row), `LT`/`RT` act purely as
+/// slider Fine/Fast speed modifiers and NEVER zoom the Studio Camera (`LB`/`RB` zoom instead!).
+static TRIGGER_ZOOM_SUPPRESSED: AtomicBool = AtomicBool::new(false);
+
+pub fn set_trigger_zoom_suppressed(suppressed: bool) {
+    TRIGGER_ZOOM_SUPPRESSED.store(suppressed, Ordering::Release);
+}
+
+#[inline]
+pub fn is_trigger_zoom_suppressed() -> bool {
+    TRIGGER_ZOOM_SUPPRESSED.load(Ordering::Acquire)
+}
+
 /// Lock-free mouse orbit/pan/zoom delta accumulators fed by Studio UI WndProc when dragging
 /// outside the left panel (in milliradians / millimeters / permille so atomics stay integer-safe).
 static MOUSE_ORBIT_MRAD: AtomicU32 = AtomicU32::new(0);
@@ -189,7 +202,22 @@ pub fn focus(place: &str) -> Focus {
     FOCUS.iter().find(|f| place == f.0 || place.strip_prefix(f.0).is_some_and(|r| r.starts_with(" / "))).map_or(WHOLE, |f| f.1)
 }
 
-/// Raw controller analog axes used to control the camera (works for both Xbox & DualSense).
+/// Raw controller analog axes + buttons used for Studio Camera and slider scrubbing
+/// (works uniformly across Xbox XInput, DualSense GameInput, and GTA VI `PAD_DEVICES`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct UnifiedPad {
+    /// Combined `XINPUT_GAMEPAD_*` button bitmask (`BTN_DPAD_LEFT/RIGHT`, `BTN_LB/RB`, `BTN_X`, etc.).
+    pub buttons: u16,
+    /// Right stick X (`-1.0` left .. `+1.0` right).
+    pub rx: f32,
+    /// Right stick Y (`-1.0` down .. `+1.0` up).
+    pub ry: f32,
+    /// Left trigger (`LT` / `L2`, `0.0..=1.0`).
+    pub lt: f32,
+    /// Right trigger (`RT` / `R2`, `0.0..=1.0`).
+    pub rt: f32,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct PadAxes {
     /// Right stick X (`-1.0` left .. `+1.0` right).
@@ -200,6 +228,24 @@ struct PadAxes {
     lt: f32,
     /// Right trigger (`RT` / `R2`, `0.0..=1.0`): zoom in.
     rt: f32,
+    /// `LB` / `L1` shoulder button held (alternate zoom out when `LT`/`RT` are slider modifiers).
+    lb: bool,
+    /// `RB` / `R1` shoulder button held (alternate zoom in when `LT`/`RT` are slider modifiers).
+    rb: bool,
+}
+
+impl From<UnifiedPad> for PadAxes {
+    #[inline]
+    fn from(p: UnifiedPad) -> Self {
+        Self {
+            rx: p.rx,
+            ry: p.ry,
+            lt: p.lt,
+            rt: p.rt,
+            lb: (p.buttons & viper_rt::pad::BTN_LB) != 0,
+            rb: (p.buttons & viper_rt::pad::BTN_RB) != 0,
+        }
+    }
 }
 
 /// Combined camera control input for one tick (after deadzones & clamping to `[-1, 1]`).
@@ -247,7 +293,7 @@ impl Rig {
         mouse: (f32, f32, f32),
         dt: f32,
     ) -> [f32; 3] {
-        let dt = dt.clamp(0.001, 0.05);
+        let dt = dt.clamp(0.0005, 0.05);
         let zoom_base = if self.zoom <= 0.0 { 1.0 } else { self.zoom };
         let zoom_mul = (1.0 + input.zoom.clamp(-1.0, 1.0) * ZOOM_SPEED * dt + mouse.2).clamp(0.5, 1.5);
         self.zoom = (zoom_base * zoom_mul).clamp(MIN_ZOOM, MAX_ZOOM);
@@ -318,6 +364,9 @@ struct State {
     shown: u64,
     /// Last monotonic QPC timestamp (microseconds) for silky 60-240 Hz `dt`.
     last_us: u64,
+    /// Focus generation counter bumped whenever `focus` / `target` changes so `render_hook`
+    /// transitions smoothly on focus changes and resets cleanly on open/close.
+    focus_gen: u32,
     running: bool,
 }
 
@@ -339,6 +388,7 @@ impl Shared {
         if s.focus != Some(focus) {
             s.rig.reset_for(focus);
             s.focus = Some(focus);
+            s.focus_gen = s.focus_gen.wrapping_add(1).max(1);
         }
         s.on = true;
         if s.running {
@@ -360,6 +410,18 @@ impl Shared {
         });
     }
 
+    /// Opportunistically advances the camera from `SharedMenu::tick` when `S_CAM_FINAL_SET`
+    /// render-frame hook is unavailable, keeping script-camera fallback responsive.
+    pub fn tick_if_fallback(&self, g: &Game<'_>) {
+        if render_hook::is_installed() {
+            return;
+        }
+        let Ok(mut s) = self.0.try_borrow_mut() else { return };
+        if s.on {
+            let _ = s.tick(g);
+        }
+    }
+
     /// Whom to look at (`None`: the player).
     pub fn aim(&self, target: Option<ScriptHandle>) {
         let Ok(mut s) = self.0.try_borrow_mut() else { return };
@@ -367,6 +429,7 @@ impl Shared {
             s.target = target;
             s.rig.at = None;
             s.front = None;
+            s.focus_gen = s.focus_gen.wrapping_add(1).max(1);
         }
     }
 
@@ -376,6 +439,7 @@ impl Shared {
         s.focus = None;
         s.rig.at = None;
         s.front = None;
+        set_trigger_zoom_suppressed(false);
         render_hook::set_inactive();
         s.let_go(g);
         let Some(old) = s.cam.take() else { return };
@@ -437,11 +501,26 @@ fn combine_pad_axes(a: PadAxes, b: PadAxes) -> PadAxes {
         ry: stronger_f32(a.ry, b.ry),
         lt: a.lt.max(b.lt),
         rt: a.rt.max(b.rt),
+        lb: a.lb || b.lb,
+        rb: a.rb || b.rb,
+    }
+}
+
+fn combine_unified_pad(a: UnifiedPad, b: UnifiedPad) -> UnifiedPad {
+    UnifiedPad {
+        buttons: a.buttons | b.buttons,
+        rx: stronger_f32(a.rx, b.rx),
+        ry: stronger_f32(a.ry, b.ry),
+        lt: a.lt.max(b.lt),
+        rt: a.rt.max(b.rt),
     }
 }
 
 /// Combines keyboard keys and raw controller axes into camera movement input.
-fn combine_input(table: &KeyTable, pad: PadAxes) -> CameraInput {
+///
+/// When `trigger_zoom_suppressed` is `true` (active slider row), `LT`/`RT` are reserved exclusively
+/// as slider Fine/Fast speed modifiers and do NOT zoom the camera; `LB`/`RB` zoom out/in instead!
+fn combine_input_with_opts(table: &KeyTable, pad: PadAxes, trigger_zoom_suppressed: bool) -> CameraInput {
     let key = |a: Key, b: Key| f32::from(u8::from(table.is_down(b))) - f32::from(u8::from(table.is_down(a)));
     let shift = table.is_down(Key::Shift);
     let kb_orbit = key(Key::Insert, Key::Delete);
@@ -450,10 +529,17 @@ fn combine_input(table: &KeyTable, pad: PadAxes) -> CameraInput {
 
     let pad_orbit = cubic_stick(apply_deadzone(pad.rx, STICK_DEAD_ZONE));
     let pad_height = cubic_stick(apply_deadzone(pad.ry, STICK_DEAD_ZONE));
-    let pad_lt = apply_trigger_deadzone(pad.lt, TRIGGER_DEAD_ZONE);
-    let pad_rt = apply_trigger_deadzone(pad.rt, TRIGGER_DEAD_ZONE);
-    // LT/L2 zooms out (+), RT/R2 zooms in (-).
-    let pad_zoom = pad_lt - pad_rt;
+    let pad_zoom = if trigger_zoom_suppressed {
+        // Reserve LT/RT exclusively for slider Fine/Fast speed modifiers; allow LB/RB to zoom!
+        let lb = if pad.lb { 0.75 } else { 0.0 };
+        let rb = if pad.rb { 0.75 } else { 0.0 };
+        lb - rb
+    } else {
+        let pad_lt = apply_trigger_deadzone(pad.lt, TRIGGER_DEAD_ZONE);
+        let pad_rt = apply_trigger_deadzone(pad.rt, TRIGGER_DEAD_ZONE);
+        // LT/L2 zooms out (+), RT/R2 zooms in (-).
+        pad_lt - pad_rt
+    };
 
     CameraInput {
         orbit: (kb_orbit + pad_orbit).clamp(-1.0, 1.0),
@@ -462,22 +548,29 @@ fn combine_input(table: &KeyTable, pad: PadAxes) -> CameraInput {
     }
 }
 
+fn combine_input(table: &KeyTable, pad: PadAxes) -> CameraInput {
+    combine_input_with_opts(table, pad, false)
+}
+
 /// Whether any keyboard key is physically held down (used to ignore LARP's keyboard stand-in pad).
 fn keyboard_busy(table: &KeyTable) -> bool {
     (0x08u8..=0xFE).any(|vk| table.vk_down(vk))
 }
 
-/// Reads Right Stick and LT/RT from the game's own pad devices (`PAD_DEVICES`), which carry
-/// whatever controller the runtime feeds the game — including native DualSense and Xbox pads —
-/// even while an open mod menu disables game control actions.
+/// Reads Right Stick, LT/RT, and buttons (`LB`/`RB`/`DPAD`/`X`) from the game's own pad devices
+/// (`PAD_DEVICES`), which carry whatever controller the runtime feeds the game — including native
+/// DualSense and Xbox pads — even while an open mod menu disables game control actions.
 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
-fn read_game_device_axes() -> PadAxes {
+fn read_game_device_unified() -> UnifiedPad {
     use viper_rt::layout::game as g;
     if !viper_rt::link::is_linked() {
-        return PadAxes::default();
+        return UnifiedPad::default();
     }
     let vtable = viper_rt::link::game_addr(g::PAD_DEVICE_VTABLE);
-    let mut out = PadAxes::default();
+    let mut out = UnifiedPad::default();
+    if let Some(dev_pad) = viper_rt::pad::read_game_devices() {
+        out.buttons |= dev_pad.buttons;
+    }
     for i in 0..g::PAD_DEVICE_COUNT {
         let dev = viper_rt::link::game_addr(g::PAD_DEVICES) + i * g::PAD_DEVICE_STRIDE;
         // SAFETY: static pad-device array of the linked game image; verified by vtable match.
@@ -494,22 +587,65 @@ fn read_game_device_axes() -> PadAxes {
             let rx = finite_unit(rd((dev + g::PAD_DEVICE_STICKS + 8) as *const f32));
             // The game negates stick Y when writing PAD_DEVICE_STICKS (`0x007A_44EB..0x007A_450A`).
             let ry = finite_unit(-rd((dev + g::PAD_DEVICE_STICKS + 12) as *const f32));
-            out = combine_pad_axes(out, PadAxes { rx, ry, lt, rt });
+            out = combine_unified_pad(out, UnifiedPad { buttons: 0, rx, ry, lt, rt });
         }
     }
     out
 }
 
 #[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
-fn read_game_device_axes() -> PadAxes {
-    PadAxes::default()
+fn read_game_device_unified() -> UnifiedPad {
+    UnifiedPad::default()
 }
 
-/// Reads Right Stick and LT/RT from every available controller source:
-/// XInput (Xbox pads), GameInput (Xbox / DualSense / scripted pads), and the game's own
-/// `PAD_DEVICES` (works under LARP/Vodka/Darner even when XInput & GameInputCreate are absent).
-fn read_pad_axes(keyboard_busy: bool) -> PadAxes {
-    let mut out = PadAxes::default();
+/// Unified controller reader merging XInput, VIper bus buttons, GameInput, and GTA VI `PAD_DEVICES`.
+/// Works identically across Xbox, DualSense, GameInput, and LARP/VODKA/Darner pads for both Studio
+/// Camera and slider D-Pad/LT/RT controls.
+pub fn read_unified_pad(now_ms: u64, keyboard_busy: bool) -> UnifiedPad {
+    let mut out = UnifiedPad::default();
+    let gp_state = viper_rt::pad::read_game_pad(now_ms);
+    out.buttons |= gp_state.buttons;
+    out.lt = out.lt.max(f32::from(gp_state.left_trigger) / 255.0);
+    out.rt = out.rt.max(f32::from(gp_state.right_trigger) / 255.0);
+    if viper_rt::win32::focused_window().is_some() {
+        for user_index in 0..4u32 {
+            if let Some(st) = viper_rt::win32::xinput_get_state(user_index) {
+                let gp = st.gamepad;
+                let pad = UnifiedPad {
+                    buttons: gp.buttons,
+                    rx: finite_unit(f32::from(gp.thumb_rx) / 32767.0),
+                    ry: finite_unit(f32::from(gp.thumb_ry) / 32767.0),
+                    lt: finite_trigger(f32::from(gp.left_trigger) / 255.0),
+                    rt: finite_trigger(f32::from(gp.right_trigger) / 255.0),
+                };
+                out = combine_unified_pad(out, pad);
+            }
+        }
+    }
+    if !keyboard_busy {
+        if let Some(gi) = viper_rt::pad::read_gameinput() {
+            let pad = UnifiedPad {
+                buttons: viper_rt::pad::gameinput_to_xinput(gi.buttons),
+                rx: finite_unit(gi.right_x),
+                ry: finite_unit(gi.right_y),
+                lt: finite_trigger(gi.left_trigger),
+                rt: finite_trigger(gi.right_trigger),
+            };
+            out = combine_unified_pad(out, pad);
+        }
+        out = combine_unified_pad(out, read_game_device_unified());
+    }
+    out
+}
+
+/// Fast zero-stall render-thread controller read (`PAD_DEVICES` volatile + XInput fallback) so
+/// `S_CAM_FINAL_SET` (`0x05DB_2BD0`) integrates smooth 60–240 Hz camera motion on EVERY display frame.
+fn read_pad_axes_fast(keyboard_busy: bool) -> PadAxes {
+    let mut out = if !keyboard_busy {
+        PadAxes::from(read_game_device_unified())
+    } else {
+        PadAxes::default()
+    };
     if viper_rt::win32::focused_window().is_some() {
         for user_index in 0..4u32 {
             if let Some(st) = viper_rt::win32::xinput_get_state(user_index) {
@@ -519,22 +655,12 @@ fn read_pad_axes(keyboard_busy: bool) -> PadAxes {
                     ry: finite_unit(f32::from(gp.thumb_ry) / 32767.0),
                     lt: finite_trigger(f32::from(gp.left_trigger) / 255.0),
                     rt: finite_trigger(f32::from(gp.right_trigger) / 255.0),
+                    lb: (gp.buttons & viper_rt::pad::BTN_LB) != 0,
+                    rb: (gp.buttons & viper_rt::pad::BTN_RB) != 0,
                 };
                 out = combine_pad_axes(out, axes);
             }
         }
-    }
-    if !keyboard_busy {
-        if let Some(gi) = viper_rt::pad::read_gameinput() {
-            let axes = PadAxes {
-                rx: finite_unit(gi.right_x),
-                ry: finite_unit(gi.right_y),
-                lt: finite_trigger(gi.left_trigger),
-                rt: finite_trigger(gi.right_trigger),
-            };
-            out = combine_pad_axes(out, axes);
-        }
-        out = combine_pad_axes(out, read_game_device_axes());
     }
     out
 }
@@ -591,16 +717,27 @@ impl State {
         let front = *self.front.get_or_insert(heading);
         self.hold(g);
 
-        let table = keys::read_game_keyboard();
-        let pad = read_pad_axes(keyboard_busy(&table));
-        let input = combine_input(&table, pad);
-        let mouse = take_mouse_delta();
-        let at = self.rig.step_with_mouse(focus, input, mouse, dt);
-        let (from, target) = camera_pose(pos, front, at);
+        // Publish subject anchor & focus to the true 60–240 Hz `S_CAM_FINAL_SET` render hook!
+        // When `S_CAM_FINAL_SET` is hooked, ALL controller/keyboard/mouse orbit, height, and zoom
+        // integration runs directly on EVERY display frame (zero script-tick micro-stepping!), and
+        // we mirror its pose back to `cam.look_at` so game culling/streaming stays 100% aligned.
+        render_hook::publish_anchor(pos, front, focus, self.focus_gen);
 
-        // Publish smoothed pose + exact focus distance to per-render-frame `S_CAM_FINAL_SET` hook
-        // so display frames interpolate at 60–240 Hz with razor-sharp DOF focus lock!
-        render_hook::publish(from, target, at[1], FOV);
+        let (from, target) = if render_hook::is_installed() {
+            if let Some(mirrored) = render_hook::read_mirrored_pose() {
+                mirrored
+            } else {
+                let at = self.rig.at.unwrap_or([focus.0, focus.1, if focus.2 { PI } else { 0.0 }]);
+                camera_pose(pos, front, at)
+            }
+        } else {
+            let table = keys::read_game_keyboard();
+            let pad = PadAxes::from(read_unified_pad(now, keyboard_busy(&table)));
+            let input = combine_input_with_opts(&table, pad, is_trigger_zoom_suppressed());
+            let mouse = take_mouse_delta();
+            let at = self.rig.step_with_mouse(focus, input, mouse, dt);
+            camera_pose(pos, front, at)
+        };
 
         let cam = match self.cam {
             Some(c) => c,
@@ -658,21 +795,33 @@ mod render_hook {
     static HOOK_INSTALLED: AtomicBool = AtomicBool::new(false);
     static ACTIVE: AtomicBool = AtomicBool::new(false);
     static GAME_BASE: AtomicUsize = AtomicUsize::new(0);
-    static SEQ: AtomicU32 = AtomicU32::new(0);
-    static FROM_X: AtomicU32 = AtomicU32::new(0);
-    static FROM_Y: AtomicU32 = AtomicU32::new(0);
-    static FROM_Z: AtomicU32 = AtomicU32::new(0);
-    static TGT_X: AtomicU32 = AtomicU32::new(0);
-    static TGT_Y: AtomicU32 = AtomicU32::new(0);
-    static TGT_Z: AtomicU32 = AtomicU32::new(0);
-    static DIST_BITS: AtomicU32 = AtomicU32::new(0);
-    static FOV_BITS: AtomicU32 = AtomicU32::new(0);
-    static LAST_RENDER_US: AtomicU64 = AtomicU64::new(0);
 
-    static mut SMOOTH_FROM: [f32; 3] = [0.0; 3];
-    static mut SMOOTH_TGT: [f32; 3] = [0.0; 3];
-    static mut SMOOTH_DIST: f32 = 1.5;
-    static mut SMOOTH_INIT: bool = false;
+    // Seqlock: script thread -> render thread (subject anchor & focus).
+    static ANCHOR_SEQ: AtomicU32 = AtomicU32::new(0);
+    static POS_X: AtomicU32 = AtomicU32::new(0);
+    static POS_Y: AtomicU32 = AtomicU32::new(0);
+    static POS_Z: AtomicU32 = AtomicU32::new(0);
+    static FRONT_BITS: AtomicU32 = AtomicU32::new(0);
+    static FOCUS_H: AtomicU32 = AtomicU32::new(0);
+    static FOCUS_D: AtomicU32 = AtomicU32::new(0);
+    static FOCUS_BEHIND: AtomicU32 = AtomicU32::new(0);
+    static FOCUS_GEN: AtomicU32 = AtomicU32::new(0);
+
+    // Seqlock: render thread -> script thread (mirrored live camera pose for `cam.look_at`).
+    static MIRROR_SEQ: AtomicU32 = AtomicU32::new(0);
+    static MIRROR_VALID: AtomicBool = AtomicBool::new(false);
+    static MIRROR_FX: AtomicU32 = AtomicU32::new(0);
+    static MIRROR_FY: AtomicU32 = AtomicU32::new(0);
+    static MIRROR_FZ: AtomicU32 = AtomicU32::new(0);
+    static MIRROR_TX: AtomicU32 = AtomicU32::new(0);
+    static MIRROR_TY: AtomicU32 = AtomicU32::new(0);
+    static MIRROR_TZ: AtomicU32 = AtomicU32::new(0);
+
+    static LAST_RENDER_US: AtomicU64 = AtomicU64::new(0);
+    static mut RENDER_RIG: Rig = Rig { orbit: 0.0, height_offset: 0.0, zoom: 1.0, at: None };
+    static mut LAST_FOCUS_GEN: u32 = 0;
+    static mut SMOOTH_POS: [f32; 3] = [0.0; 3];
+    static mut SMOOTH_POS_INIT: bool = false;
 
     #[inline]
     fn sqrt_f32(x: f32) -> f32 {
@@ -686,23 +835,62 @@ mod render_hook {
         g
     }
 
-    pub fn publish(from: Vec3, target: Vec3, dist: f32, fov: f32) {
-        SEQ.fetch_add(1, Ordering::AcqRel);
-        FROM_X.store(from.x.to_bits(), Ordering::Relaxed);
-        FROM_Y.store(from.y.to_bits(), Ordering::Relaxed);
-        FROM_Z.store(from.z.to_bits(), Ordering::Relaxed);
-        TGT_X.store(target.x.to_bits(), Ordering::Relaxed);
-        TGT_Y.store(target.y.to_bits(), Ordering::Relaxed);
-        TGT_Z.store(target.z.to_bits(), Ordering::Relaxed);
-        DIST_BITS.store(dist.to_bits(), Ordering::Relaxed);
-        FOV_BITS.store(fov.to_bits(), Ordering::Relaxed);
-        SEQ.fetch_add(1, Ordering::Release);
+    #[inline]
+    pub fn is_installed() -> bool {
+        HOOK_INSTALLED.load(Ordering::Acquire)
+    }
+
+    pub fn publish_anchor(pos: Vec3, front: f32, focus: Focus, focus_gen: u32) {
+        ANCHOR_SEQ.fetch_add(1, Ordering::AcqRel);
+        POS_X.store(pos.x.to_bits(), Ordering::Relaxed);
+        POS_Y.store(pos.y.to_bits(), Ordering::Relaxed);
+        POS_Z.store(pos.z.to_bits(), Ordering::Relaxed);
+        FRONT_BITS.store(front.to_bits(), Ordering::Relaxed);
+        FOCUS_H.store(focus.0.to_bits(), Ordering::Relaxed);
+        FOCUS_D.store(focus.1.to_bits(), Ordering::Relaxed);
+        FOCUS_BEHIND.store(u32::from(focus.2), Ordering::Relaxed);
+        FOCUS_GEN.store(focus_gen, Ordering::Relaxed);
+        ANCHOR_SEQ.fetch_add(1, Ordering::Release);
         ACTIVE.store(true, Ordering::Release);
+    }
+
+    pub fn read_mirrored_pose() -> Option<(Vec3, Vec3)> {
+        if !MIRROR_VALID.load(Ordering::Acquire) {
+            return None;
+        }
+        let s0 = MIRROR_SEQ.load(Ordering::Acquire);
+        if (s0 & 1) != 0 {
+            return None;
+        }
+        let from = Vec3::new(
+            f32::from_bits(MIRROR_FX.load(Ordering::Relaxed)),
+            f32::from_bits(MIRROR_FY.load(Ordering::Relaxed)),
+            f32::from_bits(MIRROR_FZ.load(Ordering::Relaxed)),
+        );
+        let tgt = Vec3::new(
+            f32::from_bits(MIRROR_TX.load(Ordering::Relaxed)),
+            f32::from_bits(MIRROR_TY.load(Ordering::Relaxed)),
+            f32::from_bits(MIRROR_TZ.load(Ordering::Relaxed)),
+        );
+        if MIRROR_SEQ.load(Ordering::Acquire) != s0 {
+            return None;
+        }
+        if (from.x + from.y + from.z + tgt.x + tgt.y + tgt.z).is_finite() {
+            Some((from, tgt))
+        } else {
+            None
+        }
     }
 
     pub fn set_inactive() {
         ACTIVE.store(false, Ordering::Release);
-        unsafe { SMOOTH_INIT = false };
+        MIRROR_VALID.store(false, Ordering::Release);
+        LAST_RENDER_US.store(0, Ordering::Relaxed);
+        unsafe {
+            RENDER_RIG.at = None;
+            LAST_FOCUS_GEN = 0;
+            SMOOTH_POS_INIT = false;
+        }
     }
 
     unsafe extern "win64" fn hook_cam_final_set(src_frame: usize) {
@@ -718,61 +906,82 @@ mod render_hook {
         if !ACTIVE.load(Ordering::Acquire) {
             return;
         }
-        // Seqlock read of published Studio Camera target pose.
-        let s0 = SEQ.load(Ordering::Acquire);
+        // Seqlock read of subject anchor & focus published by script thread.
+        let s0 = ANCHOR_SEQ.load(Ordering::Acquire);
         if (s0 & 1) != 0 {
             return;
         }
-        let wf = [
-            f32::from_bits(FROM_X.load(Ordering::Relaxed)),
-            f32::from_bits(FROM_Y.load(Ordering::Relaxed)),
-            f32::from_bits(FROM_Z.load(Ordering::Relaxed)),
-        ];
-        let wt = [
-            f32::from_bits(TGT_X.load(Ordering::Relaxed)),
-            f32::from_bits(TGT_Y.load(Ordering::Relaxed)),
-            f32::from_bits(TGT_Z.load(Ordering::Relaxed)),
-        ];
-        let wd = f32::from_bits(DIST_BITS.load(Ordering::Relaxed));
-        let fov = f32::from_bits(FOV_BITS.load(Ordering::Relaxed));
-        if SEQ.load(Ordering::Acquire) != s0 {
+        let px = f32::from_bits(POS_X.load(Ordering::Relaxed));
+        let py = f32::from_bits(POS_Y.load(Ordering::Relaxed));
+        let pz = f32::from_bits(POS_Z.load(Ordering::Relaxed));
+        let front = f32::from_bits(FRONT_BITS.load(Ordering::Relaxed));
+        let focus = Focus(
+            f32::from_bits(FOCUS_H.load(Ordering::Relaxed)),
+            f32::from_bits(FOCUS_D.load(Ordering::Relaxed)),
+            FOCUS_BEHIND.load(Ordering::Relaxed) != 0,
+        );
+        let fgen = FOCUS_GEN.load(Ordering::Relaxed);
+        if ANCHOR_SEQ.load(Ordering::Acquire) != s0 {
             return;
         }
-        if !(wf[0] + wf[1] + wf[2] + wt[0] + wt[1] + wt[2] + wd + fov).is_finite()
-            || wd <= 0.1
-            || !(5.0..=90.0).contains(&fov)
-        {
+        if !(px + py + pz + front + focus.0 + focus.1).is_finite() || focus.1 <= 0.1 {
             return;
         }
 
-        // Per-display-frame exponential smoothing (60-240 Hz!) for zero micro-stutter.
+        // True per-display-frame (60-240 Hz!) QPC dt + live input + Rig exponential smoothing!
         let now_us = viper_rt::sys::now_us();
         let prev_us = LAST_RENDER_US.swap(now_us, Ordering::Relaxed);
         let gap_us = now_us.saturating_sub(prev_us);
-        let init = SMOOTH_INIT;
-        let jump_sq = if init {
-            let dx = wt[0] - SMOOTH_TGT[0];
-            let dy = wt[1] - SMOOTH_TGT[1];
-            let dz = wt[2] - SMOOTH_TGT[2];
+        let dt = if prev_us == 0 || gap_us > 250_000 {
+            1.0 / 60.0
+        } else {
+            (gap_us as f32 * 1e-6).clamp(0.0005, 0.05)
+        };
+
+        if fgen != LAST_FOCUS_GEN {
+            RENDER_RIG.reset_for(focus);
+            LAST_FOCUS_GEN = fgen;
+        }
+
+        // Smooth subject position in case the ped settles slightly during animations.
+        let jump_sq = if SMOOTH_POS_INIT {
+            let dx = px - SMOOTH_POS[0];
+            let dy = py - SMOOTH_POS[1];
+            let dz = pz - SMOOTH_POS[2];
             dx * dx + dy * dy + dz * dz
         } else {
             f32::INFINITY
         };
-        let snap = !init || gap_us > 400_000 || jump_sq > 1.5;
-        let dt = (gap_us as f32 * 1e-6).clamp(0.001, 0.05);
-        let a = if snap { 1.0 } else { exp_alpha(28.0, dt) };
-        for i in 0..3 {
-            SMOOTH_FROM[i] = if snap { wf[i] } else { SMOOTH_FROM[i] + (wf[i] - SMOOTH_FROM[i]) * a };
-            SMOOTH_TGT[i] = if snap { wt[i] } else { SMOOTH_TGT[i] + (wt[i] - SMOOTH_TGT[i]) * a };
+        if !SMOOTH_POS_INIT || gap_us > 400_000 || jump_sq > 1.5 {
+            SMOOTH_POS = [px, py, pz];
+            SMOOTH_POS_INIT = true;
+        } else {
+            let ap = exp_alpha(20.0, dt);
+            SMOOTH_POS[0] += (px - SMOOTH_POS[0]) * ap;
+            SMOOTH_POS[1] += (py - SMOOTH_POS[1]) * ap;
+            SMOOTH_POS[2] += (pz - SMOOTH_POS[2]) * ap;
         }
-        SMOOTH_DIST = if snap { wd } else { SMOOTH_DIST + (wd - SMOOTH_DIST) * a };
-        SMOOTH_INIT = true;
 
-        let f_raw = [
-            SMOOTH_TGT[0] - SMOOTH_FROM[0],
-            SMOOTH_TGT[1] - SMOOTH_FROM[1],
-            SMOOTH_TGT[2] - SMOOTH_FROM[2],
-        ];
+        let table = keys::read_game_keyboard();
+        let pad = read_pad_axes_fast(keyboard_busy(&table));
+        let input = combine_input_with_opts(&table, pad, is_trigger_zoom_suppressed());
+        let mouse = take_mouse_delta();
+        let at = RENDER_RIG.step_with_mouse(focus, input, mouse, dt);
+        let smooth_pos = Vec3::new(SMOOTH_POS[0], SMOOTH_POS[1], SMOOTH_POS[2]);
+        let (from, target) = camera_pose(smooth_pos, front, at);
+
+        // Mirror exact pose back to script thread for `cam.look_at` frustum/culling sync.
+        MIRROR_SEQ.fetch_add(1, Ordering::AcqRel);
+        MIRROR_FX.store(from.x.to_bits(), Ordering::Relaxed);
+        MIRROR_FY.store(from.y.to_bits(), Ordering::Relaxed);
+        MIRROR_FZ.store(from.z.to_bits(), Ordering::Relaxed);
+        MIRROR_TX.store(target.x.to_bits(), Ordering::Relaxed);
+        MIRROR_TY.store(target.y.to_bits(), Ordering::Relaxed);
+        MIRROR_TZ.store(target.z.to_bits(), Ordering::Relaxed);
+        MIRROR_SEQ.fetch_add(1, Ordering::Release);
+        MIRROR_VALID.store(true, Ordering::Release);
+
+        let f_raw = [target.x - from.x, target.y - from.y, target.z - from.z];
         let fl = sqrt_f32(f_raw[0] * f_raw[0] + f_raw[1] * f_raw[1] + f_raw[2] * f_raw[2]);
         if !(fl > 1e-4) {
             return;
@@ -800,10 +1009,10 @@ mod render_hook {
             m.add(4 + i).write_unaligned(fwd[i]);
             m.add(8 + i).write_unaligned(up[i]);
         }
-        m.add(12).write_unaligned(SMOOTH_FROM[0] - ox);
-        m.add(13).write_unaligned(SMOOTH_FROM[1] - oy);
-        m.add(14).write_unaligned(SMOOTH_FROM[2]);
-        m.add(20).write_unaligned(fov);
+        m.add(12).write_unaligned(from.x - ox);
+        m.add(13).write_unaligned(from.y - oy);
+        m.add(14).write_unaligned(from.z);
+        m.add(20).write_unaligned(FOV);
         m.add(21).write_unaligned(0.05);
 
         // Lock DOF focus plane cleanly onto the character & disable motion blur so close-up face
@@ -817,7 +1026,7 @@ mod render_hook {
         m.add(26).write_unaligned(90.0);
         m.add(27).write_unaligned(1.0);
         m.add(28).write_unaligned(3.5); // steady studio aperture
-        m.add(29).write_unaligned(SMOOTH_DIST.max(0.25)); // exact focus plane on subject
+        m.add(29).write_unaligned(at[1].max(0.25)); // exact focus plane on subject
         m.add(30).write_unaligned(1.0);
         m.add(31).write_unaligned(100.0);
         m.add(32).write_unaligned(300.0);
@@ -843,11 +1052,11 @@ mod render_hook {
                 None,
             )
         };
-        if res.is_ok() {
+        if matches!(res, Ok(Some(_))) {
             HOOK_INSTALLED.store(true, Ordering::Release);
-            viper::log!("camera: S_CAM_FINAL_SET (0x05DB2BD0) per-frame Studio Camera + DOF focus lock ready");
+            viper::log!("camera: S_CAM_FINAL_SET (0x05DB2BD0) true 60-240 Hz Studio Camera + DOF focus lock ready");
         } else {
-            viper::log!("camera: S_CAM_FINAL_SET skipped cleanly ({res:?}); using script camera at display rate");
+            viper::log!("camera: S_CAM_FINAL_SET skipped cleanly ({res:?}); using script camera fallback");
         }
     }
 
@@ -860,7 +1069,13 @@ mod render_hook {
 #[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
 mod render_hook {
     use super::*;
-    pub fn publish(_from: Vec3, _target: Vec3, _dist: f32, _fov: f32) {}
+    pub fn is_installed() -> bool {
+        false
+    }
+    pub fn publish_anchor(_pos: Vec3, _front: f32, _focus: Focus, _focus_gen: u32) {}
+    pub fn read_mirrored_pose() -> Option<(Vec3, Vec3)> {
+        None
+    }
     pub fn set_inactive() {}
     pub fn install() {}
     pub fn shutdown() {}
@@ -909,23 +1124,24 @@ mod tests {
 
     #[test]
     fn combine_pad_axes_picks_strongest_source_across_xbox_and_dualsense() {
-        let xinput = PadAxes { rx: 0.0, ry: 0.0, lt: 0.0, rt: 0.0 };
-        let dualsense = PadAxes { rx: -0.75, ry: 0.6, lt: 0.0, rt: 0.9 };
+        let xinput = PadAxes { rx: 0.0, ry: 0.0, lt: 0.0, rt: 0.0, lb: false, rb: false };
+        let dualsense = PadAxes { rx: -0.75, ry: 0.6, lt: 0.0, rt: 0.9, lb: false, rb: false };
         let merged = combine_pad_axes(xinput, dualsense);
         assert_eq!(merged, dualsense);
 
-        let stronger_x = PadAxes { rx: 0.85, ry: -0.2, lt: 0.5, rt: 0.1 };
+        let stronger_x = PadAxes { rx: 0.85, ry: -0.2, lt: 0.5, rt: 0.1, lb: true, rb: false };
         let merged2 = combine_pad_axes(dualsense, stronger_x);
         assert!((merged2.rx - 0.85).abs() < 1e-6);
         assert!((merged2.ry - 0.6).abs() < 1e-6);
         assert!((merged2.lt - 0.5).abs() < 1e-6);
         assert!((merged2.rt - 0.9).abs() < 1e-6);
+        assert!(merged2.lb && !merged2.rb);
     }
 
     #[test]
     fn controller_and_keyboard_inputs_map_orbit_height_and_zoom() {
         // Right stick right/up + RT (zoom in)
-        let pad = PadAxes { rx: 1.0, ry: 1.0, lt: 0.0, rt: 1.0 };
+        let pad = PadAxes { rx: 1.0, ry: 1.0, lt: 0.0, rt: 1.0, lb: false, rb: false };
         let inp = combine_input(&empty_keys(), pad);
         assert!((inp.orbit - 1.0).abs() < 1e-6);
         assert!((inp.height - 1.0).abs() < 1e-6);
@@ -934,6 +1150,37 @@ mod tests {
         // LT zooms out (positive distance delta)
         let inp_lt = combine_input(&empty_keys(), PadAxes { lt: 1.0, ..PadAxes::default() });
         assert!((inp_lt.zoom - 1.0).abs() < 1e-6);
+
+        // When trigger zoom is suppressed (on a slider row), LT & RT NEVER zoom the camera,
+        // while Right Stick still orbits/pans and LB/RB smoothly zoom out/in!
+        let sup_lt = combine_input_with_opts(
+            &empty_keys(),
+            PadAxes { rx: 0.8, lt: 1.0, rt: 0.0, ..PadAxes::default() },
+            true,
+        );
+        assert_eq!(sup_lt.zoom, 0.0, "LT must not zoom camera while suppressed on slider row");
+        assert!(sup_lt.orbit > 0.3, "Right stick orbit stays live while LT is held");
+
+        let sup_rt = combine_input_with_opts(
+            &empty_keys(),
+            PadAxes { rt: 1.0, ..PadAxes::default() },
+            true,
+        );
+        assert_eq!(sup_rt.zoom, 0.0, "RT must not zoom camera while suppressed on slider row");
+
+        let sup_lb = combine_input_with_opts(
+            &empty_keys(),
+            PadAxes { lb: true, ..PadAxes::default() },
+            true,
+        );
+        assert!(sup_lb.zoom > 0.5, "LB zooms out when trigger zoom is suppressed");
+
+        let sup_rb = combine_input_with_opts(
+            &empty_keys(),
+            PadAxes { rb: true, ..PadAxes::default() },
+            true,
+        );
+        assert!(sup_rb.zoom < -0.5, "RB zooms in when trigger zoom is suppressed");
 
         // Keyboard Home zooms in, End zooms out
         let kb_in = combine_input(&keys_with(&[Key::Home]), PadAxes::default());
@@ -1042,5 +1289,26 @@ mod tests {
         assert!((cubic_stick(1.0) - 1.0).abs() < 1e-6);
         assert!((cubic_stick(-1.0) + 1.0).abs() < 1e-6);
         assert!(cubic_stick(0.5) < 0.35 && cubic_stick(0.5) > 0.20);
+    }
+
+    #[test]
+    fn per_frame_120hz_rig_integration_is_smooth_and_monotonic() {
+        let mut rig = Rig::default();
+        rig.reset_for(WHOLE);
+        let dt = 1.0 / 120.0;
+        let mut prev_orbit = rig.step(WHOLE, CameraInput::default(), dt)[2];
+        let mut deltas = Vec::new();
+        for _ in 0..60 {
+            let at = rig.step(WHOLE, CameraInput { orbit: 0.8, ..CameraInput::default() }, dt);
+            let d = wrap(at[2] - prev_orbit);
+            assert!(d > 0.0 && d < 0.05, "expected smooth positive micro-step, got {d}");
+            deltas.push(d);
+            prev_orbit = at[2];
+        }
+        // After exponential spin-up (frames 30..60), adjacent frame deltas must stay within 5% of each other (zero staircase!).
+        for w in deltas[30..].windows(2) {
+            let ratio = (w[1] - w[0]).abs() / w[0].max(1e-5);
+            assert!(ratio < 0.05, "choppy step jump detected: {} -> {}", w[0], w[1]);
+        }
     }
 }
