@@ -9,6 +9,7 @@ extern crate alloc;
 mod about;
 mod anchor;
 mod animal;
+mod bbc_host;
 mod body_hair;
 mod camera;
 mod catalog;
@@ -57,6 +58,10 @@ viper::register!(register);
 fn register(m: &mut Mod) {
     // Before any save is loaded: saves may name custom pieces.
     guard::start();
+    // Native BBC Mods plugin host (`mods\bbc\*.dll`): loads real `bbc_mods.dll`, `vi_body.dll`,
+    // `mandy_overhaul.dll`, etc. cleanly BEFORE our own hooks probe/install (zero `xinput1_4.dll` needed!).
+    let load_bbc_plugins = m.setting_bool("load_bbc_plugins").unwrap_or(true);
+    bbc_host::install(load_bbc_plugins);
     // Settings: mods/viper_appearance_menu.toml, [keys] and [mod] (see viper_appearance_menu.ui.html).
     NOTIFY.store(m.setting_bool("notifications").unwrap_or(false), Ordering::Relaxed);
     let presets = (1..=20)
@@ -883,6 +888,12 @@ struct Wardrobe {
     /// Last live player ped handle observed by `persist_tick`, and when it became settled.
     pin_seen_who: Option<ScriptHandle>,
     pin_seen_since: u64,
+    /// Steady-state fingerprint `[player, partner]` of `(who, model, items_fp, state_sig)` so
+    /// `persist_tick` avoids redundant checks and repeated `OUTFIT_LOCK` acquisitions every 1.5 s.
+    persist_steady: [Option<(ScriptHandle, u64, u64, u64)>; 2],
+    /// Memoized `catalog::kind_of_piece_fast` hits AND misses (`0` = miss) so unindexed hashes
+    /// never re-probe the live `PIECES` table on every tick.
+    fast_kind_cache: RefCell<BTreeMap<u32, u32>>,
     /// Protagonist handle already auto-swapped to a custom NPC preset (avoids loops / fighting restore).
     pin_swapped_from: Option<ScriptHandle>,
     /// Active archetype-map redirects installed for `[Jason, Lucia]` so the game natively
@@ -1235,7 +1246,7 @@ const BODY_ROWS: Branch = &[
     (Go::HeightScale, "Height scale", "Scale character height cleanly from 0.50x to 2.00x (or restore to exact Vanilla 1.00x) with zero frame flicker — locks CPed::SetMatrix, ApplyScale, and crSkeleton::m_Parent together so body & head stay in lockstep alongside CBBE / bbc-mods."),
     (Go::HeadScale, "Head size scale", "Scale head size independently from 25% (Pinhead) to 300% (Donkey Kong Mode), or restore to Vanilla (100%). Scales SKEL_Head and all face/eye/hair descendants cleanly after CBBE / vi_body."),
     (Go::FaceSculpt, "Face sculptor", "Sculpt live FACIAL/FB face bones (jaw, chin, cheekbones, eyes, brows, lips, mouth width, face width/length) + starter presets. Works alongside CBBE / vi_body, Head Size Scale, and live facial expressions!"),
-    (Go::BreastJiggle, "Breast jiggle physics", "Tune live dynamic breast jiggle motion from 0% (Frozen/Off) to 250% (Maximum), with 100% = Vanilla. Uses EMA rest-pose tracking so static CBBE/Wardrobe breast shapes NEVER stretch while dynamic bounce scales cleanly."),
+    (Go::BreastJiggle, "Jiggle physics (All 5 Zones)", "Tune live dynamic jiggle across ALL 5 body zones (Breasts, Butt/Glutes, Thighs, Belly/Stomach, Male Genitals — 23 verified GTA VI bones) from 0% (Frozen/Off) to 250% (Maximum), with 100% = Vanilla. Uses EMA rest-pose tracking + bounded spring-mass impulse so static CBBE/Wardrobe shapes NEVER stretch."),
     (Go::SceneAlign, "Scene / intimacy alignment", "Auto-align scaled characters cleanly during bbc-mods intimacy (Pelvis / Oral / Hand contact detection) + manual X/Y/Z fine-tune (±50 cm in 2 cm steps, plus bindable align_* hotkeys)."),
     (Go::ClearBodyShapeMorphs, "Clear Body Shape morphs (for CBBE)", "Removes any old MetaPed Body Shape morph pieces (e.g. Overall override, Breast/Butt/Hip morphs from prior presets) currently worn on this character and in saved Body Only profiles so CBBE / vi_body presets never flash or fight them. Keeps all clothes, hair, face, tattoos, and piercings."),
     (Go::OwnBody, "Parts that fit", "Only the kinds of body parts this body has now, and only those made for a man or a woman, whichever you are."),
@@ -4440,11 +4451,22 @@ impl Wardrobe {
     // --- Persisted body & genital hair & anti-outfit-reset anchor accessory ------------------
 
     pub(crate) fn piece_kind_of(&self, hash: u32) -> Option<u32> {
-        self.by_hash
-            .get(&hash)
-            .map(|&k| self.pieces[k].kind_hash)
-            .or_else(|| body_hair::known_piece_kind(hash))
-            .or_else(|| catalog::kind_of_piece_fast(hash))
+        if let Some(&k) = self.by_hash.get(&hash) {
+            return Some(self.pieces[k].kind_hash);
+        }
+        if let Some(k) = body_hair::known_piece_kind(hash) {
+            return Some(k);
+        }
+        if let Some(&cached) = self.fast_kind_cache.borrow().get(&hash) {
+            return (cached != 0).then_some(cached);
+        }
+        let probed = catalog::kind_of_piece_fast(hash).unwrap_or(0);
+        let mut cache = self.fast_kind_cache.borrow_mut();
+        if cache.len() >= 2048 {
+            cache.clear();
+        }
+        cache.insert(hash, probed);
+        (probed != 0).then_some(probed)
     }
 
     /// True when we should restrict anti-reset anchor accessories to `bbc-mods`-safe kinds
@@ -4463,11 +4485,21 @@ impl Wardrobe {
         }
         let by_hash = &self.by_hash;
         let pieces = &self.pieces;
+        let fast_cache = &self.fast_kind_cache;
         self.anchors.observe(model, items, |h| {
-            by_hash
-                .get(&h)
-                .map(|&k| pieces[k].kind_hash)
-                .or_else(|| catalog::kind_of_piece_fast(h))
+            if let Some(&k) = by_hash.get(&h) {
+                return Some(pieces[k].kind_hash);
+            }
+            if let Some(&cached) = fast_cache.borrow().get(&h) {
+                return (cached != 0).then_some(cached);
+            }
+            let probed = catalog::kind_of_piece_fast(h).unwrap_or(0);
+            let mut cache = fast_cache.borrow_mut();
+            if cache.len() >= 2048 {
+                cache.clear();
+            }
+            cache.insert(h, probed);
+            (probed != 0).then_some(probed)
         });
     }
 
@@ -5906,9 +5938,22 @@ impl Wardrobe {
         let hm = height::clamp_head(head_mult);
         let jm = height::clamp_jiggle(jiggle_mult);
         height::set_slot_scales(slot, m, hm, jm);
+        let eff_zones = if self.native_jiggle_preview.is_some_and(|(s, _)| s == slot) {
+            if self.sliders.leads[slot].jiggle_mirror_all {
+                [jm; height::NUM_JIGGLE_ZONES]
+            } else {
+                let mut z = self.sliders.leads[slot].effective_jiggle_zones();
+                z[0] = jm;
+                z
+            }
+        } else {
+            self.sliders.leads[slot].effective_jiggle_zones()
+        };
+        height::set_slot_jiggle_zones(slot, eff_zones);
+        let any_jiggle_custom = eff_zones.iter().any(|&v| !height::is_vanilla_jiggle(v));
         let all_vanilla = height::is_vanilla(m)
             && height::is_vanilla_head(hm)
-            && height::is_vanilla_jiggle(jm)
+            && !any_jiggle_custom
             && !face_sculpt::is_slot_active(slot)
             && !height::has_align_offset(slot)
             && height::get_auto_align_mm(slot) == [0, 0, 0];
@@ -6531,56 +6576,135 @@ impl Wardrobe {
     fn jiggle_edit_page(&self, g: &Game<'_>) -> Page {
         let slot = self.slider_slot(g);
         let who = if slot == 0 { "Jason" } else { "Lucia" };
-        let cur = self.sliders.leads[slot].breast_jiggle();
+        let lead = &self.sliders.leads[slot];
+        let cur = lead.breast_jiggle();
+        let mirror = lead.jiggle_mirror_all;
         let val_text = height::format_jiggle_scale(cur);
         let desc = format!(
-            "Current breast jiggle physics for {who}: {val_text} (range 0% Off to 250% Maximum; 100% = Vanilla). Scales live SEC_L/R_Full_Breast & SEC_L/R_Mid_Breast motion cleanly in both free roam and intimacy (100% CBBE / vi_body compatible)."
+            "Current jiggle physics for {who}: {val_text} (range 0% Off to 250% Maximum; 100% = Vanilla). Mirrors across ALL 5 jiggle zones (Breasts, Butt/Glutes, Thighs, Belly/Stomach, Male Genitals — 23 bones) when Mirror All Parts is On, or tune each part individually (100% CBBE / vi_body compatible)."
         );
         let mut rows = alloc::vec![
-            Row::action("Increase +25%").detail(val_text.clone()).description(desc.clone()),
-            Row::action("Decrease -25%").detail(val_text.clone()).description(desc.clone()),
-            Row::action("Restore Breast Jiggle to Vanilla (100%)")
-                .detail(if height::is_vanilla_jiggle(cur) { String::from("Active") } else { val_text })
-                .description(format!(
-                    "Resets {who}'s breast jiggle physics back to Vanilla (100%)."
+            Row::action("Mirror to All Jiggle Parts")
+                .detail(if mirror { "On (All 5 Parts)" } else { "Off (Per-Part)" })
+                .description(String::from(
+                    "On: Master Jiggle mirrors identically to Breasts, Butt/Glutes, Thighs, Belly/Stomach & Male Genitals. Off: customize each jiggle part individually below.",
                 )),
+            Row::action("Master Jiggle +25%").detail(val_text.clone()).description(desc.clone()),
+            Row::action("Master Jiggle -25%").detail(val_text.clone()).description(desc.clone()),
+            Row::action("Restore All Jiggle to Vanilla (100%)")
+                .detail(if !lead.has_custom_breast_jiggle() { String::from("Active") } else { val_text })
+                .description(format!(
+                    "Resets all 5 jiggle zones on {who} back to Vanilla (100%)."
+                )),
+            Row::action("Butt / Glutes Jiggle (cycle +25%)")
+                .detail(height::format_jiggle_scale(lead.jiggle_zone(height::JiggleZone::Butt)))
+                .description(String::from("Cycle Butt / Glutes jiggle physics (0%..250%; detaches from Mirror All).")),
+            Row::action("Thighs Jiggle (cycle +25%)")
+                .detail(height::format_jiggle_scale(lead.jiggle_zone(height::JiggleZone::Thighs)))
+                .description(String::from("Cycle Thighs jiggle physics (0%..250%; detaches from Mirror All).")),
+            Row::action("Belly / Stomach Jiggle (cycle +25%)")
+                .detail(height::format_jiggle_scale(lead.jiggle_zone(height::JiggleZone::Belly)))
+                .description(String::from("Cycle Belly / Stomach jiggle physics (0%..250%; detaches from Mirror All).")),
+            Row::action("Genitals Jiggle (Male, cycle +25%)")
+                .detail(height::format_jiggle_scale(lead.jiggle_zone(height::JiggleZone::Genitals)))
+                .description(String::from("Cycle Male Genitals jiggle physics (0%..250%; detaches from Mirror All).")),
         ];
         for &(x100, label) in height::JIGGLE_PRESETS.iter().skip(1) {
             let val = height::jiggle_from_x100(x100);
-            let mut r = Row::action(label).description(format!("Set {who}'s breast jiggle to {label}."));
+            let mut r = Row::action(label).description(format!("Set {who}'s master jiggle to {label}."));
             if (cur - val).abs() < 0.005 {
                 r = r.detail("Active");
             }
             rows.push(r);
         }
-        page(JIGGLE_EDIT, &format!("Breast jiggle: {who}"), rows)
+        page(JIGGLE_EDIT, &format!("Jiggle physics (All Parts): {who}"), rows)
     }
 
     fn jiggle_edit_event(&mut self, g: &Game<'_>, menu: &mut Menu, row: usize) {
         let slot = self.slider_slot(g);
         let who = if slot == 0 { "Jason" } else { "Lucia" };
         let cur = self.sliders.leads[slot].breast_jiggle();
-        let next = match row {
-            0 => height::step_jiggle(cur, 0.25),
-            1 => height::step_jiggle(cur, -0.25),
-            2 => height::VANILLA_SCALE,
-            r if r >= 3 && r - 2 < height::JIGGLE_PRESETS.len() => {
-                height::jiggle_from_x100(height::JIGGLE_PRESETS[r - 2].0)
+        let cycle_zone = |cur_z: f32| -> f32 {
+            let x = height::jiggle_to_x100(cur_z);
+            let next_x = if x >= 250 { 0 } else { x + 25 };
+            height::jiggle_from_x100(next_x)
+        };
+        match row {
+            0 => {
+                let next_m = !self.sliders.leads[slot].jiggle_mirror_all;
+                self.sliders.leads[slot].set_jiggle_mirror_all(next_m);
+                self.sliders.sync_atomics();
+                self.write_sliders(g);
+                let (body_m, head_m, jig_m) = self.effective_scales(slot);
+                let _ = self.apply_scales_now(g, slot, body_m, head_m, jig_m, true);
+                say(
+                    g,
+                    if next_m {
+                        "Jiggle: mirroring Master Jiggle to ALL 5 body parts"
+                    } else {
+                        "Jiggle: per-part independent mode active"
+                    },
+                );
+            }
+            1 | 2 | 3 => {
+                let next = match row {
+                    1 => height::step_jiggle(cur, 0.25),
+                    2 => height::step_jiggle(cur, -0.25),
+                    _ => height::VANILLA_SCALE,
+                };
+                self.native_jiggle_preview = None;
+                if row == 3 {
+                    self.sliders.leads[slot].reset_breast_jiggle();
+                } else {
+                    self.sliders.leads[slot].set_breast_jiggle(next);
+                }
+                self.sliders.sync_atomics();
+                self.write_sliders(g);
+                let (body_m, head_m, _) = self.effective_scales(slot);
+                let _ = self.apply_scales_now(g, slot, body_m, head_m, next, true);
+                if height::is_vanilla_jiggle(next) {
+                    if !self.sliders.leads[slot].has_any_scale_override() {
+                        self.height_apply_logged[slot] = false;
+                    }
+                    say(g, &format!("Restored {who}'s jiggle to Vanilla (100%)"));
+                } else {
+                    say(g, &format!("{who} jiggle: {}%", height::jiggle_to_x100(next)));
+                }
+            }
+            4..=7 => {
+                let zone = match row {
+                    4 => height::JiggleZone::Butt,
+                    5 => height::JiggleZone::Thighs,
+                    6 => height::JiggleZone::Belly,
+                    _ => height::JiggleZone::Genitals,
+                };
+                let cur_z = self.sliders.leads[slot].jiggle_zone(zone);
+                let next_z = cycle_zone(cur_z);
+                self.sliders.leads[slot].set_jiggle_zone(zone, next_z);
+                self.sliders.sync_atomics();
+                self.write_sliders(g);
+                let (body_m, head_m, jig_m) = self.effective_scales(slot);
+                let _ = self.apply_scales_now(g, slot, body_m, head_m, jig_m, true);
+                say(
+                    g,
+                    &format!(
+                        "{who} {} jiggle: {}",
+                        zone.label(),
+                        height::format_jiggle_scale(next_z)
+                    ),
+                );
+            }
+            r if r >= 8 && r - 7 < height::JIGGLE_PRESETS.len() => {
+                let next = height::jiggle_from_x100(height::JIGGLE_PRESETS[r - 7].0);
+                self.native_jiggle_preview = None;
+                self.sliders.leads[slot].set_breast_jiggle(next);
+                self.sliders.sync_atomics();
+                self.write_sliders(g);
+                let (body_m, head_m, _) = self.effective_scales(slot);
+                let _ = self.apply_scales_now(g, slot, body_m, head_m, next, true);
+                say(g, &format!("{who} jiggle: {}%", height::jiggle_to_x100(next)));
             }
             _ => return,
-        };
-        self.native_jiggle_preview = None;
-        self.sliders.leads[slot].set_breast_jiggle(next);
-        self.write_sliders(g);
-        let (body_m, head_m, _) = self.effective_scales(slot);
-        let _ = self.apply_scales_now(g, slot, body_m, head_m, next, true);
-        if height::is_vanilla_jiggle(next) {
-            if !self.sliders.leads[slot].has_any_scale_override() {
-                self.height_apply_logged[slot] = false;
-            }
-            say(g, &format!("Restored {who}'s breast jiggle to Vanilla (100%)"));
-        } else {
-            say(g, &format!("{who} breast jiggle: {}%", height::jiggle_to_x100(next)));
         }
         let updated = self.jiggle_edit_page(g);
         if let Some(p) = menu.page_mut() {
@@ -7850,6 +7974,7 @@ impl Wardrobe {
                             if commit {
                                 self.native_jiggle_preview = None;
                                 self.sliders.leads[slot].set_breast_jiggle(jmult);
+                                self.sliders.sync_atomics();
                                 self.write_sliders(g);
                                 let _ = self.apply_scales_now(g, slot, body_m, head_m, jmult, true);
                                 let who_name = if slot == 0 { "Jason" } else { "Lucia" };

@@ -115,9 +115,102 @@ pub const HEAD_WARDROBE_PRESETS: &[(u16, &str)] = &[
     (300, "300% (Donkey Kong Mode)"),
 ];
 
-/// Classic & Wardrobe presets for `Breast Jiggle Physics` (`0%`–`250%` + Vanilla `100%`).
+/// All 5 jiggle-capable body zones in GTA VI's human skeleton.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(usize)]
+pub enum JiggleZone {
+    Breasts = 0,
+    Butt = 1,
+    Thighs = 2,
+    Belly = 3,
+    Genitals = 4,
+}
+
+pub const NUM_JIGGLE_ZONES: usize = 5;
+
+impl JiggleZone {
+    pub const ALL: [JiggleZone; NUM_JIGGLE_ZONES] = [
+        Self::Breasts,
+        Self::Butt,
+        Self::Thighs,
+        Self::Belly,
+        Self::Genitals,
+    ];
+
+    #[inline]
+    pub const fn index(self) -> usize {
+        self as usize
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Breasts => "Breasts",
+            Self::Butt => "Butt / Glutes",
+            Self::Thighs => "Thighs",
+            Self::Belly => "Belly / Stomach",
+            Self::Genitals => "Genitals (Male)",
+        }
+    }
+
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Breasts => "jiggle_breasts",
+            Self::Butt => "jiggle_butt",
+            Self::Thighs => "jiggle_thighs",
+            Self::Belly => "jiggle_belly",
+            Self::Genitals => "jiggle_genitals",
+        }
+    }
+}
+
+/// Verified GTA VI 1.0.2.1 jiggle-capable skeleton bone table (`tag`, `zone`, `native_sec`, `spring_gain`).
+/// Ordered so parent bones update before children (`Full_Breast` before `Mid_Breast`, `PenisBase` -> `01..03`).
+#[derive(Clone, Copy, Debug)]
+pub struct JiggleBoneSpec {
+    pub tag: u32,
+    pub zone: JiggleZone,
+    /// `true` when GTA VI drives native secondary motion directly (`SEC_*`); `false` for soft-tissue
+    /// `BM_*`/`MH_*` helper bones that also receive bounded inertial spring impulse when `mult > 1.0`.
+    pub native_sec: bool,
+    /// Bounded spring-impulse sensitivity (`0.25..0.35` for `native_sec`, `0.60..0.90` for soft-tissue helpers).
+    pub spring_gain: f32,
+}
+
+pub const NUM_JIGGLE_BONES: usize = 23;
+pub const JIGGLE_BONES: [JiggleBoneSpec; NUM_JIGGLE_BONES] = [
+    // Breasts (4 — native SEC secondary-motion bones; Full before Mid)
+    JiggleBoneSpec { tag: 0xB9F6_05FE, zone: JiggleZone::Breasts, native_sec: true, spring_gain: 0.25 }, // SEC_L_Full_Breast
+    JiggleBoneSpec { tag: 0x9588_B38E, zone: JiggleZone::Breasts, native_sec: true, spring_gain: 0.25 }, // SEC_R_Full_Breast
+    JiggleBoneSpec { tag: 0x357C_CAC0, zone: JiggleZone::Breasts, native_sec: true, spring_gain: 0.35 }, // SEC_L_Mid_Breast
+    JiggleBoneSpec { tag: 0xC20A_F69B, zone: JiggleZone::Breasts, native_sec: true, spring_gain: 0.35 }, // SEC_R_Mid_Breast
+    // Butt / Glutes (4)
+    JiggleBoneSpec { tag: 0xB2A7_CDA2, zone: JiggleZone::Butt, native_sec: false, spring_gain: 0.90 }, // BM_L_Butt
+    JiggleBoneSpec { tag: 0x3082_960E, zone: JiggleZone::Butt, native_sec: false, spring_gain: 0.75 }, // MH_L_Butt
+    JiggleBoneSpec { tag: 0x3BCC_5A51, zone: JiggleZone::Butt, native_sec: false, spring_gain: 0.90 }, // BM_R_Butt
+    JiggleBoneSpec { tag: 0xA6CB_B422, zone: JiggleZone::Butt, native_sec: false, spring_gain: 0.75 }, // MH_R_Butt
+    // Thighs (4)
+    JiggleBoneSpec { tag: 0x2419_545A, zone: JiggleZone::Thighs, native_sec: false, spring_gain: 0.65 }, // MH_L_Thigh
+    JiggleBoneSpec { tag: 0x5705_BDD7, zone: JiggleZone::Thighs, native_sec: false, spring_gain: 0.75 }, // BM_L_ThighInner
+    JiggleBoneSpec { tag: 0xA686_292D, zone: JiggleZone::Thighs, native_sec: false, spring_gain: 0.65 }, // MH_R_Thigh
+    JiggleBoneSpec { tag: 0x948E_8A84, zone: JiggleZone::Thighs, native_sec: false, spring_gain: 0.75 }, // BM_R_ThighInner
+    // Belly / Stomach (4)
+    JiggleBoneSpec { tag: 0xE855_6444, zone: JiggleZone::Belly, native_sec: false, spring_gain: 0.70 }, // BM_Stomach
+    JiggleBoneSpec { tag: 0x798B_726C, zone: JiggleZone::Belly, native_sec: false, spring_gain: 0.80 }, // BM_Stomach_low
+    JiggleBoneSpec { tag: 0x793B_3153, zone: JiggleZone::Belly, native_sec: false, spring_gain: 0.65 }, // BM_Stomach_L_low
+    JiggleBoneSpec { tag: 0x2E24_BC32, zone: JiggleZone::Belly, native_sec: false, spring_gain: 0.65 }, // BM_Stomach_R_low
+    // Male Genitals (7 — gracefully `-1` on female skeletons)
+    JiggleBoneSpec { tag: 0x0D37_6C19, zone: JiggleZone::Genitals, native_sec: false, spring_gain: 0.60 }, // MH_C_PenisBase
+    JiggleBoneSpec { tag: 0xF543_6868, zone: JiggleZone::Genitals, native_sec: false, spring_gain: 0.75 }, // MH_C_Penis01
+    JiggleBoneSpec { tag: 0x0A25_922C, zone: JiggleZone::Genitals, native_sec: false, spring_gain: 0.85 }, // MH_C_Penis02
+    JiggleBoneSpec { tag: 0x18D0_AF82, zone: JiggleZone::Genitals, native_sec: false, spring_gain: 0.90 }, // MH_C_Penis03
+    JiggleBoneSpec { tag: 0x1C71_2675, zone: JiggleZone::Genitals, native_sec: false, spring_gain: 0.80 }, // MH_C_Scrotum
+    JiggleBoneSpec { tag: 0x0742_3B04, zone: JiggleZone::Genitals, native_sec: false, spring_gain: 0.85 }, // MH_L_Testicle
+    JiggleBoneSpec { tag: 0x7258_9B5E, zone: JiggleZone::Genitals, native_sec: false, spring_gain: 0.85 }, // MH_R_Testicle
+];
+
+/// Classic & Wardrobe presets for `Jiggle Physics` (`0%`–`250%` + Vanilla `100%`).
 pub const JIGGLE_PRESETS: &[(u16, &str)] = &[
-    (100, "Restore Breast Jiggle to Vanilla (100%)"),
+    (100, "Restore Jiggle to Vanilla (100%)"),
     (0, "0% (Off / Frozen)"),
     (25, "25% (Very Firm)"),
     (50, "50% (Firm)"),
@@ -339,10 +432,11 @@ pub fn foot_ground_local_dz(mult: f32) -> f32 {
     }
 }
 
-/// Lock-free per-bone EMA dynamic breast jiggle tracker:
+/// Lock-free per-bone EMA + bounded spring-mass dynamic jiggle tracker across ALL 5 jiggle zones
+/// (Breasts, Butt/Glutes, Thighs, Belly/Stomach, Male Genitals):
 /// separates high-frequency jiggle oscillation `(lt - base_t, lq * base_q^-1)` from static rest
-/// posture and `vi_body`/CBBE breast shape offsets, eliminating ALL static stretching on Wardrobe
-/// exit, naked swaps, and CBBE presets while amplifying (`>100%`) or damping (`<100%`) live bounce!
+/// posture and `vi_body`/CBBE shape offsets, eliminating ALL static stretching on Wardrobe exit,
+/// naked swaps, and CBBE presets while amplifying (`>100%`) or damping (`<100%`) live bounce!
 #[derive(Clone, Copy, Debug)]
 pub struct BreastJiggleState {
     pub init: bool,
@@ -351,6 +445,8 @@ pub struct BreastJiggleState {
     pub base_t: [f32; 3],
     pub last_out_q: [f32; 4],
     pub last_out_t: [f32; 3],
+    pub spring_pos: [f32; 3],
+    pub spring_vel: [f32; 3],
 }
 
 impl BreastJiggleState {
@@ -362,17 +458,20 @@ impl BreastJiggleState {
             base_t: [0.0; 3],
             last_out_q: [0.0, 0.0, 0.0, 1.0],
             last_out_t: [0.0; 3],
+            spring_pos: [0.0; 3],
+            spring_vel: [0.0; 3],
         }
     }
 
     pub fn reset(&mut self) {
         self.init = false;
         self.skel = 0;
+        self.spring_pos = [0.0; 3];
+        self.spring_vel = [0.0; 3];
     }
 
-    /// Processes one live `pose_buf` breast bone `(lq, lt)` sample with multiplier `jiggle_mult`.
-    /// Returns `Some((new_q, new_t))` when the bone should be written, or `None` if this sample is
-    /// already our own output (e.g. a second `crSkeleton::Update` call on the same frame) or invalid.
+    /// Processes one live `pose_buf` jiggle bone `(lq, lt)` sample with multiplier `jiggle_mult`
+    /// (zero extra inertial impulse — backward-compatible wrapper used by existing breast tests).
     pub fn step(
         &mut self,
         skel: usize,
@@ -380,6 +479,27 @@ impl BreastJiggleState {
         lt: [f32; 3],
         jiggle_mult: f32,
     ) -> Option<([f32; 4], [f32; 3])> {
+        self.step_with_impulse(skel, lq, lt, jiggle_mult, [0.0; 3], 0.0)
+    }
+
+    /// Processes one live `pose_buf` jiggle bone `(lq, lt)` sample with multiplier `jiggle_mult`
+    /// plus bounded damped spring-mass bounce driven by pelvis acceleration `accel_local` (`m/s²`
+    /// scaled to frame-impulse units) when `jiggle_mult > 1.0`.
+    /// - At `jiggle_mult == 1.00`: returns `None` (100% untouched vanilla!).
+    /// - When standing still (`accel_local == 0`): spring decays smoothly to `[0, 0, 0]` -> ZERO static stretch!
+    pub fn step_with_impulse(
+        &mut self,
+        skel: usize,
+        lq: [f32; 4],
+        lt: [f32; 3],
+        jiggle_mult: f32,
+        accel_local: [f32; 3],
+        spring_gain: f32,
+    ) -> Option<([f32; 4], [f32; 3])> {
+        let m = clamp_jiggle(jiggle_mult);
+        if is_vanilla_jiggle(m) {
+            return None;
+        }
         if !lt[0].is_finite()
             || !lt[1].is_finite()
             || !lt[2].is_finite()
@@ -393,6 +513,9 @@ impl BreastJiggleState {
 
         // Guard against double-processing when `crSkeleton::Update` runs immediately after
         // `crSkeleton::PoseAndUpdateFused` on the exact same `pose_buf` frame!
+        // Only suppress when our previous output ACTUALLY differed from rest (`was_modified`),
+        // so stationary soft-tissue bones (`BM_L_Butt`/`BM_L_Thigh`/`BM_Stomach`) can still
+        // initiate spring-mass bounce on the very first frame of a stride/jump impulse!
         if self.init && self.skel == skel {
             let dt_prev = (lt[0] - self.last_out_t[0]).abs()
                 + (lt[1] - self.last_out_t[1]).abs()
@@ -401,7 +524,25 @@ impl BreastJiggleState {
                 + (lq_n[1] - self.last_out_q[1]).abs()
                 + (lq_n[2] - self.last_out_q[2]).abs()
                 + (lq_n[3] - self.last_out_q[3]).abs();
-            if dt_prev < 1e-4 && dq_prev < 1e-4 {
+            let was_modified = (self.last_out_t[0] - self.base_t[0]).abs()
+                + (self.last_out_t[1] - self.base_t[1]).abs()
+                + (self.last_out_t[2] - self.base_t[2]).abs()
+                > 1e-5
+                || (self.last_out_q[0] - self.base_q[0]).abs()
+                    + (self.last_out_q[1] - self.base_q[1]).abs()
+                    + (self.last_out_q[2] - self.base_q[2]).abs()
+                    + (self.last_out_q[3] - self.base_q[3]).abs()
+                    > 1e-5;
+            let has_impulse = accel_local[0].abs() + accel_local[1].abs() + accel_local[2].abs()
+                > 1e-3
+                || self.spring_pos[0].abs()
+                    + self.spring_pos[1].abs()
+                    + self.spring_pos[2].abs()
+                    + self.spring_vel[0].abs()
+                    + self.spring_vel[1].abs()
+                    + self.spring_vel[2].abs()
+                    > 1e-5;
+            if dt_prev < 1e-4 && dq_prev < 1e-4 && (was_modified || !has_impulse) {
                 return None;
             }
         }
@@ -423,14 +564,46 @@ impl BreastJiggleState {
             self.base_t = lt;
             self.last_out_q = lq_n;
             self.last_out_t = lt;
+            self.spring_pos = [0.0; 3];
+            self.spring_vel = [0.0; 3];
             return None;
         }
 
-        // Scale ONLY the high-frequency dynamic displacement relative to our smooth EMA rest pose!
-        let (nq, nt) = scale_jiggle_delta(self.base_q, self.base_t, lq_n, lt, jiggle_mult);
+        // 1. Scale high-frequency native dynamic displacement relative to our smooth EMA rest pose!
+        let (mut nq, mut nt) = scale_jiggle_delta(self.base_q, self.base_t, lq_n, lt, m);
+
+        // 2. Bounded damped spring-mass bounce for amplified soft-tissue zones (`m > 1.0` and `spring_gain > 0`).
+        let extra_amp = (m - 1.0).max(0.0) * spring_gain;
+        if extra_amp > 0.001 {
+            // Spring constants tuned for 60 Hz (`dt = 1/60`): natural ~5.5 Hz soft-tissue bounce,
+            // damping ratio ~0.35 so bounce settles cleanly within ~0.35 s after stopping.
+            const K: f32 = 0.22;
+            const DAMP: f32 = 0.84;
+            const MAX_SPRING_T: f32 = 0.018; // strictly clamped <= 1.8 cm
+            for ax in 0..3 {
+                let imp = if accel_local[ax].is_finite() {
+                    (-accel_local[ax] * 0.008 * extra_amp).clamp(-0.012, 0.012)
+                } else {
+                    0.0
+                };
+                let f = -K * self.spring_pos[ax] + imp;
+                self.spring_vel[ax] = ((self.spring_vel[ax] + f) * DAMP).clamp(-0.02, 0.02);
+                self.spring_pos[ax] =
+                    (self.spring_pos[ax] + self.spring_vel[ax]).clamp(-MAX_SPRING_T, MAX_SPRING_T);
+                nt[ax] += self.spring_pos[ax];
+            }
+            // Add subtle proportional pitch/roll wobble (`<= 6 deg`) from vertical/lateral bounce.
+            let rx = (self.spring_pos[2] * 3.0).clamp(-0.055, 0.055);
+            let ry = (self.spring_pos[0] * 2.5).clamp(-0.045, 0.045);
+            let rw = sqrt_f32((1.0 - rx * rx - ry * ry).max(0.0));
+            nq = quat_norm(quat_mul(nq, [rx, ry, 0.0, rw]));
+        } else {
+            self.spring_pos = [0.0; 3];
+            self.spring_vel = [0.0; 3];
+        }
 
         // Smoothly track slow posture/CBBE-preset shifts into the baseline (~0.2 s settling time)
-        // while preserving 3–10 Hz dynamic breast bounce as pure oscillation delta.
+        // while preserving 3–10 Hz dynamic bounce as pure oscillation delta.
         const ALPHA: f32 = 0.08;
         self.base_t[0] += (lt[0] - self.base_t[0]) * ALPHA;
         self.base_t[1] += (lt[1] - self.base_t[1]) * ALPHA;
@@ -589,6 +762,9 @@ static TRACKED_JIGGLE_X100: [AtomicU32; MAX_TRACKED_PEDS] = [
     AtomicU32::new(VANILLA_X100 as u32),
     AtomicU32::new(VANILLA_X100 as u32),
 ];
+/// Per-slot, per-zone jiggle multipliers `[slot][zone]` (`x100`, `100` = Vanilla).
+static SLOT_JIGGLE_ZONES_X100: [[AtomicU32; NUM_JIGGLE_ZONES]; 2] =
+    [const { [const { AtomicU32::new(VANILLA_X100 as u32) }; NUM_JIGGLE_ZONES] }; 2];
 /// Cached `SKEL_Head` bone index per tracked slot (`-2` = unresolved, `-1` = absent).
 static TRACKED_HEAD_IDX: [AtomicI32; MAX_TRACKED_PEDS] = [
     AtomicI32::new(-2),
@@ -596,13 +772,11 @@ static TRACKED_HEAD_IDX: [AtomicI32; MAX_TRACKED_PEDS] = [
     AtomicI32::new(-2),
     AtomicI32::new(-2),
 ];
-/// Cached `SEC_L/R_Full/Mid_Breast` bone indices per tracked slot (`[entry * 4 + b]`).
-static TRACKED_SEC_BREAST_IDX: [AtomicI32; MAX_TRACKED_PEDS * 4] = [
-    AtomicI32::new(-2), AtomicI32::new(-2), AtomicI32::new(-2), AtomicI32::new(-2),
-    AtomicI32::new(-2), AtomicI32::new(-2), AtomicI32::new(-2), AtomicI32::new(-2),
-    AtomicI32::new(-2), AtomicI32::new(-2), AtomicI32::new(-2), AtomicI32::new(-2),
-    AtomicI32::new(-2), AtomicI32::new(-2), AtomicI32::new(-2), AtomicI32::new(-2),
-];
+/// Cached `SKEL_Pelvis` bone index per tracked slot (`-2` = unresolved, `-1` = absent).
+static TRACKED_PELVIS_IDX: [AtomicI32; MAX_TRACKED_PEDS] = [const { AtomicI32::new(-2) }; MAX_TRACKED_PEDS];
+/// Cached jiggle bone indices per tracked slot (`[entry * NUM_JIGGLE_BONES + b]`, `-2` = unresolved, `-1` = absent).
+static TRACKED_JIGGLE_BONE_IDX: [AtomicI32; MAX_TRACKED_PEDS * NUM_JIGGLE_BONES] =
+    [const { AtomicI32::new(-2) }; MAX_TRACKED_PEDS * NUM_JIGGLE_BONES];
 /// Cached live facial bone indices per tracked entry (`24` primary + `4` extra lip = `28`).
 const TOTAL_FACE_BONES: usize = crate::face_sculpt::NUM_FACE_BONES + 4;
 static TRACKED_FACE_IDX: [AtomicI32; MAX_TRACKED_PEDS * TOTAL_FACE_BONES] =
@@ -1629,9 +1803,12 @@ pub fn expand_groom_bbox(
         [mx[0] + 0.05, mx[1] + 0.05, mx[2] + 0.05],
     ))
 }
-/// Per-tracked-entry (`4`) × 4 breast-bone (`SEC_L/R_Full/Mid_Breast`) EMA rest-pose trackers.
-static mut BREAST_EMA: [BreastJiggleState; MAX_TRACKED_PEDS * 4] =
-    [BreastJiggleState::empty(); MAX_TRACKED_PEDS * 4];
+/// Per-tracked-entry (`4`) × 23 verified jiggle-bone EMA+spring rest-pose trackers.
+static mut JIGGLE_EMA: [BreastJiggleState; MAX_TRACKED_PEDS * NUM_JIGGLE_BONES] =
+    [BreastJiggleState::empty(); MAX_TRACKED_PEDS * NUM_JIGGLE_BONES];
+/// Per-tracked-entry pelvis motion tracker `(init, skel, prev_sample, prev_vel)` for inertial spring bounce.
+static mut PELVIS_MOTION: [(bool, usize, [f32; 3], [f32; 3]); MAX_TRACKED_PEDS] =
+    [(false, 0, [0.0; 3], [0.0; 3]); MAX_TRACKED_PEDS];
 static APPLY_SCALE_HITS: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
 static SET_MATRIX_HITS: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
 static SKEL_HOOK_HITS: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
@@ -1764,8 +1941,9 @@ pub fn track_ped_full(
                 let prev_skel = TRACKED_SKEL[i].swap(skel_addr, Ordering::AcqRel);
                 if prev_skel != skel_addr {
                     TRACKED_HEAD_IDX[i].store(-2, Ordering::Release);
-                    for k in 0..4 {
-                        TRACKED_SEC_BREAST_IDX[i * 4 + k].store(-2, Ordering::Release);
+                    TRACKED_PELVIS_IDX[i].store(-2, Ordering::Release);
+                    for k in 0..NUM_JIGGLE_BONES {
+                        TRACKED_JIGGLE_BONE_IDX[i * NUM_JIGGLE_BONES + k].store(-2, Ordering::Release);
                     }
                     for k in 0..TOTAL_FACE_BONES {
                         TRACKED_FACE_IDX[i * TOTAL_FACE_BONES + k].store(-2, Ordering::Release);
@@ -1797,8 +1975,9 @@ pub fn track_ped_full(
     TRACKED_HEAD_X100[idx].store(hx, Ordering::Release);
     TRACKED_JIGGLE_X100[idx].store(jx, Ordering::Release);
     TRACKED_HEAD_IDX[idx].store(-2, Ordering::Release);
-    for k in 0..4 {
-        TRACKED_SEC_BREAST_IDX[idx * 4 + k].store(-2, Ordering::Release);
+    TRACKED_PELVIS_IDX[idx].store(-2, Ordering::Release);
+    for k in 0..NUM_JIGGLE_BONES {
+        TRACKED_JIGGLE_BONE_IDX[idx * NUM_JIGGLE_BONES + k].store(-2, Ordering::Release);
     }
     for k in 0..TOTAL_FACE_BONES {
         TRACKED_FACE_IDX[idx * TOTAL_FACE_BONES + k].store(-2, Ordering::Release);
@@ -1813,7 +1992,39 @@ pub fn track_ped(ped_addr: usize, slot: usize, mult: f32) {
     track_ped_full(ped_addr, 0, slot, mult, VANILLA_SCALE, VANILLA_SCALE);
 }
 
-/// Updates the desired height, head size, and breast jiggle multipliers for all tracked peds of `slot`.
+/// Publishes per-zone jiggle multipliers `[Breasts, Butt, Thighs, Belly, Genitals]` for `slot`.
+pub fn set_slot_jiggle_zones(slot: usize, zones: [f32; NUM_JIGGLE_ZONES]) {
+    if slot >= 2 {
+        return;
+    }
+    for z in 0..NUM_JIGGLE_ZONES {
+        SLOT_JIGGLE_ZONES_X100[slot][z].store(u32::from(jiggle_to_x100(zones[z])), Ordering::Release);
+    }
+    let breast_x = u32::from(jiggle_to_x100(zones[0]));
+    for i in 0..MAX_TRACKED_PEDS {
+        if TRACKED_ADDR[i].load(Ordering::Acquire) != 0
+            && TRACKED_SLOT[i].load(Ordering::Acquire) as usize == slot
+        {
+            TRACKED_JIGGLE_X100[i].store(breast_x, Ordering::Release);
+        }
+    }
+}
+
+/// Returns `true` if any of the 5 jiggle zones for `slot` is non-vanilla (`!= 100%`).
+#[inline]
+pub fn slot_has_custom_jiggle(slot: usize) -> bool {
+    if slot >= 2 {
+        return false;
+    }
+    for z in 0..NUM_JIGGLE_ZONES {
+        if SLOT_JIGGLE_ZONES_X100[slot][z].load(Ordering::Acquire) != VANILLA_X100 as u32 {
+            return true;
+        }
+    }
+    false
+}
+
+/// Updates the desired height, head size, and mirrored jiggle multipliers for all tracked peds of `slot`.
 pub fn set_slot_scales(slot: usize, mult: f32, head_mult: f32, jiggle_mult: f32) {
     if slot >= 2 {
         return;
@@ -1855,10 +2066,12 @@ pub fn clear_tracked_peds() {
         TRACKED_HEAD_X100[i].store(VANILLA_X100 as u32, Ordering::Release);
         TRACKED_JIGGLE_X100[i].store(VANILLA_X100 as u32, Ordering::Release);
         TRACKED_HEAD_IDX[i].store(-2, Ordering::Release);
-        for k in 0..4 {
-            TRACKED_SEC_BREAST_IDX[i * 4 + k].store(-2, Ordering::Release);
-            unsafe { (*core::ptr::addr_of_mut!(BREAST_EMA))[i * 4 + k].reset() };
+        TRACKED_PELVIS_IDX[i].store(-2, Ordering::Release);
+        for k in 0..NUM_JIGGLE_BONES {
+            TRACKED_JIGGLE_BONE_IDX[i * NUM_JIGGLE_BONES + k].store(-2, Ordering::Release);
+            unsafe { (*core::ptr::addr_of_mut!(JIGGLE_EMA))[i * NUM_JIGGLE_BONES + k].reset() };
         }
+        unsafe { (*core::ptr::addr_of_mut!(PELVIS_MOTION))[i] = (false, 0, [0.0; 3], [0.0; 3]) };
         for k in 0..TOTAL_FACE_BONES {
             TRACKED_FACE_IDX[i * TOTAL_FACE_BONES + k].store(-2, Ordering::Release);
         }
@@ -2153,17 +2366,28 @@ mod runtime {
     const RVA_UIAPP_MGR_PTR: u32 = 0x0999_ABD8;
     const CELLPHONE_APP_HASH: u32 = 0xC44A_10D7;
 
+    const ENT_POS_OFF: usize = 0x70;
+    const SECTOR_SIZE: f32 = 32.0;
+
+    #[inline]
+    fn entity_world_pos(ent: usize) -> Option<[f32; 3]> {
+        let raw = rd::<[u32; 4]>(ent + ENT_POS_OFF)?;
+        let lx = f32::from_bits(raw[0]);
+        let ly = f32::from_bits(raw[1]);
+        let z = f32::from_bits(raw[2]);
+        if !lx.is_finite() || !ly.is_finite() || !z.is_finite() {
+            return None;
+        }
+        let sx = (raw[3] & 0xFFFF) as i16 as f32;
+        let sy = (raw[3] >> 16) as i16 as f32;
+        Some([lx + sx * SECTOR_SIZE, ly + sy * SECTOR_SIZE, z])
+    }
+
     /// Verified GTA VI 1.0.2.1 bone tag hashes (`joaat_lower`).
     const SKEL_PELVIS_TAG: u32 = 0x8133_DE19;
     const SKEL_HEAD_TAG: u32 = 0x34C5_3E77;
     const SKEL_L_HAND_TAG: u32 = 0xA49B_BD43;
     const SKEL_R_HAND_TAG: u32 = 0xB35A_BA83;
-    const SEC_BREAST_TAGS: [u32; 4] = [
-        0xB9F6_05FE, // SEC_L_Full_Breast
-        0x357C_CAC0, // SEC_L_Mid_Breast
-        0x9588_B38E, // SEC_R_Full_Breast
-        0xC20A_F69B, // SEC_R_Mid_Breast
-    ];
 
     static ORIG_APPLY_SCALE: AtomicUsize = AtomicUsize::new(0);
     static ORIG_PED_SET_MATRIX: AtomicUsize = AtomicUsize::new(0);
@@ -2381,7 +2605,7 @@ mod runtime {
         let want_height = mult_x100 != VANILLA_X100 && !yielding;
         let want_head = head_x100 != VANILLA_X100 && !yielding;
         let want_face = crate::face_sculpt::is_slot_active(slot);
-        let want_jiggle = jiggle_x100 != VANILLA_X100;
+        let want_jiggle = jiggle_x100 != VANILLA_X100 || slot_has_custom_jiggle(slot);
         let align_mm = combined_align_mm(slot);
         let want_align = align_mm[0] != 0 || align_mm[1] != 0 || align_mm[2] != 0;
         if !want_height && !want_head && !want_face && !want_jiggle && !want_align {
@@ -2656,18 +2880,76 @@ mod runtime {
             }
         }
 
-        // 3. ZERO-Stretch EMA Breast Jiggle Physics (`0%`–`250%`) on `SEC_L/R_Full/Mid_Breast`:
-        //    scales ONLY high-frequency dynamic motion relative to each bone's live EMA rest pose,
-        //    never reading raw `crSkeletonData` offsets or stretching static CBBE/Wardrobe shapes!
+        // 3. ZERO-Stretch All-Parts Jiggle Physics (`0%`–`250%`) across ALL 5 jiggle zones
+        //    (Breasts, Butt/Glutes, Thighs, Belly/Stomach, Male Genitals — 23 verified GTA VI bones!):
+        //    scales high-frequency dynamic motion relative to each bone's live EMA rest pose AND
+        //    drives a bounded damped spring-mass bounce from live pelvis acceleration when >100%!
         if want_jiggle {
-            let jmult = jiggle_from_x100(jiggle_x100);
-            // Order `Full` (0, 2) before `Mid` (1, 3) so parent transforms update before children.
-            for k in [0usize, 2, 1, 3] {
-                let slot_k = entry_i * 4 + k;
-                let mut bidx = TRACKED_SEC_BREAST_IDX[slot_k].load(Ordering::Acquire);
+            // Derive live pelvis local-space acceleration for soft-tissue inertial bounce.
+            let mut pelvis_accel = [0.0f32; 3];
+            let mut pelvis_idx = TRACKED_PELVIS_IDX[entry_i].load(Ordering::Acquire);
+            if pelvis_idx == -2 {
+                pelvis_idx = bone_index_from_tag(skel, SKEL_PELVIS_TAG);
+                TRACKED_PELVIS_IDX[entry_i].store(pelvis_idx, Ordering::Release);
+            }
+            if pelvis_idx >= 0 && pelvis_idx < total_bones {
+                let psl = rd::<i16>(remap_base + (pelvis_idx as usize) * 2).unwrap_or(-1);
+                if psl >= 0 && (psl as i32) < active_slots {
+                    if let Some(p_obj) = rd::<[f32; 3]>(obj_base + (psl as usize) * 0x30 + 0x10) {
+                        if p_obj[0].is_finite() && p_obj[1].is_finite() && p_obj[2].is_finite() {
+                            let sample = if let Some(wp) = entity_world_pos(ped) {
+                                [p_obj[0] + wp[0] * 0.25, p_obj[1] + wp[1] * 0.25, p_obj[2] + wp[2] * 0.65]
+                            } else {
+                                p_obj
+                            };
+                            let pm = unsafe { &mut (*core::ptr::addr_of_mut!(PELVIS_MOTION))[entry_i] };
+                            if !pm.0 || pm.1 != skel {
+                                *pm = (true, skel, sample, [0.0; 3]);
+                            } else {
+                                let vel = [
+                                    sample[0] - pm.2[0],
+                                    sample[1] - pm.2[1],
+                                    sample[2] - pm.2[2],
+                                ];
+                                let jump_sq = vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2];
+                                if jump_sq < 0.6 * 0.6 {
+                                    pelvis_accel = [
+                                        (vel[0] - pm.3[0]) * 60.0,
+                                        (vel[1] - pm.3[1]) * 60.0,
+                                        (vel[2] - pm.3[2]) * 60.0,
+                                    ];
+                                    pm.2 = sample;
+                                    pm.3 = vel;
+                                } else {
+                                    *pm = (true, skel, sample, [0.0; 3]);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            let mut zone_mults = [VANILLA_SCALE; NUM_JIGGLE_ZONES];
+            let has_zone_cfg = slot_has_custom_jiggle(slot);
+            for z in 0..NUM_JIGGLE_ZONES {
+                let zx = if has_zone_cfg {
+                    SLOT_JIGGLE_ZONES_X100[slot][z].load(Ordering::Acquire) as u16
+                } else {
+                    jiggle_x100
+                };
+                zone_mults[z] = jiggle_from_x100(zx);
+            }
+
+            for (k, spec) in JIGGLE_BONES.iter().enumerate() {
+                let jmult = zone_mults[spec.zone.index()];
+                if is_vanilla_jiggle(jmult) {
+                    continue;
+                }
+                let slot_k = entry_i * NUM_JIGGLE_BONES + k;
+                let mut bidx = TRACKED_JIGGLE_BONE_IDX[slot_k].load(Ordering::Acquire);
                 if bidx == -2 {
-                    bidx = bone_index_from_tag(skel, SEC_BREAST_TAGS[k]);
-                    TRACKED_SEC_BREAST_IDX[slot_k].store(bidx, Ordering::Release);
+                    bidx = bone_index_from_tag(skel, spec.tag);
+                    TRACKED_JIGGLE_BONE_IDX[slot_k].store(bidx, Ordering::Release);
                 }
                 if bidx < 0 || bidx >= part0_count {
                     continue;
@@ -2680,9 +2962,16 @@ mod runtime {
                 let lq = rd::<[f32; 4]>(lp).unwrap_or([0.0, 0.0, 0.0, 1.0]);
                 let lt = rd::<[f32; 3]>(lp + 0x10).unwrap_or([0.0; 3]);
                 // SAFETY: `apply_skel_postpass` runs per-skeleton on the pose/render worker thread;
-                // each tracked entry `entry_i` owns its disjoint `[slot_k]` EMA state.
+                // each tracked entry `entry_i` owns its disjoint `[slot_k]` EMA+spring state.
                 let step_out = unsafe {
-                    (*core::ptr::addr_of_mut!(BREAST_EMA))[slot_k].step(skel, lq, lt, jmult)
+                    (*core::ptr::addr_of_mut!(JIGGLE_EMA))[slot_k].step_with_impulse(
+                        skel,
+                        lq,
+                        lt,
+                        jmult,
+                        pelvis_accel,
+                        spec.spring_gain,
+                    )
                 };
                 if let Some((nq, nt)) = step_out {
                     wr(lp, nq);
@@ -4224,5 +4513,37 @@ mod tests {
         assert_eq!(String::from_utf16_lossy(&strip_vise_hot_dir(&normal)), r"X:\gta6\plugins");
         let ini = "# VISE config\nplugins_dir = \"custom_plugins\" ; comment\n";
         assert_eq!(parse_vise_ini_plugins_dir(ini).as_deref(), Some("custom_plugins"));
+    }
+
+    #[test]
+    fn all_five_jiggle_zones_mirror_and_bounce_with_zero_static_stretch() {
+        assert_eq!(JIGGLE_BONES.len(), NUM_JIGGLE_BONES);
+        for z in JiggleZone::ALL {
+            assert!(
+                JIGGLE_BONES.iter().any(|b| b.zone == z),
+                "missing verified bones for jiggle zone {:?}",
+                z
+            );
+        }
+
+        // At 100% (Vanilla), step_with_impulse MUST be an untouched no-op (`None`).
+        let mut st = BreastJiggleState::empty();
+        assert!(st.step_with_impulse(0x1000, [0.0, 0.0, 0.0, 1.0], [0.0; 3], 1.0, [0.0, 0.0, 8.0], 0.9).is_none());
+
+        // At 200% (Bouncy) standing still (accel = 0): first frame latches rest pose, subsequent
+        // stationary frames are pure no-ops (`None`) -> ZERO static stretch!
+        let mut butt = BreastJiggleState::empty();
+        assert!(butt.step_with_impulse(0x2000, [0.0, 0.0, 0.0, 1.0], [0.1, -0.1, 0.0], 2.0, [0.0; 3], 0.9).is_none());
+        assert!(butt.step_with_impulse(0x2000, [0.0, 0.0, 0.0, 1.0], [0.1, -0.1, 0.0], 2.0, [0.0; 3], 0.9).is_none());
+
+        // Under vertical stride impulse (accel_z = +10 m/s²), soft-tissue bounce deflects cleanly
+        // even on a stationary local bone and stays strictly bounded within ±1.8 cm!
+        let (q1, t1) = butt
+            .step_with_impulse(0x2000, [0.0, 0.0, 0.0, 1.0], [0.1, -0.1, 0.0], 2.0, [0.0, 0.0, 10.0], 0.9)
+            .unwrap();
+        assert!(t1[2].abs() > 0.001, "expected visible bounded soft-tissue bounce");
+        assert!(t1[2].abs() <= 0.025, "bounce must stay strictly clamped");
+        // Double-process guard: repeating the exact output on the same frame (`crSkeleton::Update`) is skipped!
+        assert!(butt.step_with_impulse(0x2000, q1, t1, 2.0, [0.0, 0.0, 10.0], 0.9).is_none());
     }
 }

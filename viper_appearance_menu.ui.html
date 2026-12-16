@@ -247,6 +247,10 @@
         <div class="toggle-copy"><strong>Native Wardrobe integration (Beta)</strong><span>Adds an 'Appearance Menu' tab inside Jason &amp; Lucia's safehouse Wardrobe with body/genital hair controls, non-conflicting body parts &amp; variants, saved presets, Favorites, and NPC outfits — chains safely side-by-side with bbc-mods (Body Studio / Mandy &amp; Vicki / Naked)</span></div>
         <label class="switch"><input id="native_wardrobe" type="checkbox" /><span class="track"><span class="thumb"></span></span></label>
       </div>
+      <div class="toggle-row">
+        <div class="toggle-copy"><strong>Load BBC Plugins (mods/bbc/)</strong><span>ON (default): natively loads real BBC Mods plugins (bbc_mods.dll, vi_body.dll, mandy_overhaul.dll, etc.) from %LOCALAPPDATA%\VIper\mods\bbc\ or &lt;runtime&gt;\mods\bbc\ without needing xinput1_4.dll. Automatically skips any DLL already loaded externally and yields body sliders to real vi_body.dll while keeping Height Scale, Auto-Align, Head Scale, and 5-Zone Jiggle active</span></div>
+        <label class="switch"><input id="load_bbc_plugins" type="checkbox" /><span class="track"><span class="thumb"></span></span></label>
+      </div>
       <div class="field gap">
         <label for="cbbe_compat">CBBE / External Body Mod compatibility</label>
         <select id="cbbe_compat">
@@ -317,7 +321,7 @@
         </div>
       </div>
       <div class="field gap">
-        <label for="jiggle_lucia">Lucia breast jiggle physics (0% Off – 250% Max, 100% = Vanilla): <span id="jiggle_lucia_val" class="mono">100% (Vanilla)</span></label>
+        <label for="jiggle_lucia">Lucia 5-zone jiggle physics — Breasts, Glutes, Thighs, Belly, Genitals (0% Off – 250% Max, 100% = Vanilla): <span id="jiggle_lucia_val" class="mono">100% (Vanilla)</span></label>
         <div class="row">
           <input id="jiggle_lucia" type="range" min="0.00" max="2.50" step="0.25" value="1.00" />
           <button type="button" class="btn-ghost" id="jiggle_lucia_reset">Vanilla (100%)</button>
@@ -377,7 +381,7 @@
   </div>
 <script>
   const KEYS = { menu: "F8", restore: "none", rescan: "none", animal_attack: "none", preset_1: "none", preset_2: "none", preset_3: "none", preset_4: "none", preset_5: "none", align_up: "none", align_down: "none", align_fwd: "none", align_back: "none", align_left: "none", align_right: "none", align_reset: "none" };
-  const FLAGS = { preview: true, wardrobe_screen: true, menu_camera: true, only_my_character: true, replace_same_place: true, keep_lower_details: false, no_tights_cull: false, native_wardrobe: true, sliders_uncapped: false, keep_anchor_accessory: true, persist_body_hair: true, yield_scale_in_intimacy: true, auto_align_intimacy: true, auto_reset_align_on_exit: true, leg_holster_first: true, animals_attack: true, show_unsorted: true, show_codes: true, notifications: false };
+  const FLAGS = { preview: true, wardrobe_screen: true, menu_camera: true, only_my_character: true, replace_same_place: true, keep_lower_details: false, no_tights_cull: false, native_wardrobe: true, load_bbc_plugins: true, sliders_uncapped: false, keep_anchor_accessory: true, persist_body_hair: true, yield_scale_in_intimacy: true, auto_align_intimacy: true, auto_reset_align_on_exit: true, leg_holster_first: true, animals_attack: true, show_unsorted: true, show_codes: true, notifications: false };
   const SECONDS = 20, MAX_PRESETS = 20, MAX_BYTES = 3900, MAX_RESULTS = 60;
   const IDLE = "Changes apply the next time you start the game";
   const $ = (id) => document.getElementById(id);

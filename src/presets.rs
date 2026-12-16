@@ -1143,19 +1143,77 @@ impl Wardrobe {
         self.pin_paused_for[slot] = (!same).then_some(who);
     }
 
+    /// Computes a fast order-independent fingerprint of a ped's currently worn items.
+    fn items_fingerprint(model: u64, items: &[viper::appearance::Item]) -> u64 {
+        let mut xor_acc = model ^ (items.len() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let mut sum_acc = 0u64;
+        for it in items {
+            let v = ((u64::from(it.hash) << 32) | u64::from(it.variant))
+                .wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            let mixed = v ^ (v >> 31);
+            xor_acc ^= mixed;
+            sum_acc = sum_acc.wrapping_add(mixed);
+        }
+        xor_acc ^ sum_acc.rotate_left(17)
+    }
+
+    /// Computes a lightweight signature of all persistence config/state affecting `slot` + `model`
+    /// so `persist_tick` invalidates its steady-state cache immediately whenever any pin, hair,
+    /// staged edit, body profile, anchor setting, or CBBE yield state changes.
+    fn persist_state_sig(&self, slot: usize, model: Model, who: ScriptHandle) -> u64 {
+        let mut sig = (slot as u64)
+            ^ ((self.preset_mode as u64) << 4)
+            ^ (u64::from(self.sliders.persist_body_hair) << 8)
+            ^ (u64::from(self.sliders.keep_anchor_accessory) << 9)
+            ^ (u64::from(self.sliders.cbbe_yielding()) << 10)
+            ^ (u64::from(self.profiles.leads[slot].staged.pending) << 11)
+            ^ (u64::from(self.pin_paused_for[slot] == Some(who)) << 12)
+            ^ ((self.profiles.leads[slot].saved_body.len() as u64) << 16);
+        for b in self.preset_pins[slot].as_bytes() {
+            sig = sig.rotate_left(5).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ u64::from(*b);
+        }
+        if let Some(hair) = self.body_hair.get(model.hash()) {
+            sig ^= (hair.len() as u64).wrapping_mul(0x517C_C1B7_2722_0A95);
+            for (&kind, hslot) in hair {
+                sig = sig.rotate_left(7) ^ u64::from(kind);
+                match hslot {
+                    crate::body_hair::HairSlot::Removed => sig ^= 0xDEAD_BEEF,
+                    crate::body_hair::HairSlot::Items(v) => {
+                        for it in v {
+                            sig = sig.rotate_left(3) ^ ((u64::from(it.hash) << 32) | u64::from(it.variant));
+                        }
+                    }
+                }
+            }
+        }
+        sig
+    }
+
+    /// Reads a ped's live outfit items once (1× `OUTFIT_LOCK`), releasing the handle immediately.
+    fn snapshot_outfit_items(g: &Game<'_>, ped: &viper::Ped<'_>) -> Option<Vec<viper::appearance::Item>> {
+        let o = viper::appearance::Outfit::of(g, ped).ok()?;
+        let items = o.items(g);
+        o.release(g);
+        Some(items)
+    }
+
     /// Applies any pending edits staged for `slot` (`0 = Jason`, `1 = Lucia`) while they were
     /// offline, immediately upon spawning as a companion or switching to them.
-    fn try_apply_staged(&mut self, g: &Game<'_>, ped: &viper::Ped<'_>, model: Model, slot: usize, is_partner: bool) -> bool {
+    fn try_apply_staged(
+        &mut self,
+        g: &Game<'_>,
+        who: ScriptHandle,
+        current_items: &[viper::appearance::Item],
+        model: Model,
+        slot: usize,
+        is_partner: bool,
+    ) -> bool {
         if !self.profiles.leads[slot].staged.pending {
             return false;
         }
-        let Ok(who) = ped.entity().handle() else { return false };
         if self.last.as_ref().is_some_and(|(j, until)| j.who == who && g.now_ms() < *until) {
             return false;
         }
-        let Ok(o) = viper::appearance::Outfit::of(g, ped) else { return false };
-        let current_items = o.items(g);
-        o.release(g);
         let is_lead = model == LEAD_MAN || model == LEAD_WOMAN;
         if is_lead && current_items.len() <= 1 {
             return false;
@@ -1167,7 +1225,7 @@ impl Wardrobe {
         let refused: Vec<viper::appearance::Item> =
             self.refused.iter().find(|r| r.0 == who).map_or_else(Vec::new, |r| r.1.clone());
         let mut target = staged.apply_onto(
-            &current_items,
+            current_items,
             |h| self.piece_kind_of(h),
             |h| self.is_identity_hash(h),
             &refused,
@@ -1189,7 +1247,7 @@ impl Wardrobe {
         if !self.preset_pins[slot].is_empty() && staged_preset.as_deref() != Some(self.preset_pins[slot].as_str()) {
             self.pin_paused_for[slot] = Some(who);
         }
-        let target = self.apply_cbbe_compat_filter(&current_items, target);
+        let target = self.apply_cbbe_compat_filter(current_items, target);
         let want: Vec<viper::appearance::Item> = target.iter().copied().filter(|t| !refused.contains(t)).collect();
         let same = current_items.len() == want.len()
             && want.iter().all(|t| current_items.iter().any(|c| c.hash == t.hash && c.variant == t.variant));
@@ -1205,29 +1263,33 @@ impl Wardrobe {
             target.len()
         );
         let msg = format!("Applied staged edits for {who_name}");
-        self.change_from_restore(g, who, &current_items, target, msg, staged_preset)
+        self.change_from_restore(g, who, current_items, target, msg, staged_preset)
     }
 
     /// Checks one protagonist ped (either the active player or the nearby non-played partner)
     /// against its pinned preset and re-applies it if the outfit drifted (or swaps the active
     /// player to the preset's custom ped model if pinned to a non-lead model such as an NPC).
     /// Returns `true` if a restore or model-swap job was started.
-    fn try_restore_pin(&mut self, g: &Game<'_>, ped: &viper::Ped<'_>, model: Model, slot: usize, is_partner: bool) -> bool {
+    fn try_restore_pin(
+        &mut self,
+        g: &Game<'_>,
+        who: ScriptHandle,
+        current_items: &[viper::appearance::Item],
+        model: Model,
+        slot: usize,
+        is_partner: bool,
+    ) -> bool {
         let path = self.preset_pins[slot].clone();
         if path.is_empty() {
             return false;
         }
         let Some(p) = self.preset(g, &path) else { return false };
-        let Ok(who) = ped.entity().handle() else { return false };
         if self.pin_paused_for[slot] == Some(who) {
             return false;
         }
         if self.last.as_ref().is_some_and(|(j, until)| j.who == who && g.now_ms() < *until) {
             return false;
         }
-        let Ok(o) = viper::appearance::Outfit::of(g, ped) else { return false };
-        let current_items = o.items(g);
-        o.release(g);
         // Lead peds may report 0-1 items briefly while their default outfit streams in;
         // natively redirected NPC peds can legitimately have 0 items until dressed.
         let is_lead = model == LEAD_MAN || model == LEAD_WOMAN;
@@ -1236,7 +1298,7 @@ impl Wardrobe {
         }
         // Keep last_seen fresh for offline inspection.
         if !current_items.is_empty() {
-            self.profiles.leads[slot].last_seen = current_items.clone();
+            self.profiles.leads[slot].last_seen = current_items.to_vec();
         }
         // Custom ped model preset (e.g. an NPC like Vickie pinned to Lucia or Jason):
         // keep the archetype redirect active so future save loads/switches spawn the protagonist
@@ -1274,9 +1336,9 @@ impl Wardrobe {
         let refused: &[viper::appearance::Item] = self.refused.iter().find(|r| r.0 == who).map_or(&[], |r| r.1.as_slice());
         let target = if p.model == 0 {
             let mut merged = match self.preset_mode {
-                PresetMode::ClothingOnly => self.merge_preset_clothing_only(&current_items, &p.items),
-                PresetMode::BodyOnly => self.merge_preset_body_only(&current_items, &p.items),
-                PresetMode::Full => self.redress(&current_items, &p.items),
+                PresetMode::ClothingOnly => self.merge_preset_clothing_only(current_items, &p.items),
+                PresetMode::BodyOnly => self.merge_preset_body_only(current_items, &p.items),
+                PresetMode::Full => self.redress(current_items, &p.items),
             };
             if let Some(saved_hair) = self.body_hair.get(model.hash()) {
                 if let Some(updated) = body_hair::apply_to_items(&merged, saved_hair, |h| self.piece_kind_of(h), refused) {
@@ -1284,8 +1346,8 @@ impl Wardrobe {
                 }
             }
             merged
-        } else if self.preset_mode == PresetMode::ClothingOnly && self.has_identity_items(&current_items) {
-            let mut merged = self.merge_preset_clothing_only(&current_items, &p.items);
+        } else if self.preset_mode == PresetMode::ClothingOnly && self.has_identity_items(current_items) {
+            let mut merged = self.merge_preset_clothing_only(current_items, &p.items);
             if let Some(saved_hair) = self.body_hair.get(model.hash()) {
                 if let Some(updated) = body_hair::apply_to_items(&merged, saved_hair, |h| self.piece_kind_of(h), refused) {
                     merged = updated;
@@ -1293,7 +1355,7 @@ impl Wardrobe {
             }
             merged
         } else if self.preset_mode == PresetMode::BodyOnly {
-            let mut merged = self.merge_preset_body_only(&current_items, &p.items);
+            let mut merged = self.merge_preset_body_only(current_items, &p.items);
             if let Some(updated) = body_hair::apply_to_items(&merged, &p.body_hair, |h| self.piece_kind_of(h), refused) {
                 merged = updated;
             }
@@ -1307,7 +1369,7 @@ impl Wardrobe {
             body_hair::apply_to_items(&p.items, &p.body_hair, |h| self.piece_kind_of(h), refused)
                 .unwrap_or_else(|| p.items.clone())
         };
-        let target = self.apply_cbbe_compat_filter(&current_items, target);
+        let target = self.apply_cbbe_compat_filter(current_items, target);
         if target.is_empty() {
             return false;
         }
@@ -1319,7 +1381,7 @@ impl Wardrobe {
             && want.iter().all(|t| current_items.iter().any(|c| c.hash == t.hash && c.variant == t.variant));
         if same {
             // Already on (the save kept it, or it was put on before): that is the current preset.
-            self.note_if_new(g, who, &path, &current_items);
+            self.note_if_new(g, who, &path, current_items);
             return false;
         }
         // Ensure the catalog is loaded before calling `change`.
@@ -1332,23 +1394,27 @@ impl Wardrobe {
         } else {
             format!("Restored preset: {}", p.name)
         };
-        self.change_from_restore(g, who, &current_items, target, msg, Some(path))
+        self.change_from_restore(g, who, current_items, target, msg, Some(path))
     }
 
     /// In `Body Only` mode (when no pinned preset handled this character), restores the character's
     /// persisted body parts, morphs, and body/genital hair from `profiles.txt` while leaving all
     /// clothing completely free to be changed via the regular in-game wardrobe.
-    fn try_restore_saved_body(&mut self, g: &Game<'_>, ped: &viper::Ped<'_>, model: Model, slot: usize, is_partner: bool) -> bool {
+    fn try_restore_saved_body(
+        &mut self,
+        g: &Game<'_>,
+        who: ScriptHandle,
+        current_items: &[viper::appearance::Item],
+        model: Model,
+        slot: usize,
+        is_partner: bool,
+    ) -> bool {
         if self.preset_mode != PresetMode::BodyOnly || self.profiles.leads[slot].saved_body.is_empty() {
             return false;
         }
-        let Ok(who) = ped.entity().handle() else { return false };
         if self.last.as_ref().is_some_and(|(j, until)| j.who == who && g.now_ms() < *until) {
             return false;
         }
-        let Ok(o) = viper::appearance::Outfit::of(g, ped) else { return false };
-        let current_items = o.items(g);
-        o.release(g);
         let is_lead = model == LEAD_MAN || model == LEAD_WOMAN;
         if is_lead && current_items.len() <= 1 {
             return false;
@@ -1358,13 +1424,13 @@ impl Wardrobe {
         }
         let saved_body = self.profiles.leads[slot].saved_body.clone();
         let refused: &[viper::appearance::Item] = self.refused.iter().find(|r| r.0 == who).map_or(&[], |r| r.1.as_slice());
-        let mut target = self.merge_preset_body_only(&current_items, &saved_body);
+        let mut target = self.merge_preset_body_only(current_items, &saved_body);
         if let Some(saved_hair) = self.body_hair.get(model.hash()) {
             if let Some(updated) = body_hair::apply_to_items(&target, saved_hair, |h| self.piece_kind_of(h), refused) {
                 target = updated;
             }
         }
-        let target = self.apply_cbbe_compat_filter(&current_items, target);
+        let target = self.apply_cbbe_compat_filter(current_items, target);
         let want: Vec<viper::appearance::Item> = target.iter().copied().filter(|t| !refused.contains(t)).collect();
         let same = current_items.len() == want.len()
             && want.iter().all(|t| current_items.iter().any(|c| c.hash == t.hash && c.variant == t.variant));
@@ -1384,27 +1450,30 @@ impl Wardrobe {
         } else {
             String::from("Restored body profile (Body Only)")
         };
-        self.change_from_restore(g, who, &current_items, target, msg, None)
+        self.change_from_restore(g, who, current_items, target, msg, None)
     }
 
     /// Re-applies this character's persisted body/genital hair choices (`body_hair.txt`) whenever
     /// GTA VI, the native wardrobe, cutscenes, character switches, or external mods (`bbc-mods`
     /// `wardrobe_naked`) revert or overwrite them. Touches ONLY customized body/genital hair kinds,
     /// leaving all clothing, naked state, and CBBE/vi_body meshes 100% untouched.
-    fn try_restore_body_hair(&mut self, g: &Game<'_>, ped: &viper::Ped<'_>, model: Model, is_partner: bool) -> bool {
+    fn try_restore_body_hair(
+        &mut self,
+        g: &Game<'_>,
+        who: ScriptHandle,
+        current_items: &[viper::appearance::Item],
+        model: Model,
+        is_partner: bool,
+    ) -> bool {
         if !self.sliders.persist_body_hair {
             return false;
         }
         let Some(saved_hair) = self.body_hair.get(model.hash()).cloned() else {
             return false;
         };
-        let Ok(who) = ped.entity().handle() else { return false };
         if self.last.as_ref().is_some_and(|(j, until)| j.who == who && g.now_ms() < *until) {
             return false;
         }
-        let Ok(o) = viper::appearance::Outfit::of(g, ped) else { return false };
-        let current_items = o.items(g);
-        o.release(g);
         let is_lead = model == LEAD_MAN || model == LEAD_WOMAN;
         if is_lead && current_items.len() <= 1 {
             return false;
@@ -1412,24 +1481,16 @@ impl Wardrobe {
         if self.load(g).is_err() {
             return false;
         }
-        self.observe_anchor_for_model(model.hash(), &current_items);
+        self.observe_anchor_for_model(model.hash(), current_items);
         let refused: &[viper::appearance::Item] = self.refused.iter().find(|r| r.0 == who).map_or(&[], |r| r.1.as_slice());
-        let Some(target) = body_hair::apply_to_items(&current_items, &saved_hair, |h| self.piece_kind_of(h), refused) else {
+        let Some(target) = body_hair::apply_to_items(current_items, &saved_hair, |h| self.piece_kind_of(h), refused) else {
             if !is_partner {
                 self.hair_guard.note_clean(g.now_ms());
             }
             return false;
         };
         let now = g.now_ms();
-        // Order-independent signature of this ped's current outfit so if an external mod (such as
-        // `bbc-mods` `wardrobe_naked` / `undress-wardrobe`) or the engine fights our hair strip,
-        // `RestoreGuard` backs off smoothly and trips a 60s circuit breaker after 3 hits in 20s
-        // instead of hammering `PED_APPLY_OUTFIT_REQUEST` every 4.5s and flashing CBBE morphs!
-        let mut sig = model.hash();
-        for it in &current_items {
-            sig ^= (u64::from(it.hash) << 32) | u64::from(it.variant);
-            sig = sig.rotate_left(7).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-        }
+        let sig = Self::items_fingerprint(model.hash(), current_items);
         let retry_n = if !is_partner {
             match self.hair_guard.allow(now, sig) {
                 Ok(n) => n,
@@ -1481,9 +1542,9 @@ impl Wardrobe {
         let show_toast = self.last_bg_toast_ms == 0 || now.saturating_sub(self.last_bg_toast_ms) >= 30_000;
         if show_toast {
             self.last_bg_toast_ms = now;
-            self.change_from_restore(g, who, &current_items, target, msg, None)
+            self.change_from_restore(g, who, current_items, target, msg, None)
         } else {
-            self.change_from_restore_silent(g, who, &current_items, target, msg, None)
+            self.change_from_restore_silent(g, who, current_items, target, msg, None)
         }
     }
 
@@ -1492,17 +1553,20 @@ impl Wardrobe {
     /// items** (e.g. after `bbc-mods`'s `Naked` wardrobe option or external undress stripped all
     /// clothes), attaches 1 tiny unobtrusive anchor accessory (preferring `bbc-mods`-safe ear/body
     /// studs & anklets when `bbc-mods` is active) without touching clothes or CBBE body meshes.
-    fn try_protect_anchor_accessory(&mut self, g: &Game<'_>, ped: &viper::Ped<'_>, model: Model, is_partner: bool) -> bool {
+    fn try_protect_anchor_accessory(
+        &mut self,
+        g: &Game<'_>,
+        who: ScriptHandle,
+        current_items: &[viper::appearance::Item],
+        model: Model,
+        is_partner: bool,
+    ) -> bool {
         if !self.sliders.keep_anchor_accessory {
             return false;
         }
-        let Ok(who) = ped.entity().handle() else { return false };
         if self.last.as_ref().is_some_and(|(j, until)| j.who == who && g.now_ms() < *until) {
             return false;
         }
-        let Ok(o) = viper::appearance::Outfit::of(g, ped) else { return false };
-        let current_items = o.items(g);
-        o.release(g);
         // Never touch an empty/uninitialized ped while streaming in.
         if current_items.len() <= 1 {
             return false;
@@ -1510,16 +1574,16 @@ impl Wardrobe {
         if self.pieces.is_empty() && self.load(g).is_err() {
             return false;
         }
-        self.observe_anchor_for_model(model.hash(), &current_items);
+        self.observe_anchor_for_model(model.hash(), current_items);
         if crate::anchor::has_anti_reset_item(
-            &current_items,
+            current_items,
             |h| self.piece_kind_of(h),
             |h| self.is_identity_hash(h),
         ) {
             return false;
         }
-        let mut target = current_items.clone();
-        let Some(anchor) = self.ensure_anchor_on_target(g, who, &current_items, &mut target) else {
+        let mut target = current_items.to_vec();
+        let Some(anchor) = self.ensure_anchor_on_target(g, who, current_items, &mut target) else {
             return false;
         };
         self.last_pin_apply = 3; // 3 * 1.5s = 4.5s cooldown
@@ -1536,7 +1600,7 @@ impl Wardrobe {
         } else {
             String::from("Kept anti-reset anchor accessory")
         };
-        self.change_from_restore_silent(g, who, &current_items, target, msg, None)
+        self.change_from_restore_silent(g, who, current_items, target, msg, None)
     }
 
     /// Background watcher: re-applies Jason's or Lucia's pinned preset (both active player and
@@ -1591,6 +1655,7 @@ impl Wardrobe {
                 // state so zero stale navigation flags leak across saves, and re-arm pins/hair.
                 self.pin_paused_for = [None, None];
                 self.hair_guard.reset();
+                self.persist_steady = [None, None];
                 crate::wardrobe_native::reset_session_state();
             }
             self.pin_seen_who = Some(who);
@@ -1607,11 +1672,13 @@ impl Wardrobe {
         let in_native_wardrobe = crate::wardrobe_native::is_in_wardrobe();
         if in_native_wardrobe {
             self.was_in_native_wardrobe = true;
+            self.persist_steady = [None, None];
             return;
         }
         if self.was_in_native_wardrobe {
             self.was_in_native_wardrobe = false;
             self.hair_guard.reset();
+            self.persist_steady = [None, None];
         }
 
         if self.menu_open
@@ -1648,7 +1715,11 @@ impl Wardrobe {
         let is_lucia_active = model == LEAD_WOMAN || self.lead_redirects[1] == Some(model);
         crate::wardrobe_native::set_player_is_lucia(is_lucia_active);
         let Some(slot) = self.active_lead_slot(model) else {
-            let _ = self.try_restore_body_hair(g, &me, model, false);
+            if self.sliders.persist_body_hair && self.body_hair.get(model.hash()).is_some() {
+                if let Some(items) = Self::snapshot_outfit_items(g, &me) {
+                    let _ = self.try_restore_body_hair(g, who, &items, model, false);
+                }
+            }
             return;
         };
         self.last_lead_slot = slot;
@@ -1657,31 +1728,52 @@ impl Wardrobe {
         if self.pin_swapped_from.is_some_and(|prev| prev != who) {
             self.pin_swapped_from = None;
         }
-        // 1. Apply any pending edits staged for this protagonist while they were offline.
-        if self.try_apply_staged(g, &me, model, slot, false) {
-            return;
-        }
-        // 2. Restore pinned preset (Full, Clothing Only, or Body Only).
-        if self.try_restore_pin(g, &me, model, slot, false) {
-            return;
-        }
-        let pin_missing = !self.preset_pins[slot].is_empty() && self.preset(g, &self.preset_pins[slot]).is_none();
-        let pin_inactive = self.preset_pins[slot].is_empty() || self.pin_paused_for[slot] == Some(who) || pin_missing;
-        if pin_inactive {
-            // 3. Standalone Body Only persisted profile (no pinned preset needed).
-            if self.try_restore_saved_body(g, &me, model, slot, false) {
-                return;
+
+        // Snapshot player's outfit ONCE (1× OUTFIT_LOCK instead of 4×-5×) and skip all checks
+        // completely when the ped's `(who, model, items_fingerprint, state_sig)` is unchanged!
+        let need_me_staged = self.profiles.leads[slot].staged.pending;
+        let need_me_pin = !self.preset_pins[slot].is_empty();
+        let need_me_body =
+            self.preset_mode == PresetMode::BodyOnly && !self.profiles.leads[slot].saved_body.is_empty();
+        let need_me_hair =
+            self.sliders.persist_body_hair && self.body_hair.get(model.hash()).is_some();
+        let need_me_anchor = self.sliders.keep_anchor_accessory;
+        if need_me_staged || need_me_pin || need_me_body || need_me_hair || need_me_anchor {
+            if let Some(current_items) = Self::snapshot_outfit_items(g, &me) {
+                let fp = Self::items_fingerprint(model.hash(), &current_items);
+                let state_sig = self.persist_state_sig(slot, model, who);
+                let steady_key = (who, model.hash(), fp, state_sig);
+                if self.persist_steady[0] != Some(steady_key) {
+                    let in_cooldown = self.last.as_ref().is_some_and(|(j, until)| j.who == who && now < *until);
+                    let mut acted = false;
+                    if need_me_staged && self.try_apply_staged(g, who, &current_items, model, slot, false) {
+                        acted = true;
+                    }
+                    if !acted && need_me_pin && self.try_restore_pin(g, who, &current_items, model, slot, false) {
+                        acted = true;
+                    }
+                    if !acted {
+                        let pin_missing = need_me_pin && self.preset(g, &self.preset_pins[slot]).is_none();
+                        let pin_inactive = !need_me_pin || self.pin_paused_for[slot] == Some(who) || pin_missing;
+                        if pin_inactive && need_me_body && self.try_restore_saved_body(g, who, &current_items, model, slot, false) {
+                            acted = true;
+                        }
+                    }
+                    if !acted && need_me_hair && self.try_restore_body_hair(g, who, &current_items, model, false) {
+                        acted = true;
+                    }
+                    if !acted && need_me_anchor && self.try_protect_anchor_accessory(g, who, &current_items, model, false) {
+                        acted = true;
+                    }
+                    if acted {
+                        self.persist_steady[0] = None;
+                        return;
+                    }
+                    if !in_cooldown && current_items.len() > 1 {
+                        self.persist_steady[0] = Some(steady_key);
+                    }
+                }
             }
-        }
-        // 4. Unconditional 10-kind body/genital hair persistence (active even with pinned presets,
-        //    native wardrobe edits, or bbc-mods Naked — touches ONLY saved hair slots).
-        if self.try_restore_body_hair(g, &me, model, false) {
-            return;
-        }
-        // 5. Passive anti-outfit-reset anchor accessory guard (protects 0-clothing outfits
-        //    including bbc-mods's Naked wardrobe option from GTA VI's blue-jeans fallback).
-        if self.try_protect_anchor_accessory(g, &me, model, false) {
-            return;
         }
         // Also keep the non-played partner protagonist (e.g. when called while solo or after edits)
         // in their staged edits, pinned preset, Body Only profile, saved body/genital hair, or
@@ -1704,29 +1796,48 @@ impl Wardrobe {
             if !ped.is_alive() {
                 continue;
             }
-            if ped.entity().handle().ok() == me_handle {
+            let Ok(other_who) = ped.entity().handle() else { continue };
+            if Some(other_who) == me_handle {
                 continue;
             }
             if ped.model().ok() == Some(other_model) {
-                if need_other_staged && self.try_apply_staged(g, &ped, other_model, other_slot, true) {
-                    break;
-                }
-                if need_other_pin && self.try_restore_pin(g, &ped, other_model, other_slot, true) {
-                    break;
-                }
-                let other_who = ped.entity().handle().ok();
-                let other_pin_missing =
-                    need_other_pin && self.preset(g, &self.preset_pins[other_slot]).is_none();
-                let other_pin_inactive =
-                    !need_other_pin || self.pin_paused_for[other_slot] == other_who || other_pin_missing;
-                if other_pin_inactive && need_other_body && self.try_restore_saved_body(g, &ped, other_model, other_slot, true) {
-                    break;
-                }
-                if need_other_hair && self.try_restore_body_hair(g, &ped, other_model, true) {
-                    break;
-                }
-                if need_other_anchor {
-                    let _ = self.try_protect_anchor_accessory(g, &ped, other_model, true);
+                if let Some(other_items) = Self::snapshot_outfit_items(g, &ped) {
+                    let fp = Self::items_fingerprint(other_model.hash(), &other_items);
+                    let state_sig = self.persist_state_sig(other_slot, other_model, other_who);
+                    let steady_key = (other_who, other_model.hash(), fp, state_sig);
+                    if self.persist_steady[1] != Some(steady_key) {
+                        let in_cooldown = self.last.as_ref().is_some_and(|(j, until)| j.who == other_who && now < *until);
+                        let mut acted = false;
+                        if need_other_staged && self.try_apply_staged(g, other_who, &other_items, other_model, other_slot, true) {
+                            acted = true;
+                        }
+                        if !acted && need_other_pin && self.try_restore_pin(g, other_who, &other_items, other_model, other_slot, true) {
+                            acted = true;
+                        }
+                        if !acted {
+                            let other_pin_missing =
+                                need_other_pin && self.preset(g, &self.preset_pins[other_slot]).is_none();
+                            let other_pin_inactive =
+                                !need_other_pin || self.pin_paused_for[other_slot] == Some(other_who) || other_pin_missing;
+                            if other_pin_inactive
+                                && need_other_body
+                                && self.try_restore_saved_body(g, other_who, &other_items, other_model, other_slot, true)
+                            {
+                                acted = true;
+                            }
+                        }
+                        if !acted && need_other_hair && self.try_restore_body_hair(g, other_who, &other_items, other_model, true) {
+                            acted = true;
+                        }
+                        if !acted && need_other_anchor {
+                            acted = self.try_protect_anchor_accessory(g, other_who, &other_items, other_model, true);
+                        }
+                        if acted {
+                            self.persist_steady[1] = None;
+                        } else if !in_cooldown && other_items.len() > 1 {
+                            self.persist_steady[1] = Some(steady_key);
+                        }
+                    }
                 }
                 break;
             }

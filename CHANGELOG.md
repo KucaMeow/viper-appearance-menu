@@ -2,14 +2,24 @@
 
 ## v0.1.22-beta.41
 
-- **Clean `v0.1.22-beta.22` Base + Refined Auto-Alignment ONLY (100% Untouched `bbc-mods` / `VICBBE` / `VISF` Coexistence)**:
-  - Rebuilt strictly from the verified `v0.1.22-beta.22` base (F8 / Phone OS Appearance Menu, hair / body / genital hair persistence, outfits, Face Sculptor, Body Sliders with automatic `vi_body.dll` yield).
+- **Native BBC Mods Plugin Host (`src/bbc_host.rs`, Launcher UI `Load BBC Plugins (mods/bbc/)` toggle — ON by default)**:
+  - Automatically discovers and loads real BBC Mods plugins from `%LOCALAPPDATA%\VIper\mods\bbc\` (and `<runtime_exe_dir>\mods\bbc\` / `<cwd>\mods\bbc\`) in deterministic order (`bbc_mods.dll` -> `vi_body.dll` -> `mandy_overhaul.dll` -> any extra `*.dll`), calling `bbc_mod_init(title_base, title_tls_index)` cleanly — **no `xinput1_4.dll` proxy required!**
+  - Uses dynamic PEB `kernel32.dll` resolution (100% `#![no_std]`, zero static imports, `VIPER_LINK` exported).
+  - Checks `GetModuleHandleW` before loading each DLL so already-loaded BBC plugins (e.g. if `xinput1_4.dll` is present) are skipped cleanly with zero double-init, and re-probes `EXTERNAL_BODY_MOD` immediately after `vi_body.dll` loads so Appearance Menu automatically yields body sliders to real `vi_body.dll` while keeping Height Scale, Auto-Alignment, Head Scale, 5-Zone Jiggle Physics, Face Sculptor, and Phone OS controls active.
+- **Full 5-Zone Jiggle Physics (23 Verified GTA VI Bones — `height.rs`, `sliders.rs`, `lib.rs`, Launcher UI)**:
+  - Expanded EMA + bounded damped spring-mass jiggle physics across all 5 body zones: **Breasts** (`SEC_L/R_Full/Mid_Breast`), **Butt / Glutes** (`BM/MH_L/R_Butt`), **Thighs** (`MH/BM_L/R_Thigh`), **Belly / Stomach** (`BM_Stomach*`), and **Male Genitals** (`MH_C_Penis*`, `Scrotum`, `Testicle`).
+  - Added **Mirror to All Jiggle Parts** (default ON) plus per-zone independent tuning and persistence (`jiggle_mirror_all`, `jiggle_butt`, `jiggle_thighs`, `jiggle_belly`, `jiggle_genitals`) with zero static stretch on CBBE/Wardrobe shapes.
+- **Eliminated Outfit & Accessory Swap Hitch (`holster.rs`, `catalog.rs`, `presets.rs`, `lib.rs`)**:
+  - Replaced O(N) 20,000-entry linear catalog scans in `holster.rs` with O(1) Swiss-table probes (`catalog::kind_of_piece_fast` + `catalog::model_of_fast`) with miss caches, region-cached `SafeMem` + per-model memoization, and strict `leg || !self.taken.is_empty()` gating (eliminating 1,500–4,000 `VirtualQuery` kernel syscalls on every hat/glasses/mask toggle!).
+  - Reduced `presets.rs` (`persist_tick`) from 4×–5× `OUTFIT_LOCK` acquisitions every 1.5 s to a single snapshot + steady-state fingerprint skip (`persist_steady`) with memoized catalog miss caching (`fast_kind_cache`).
+- **Clean `v0.1.22-beta.22` Base + Refined Auto-Alignment + Head Scale (100% Untouched `bbc-mods` / `VICBBE` / `VISF` Coexistence)**:
+  - Preserved all 4 unique contributions cleanly: **5-Zone Jiggle Physics**, **Head Size Scale (25%–300%)**, **Height Scaling + Refined Auto-Alignment**, and **`EXTERNAL_BODY_MOD` clean yield**.
   - Left `SHOP_MENU` (`0x03E9_B500` / `0x01B9_6760`), `CTheText::Lookup` (`0x0375_D280`), Pause Menu, `generic_dynamic_list`, `Loadout Wheel`, and `scrThread::UpdateAll` **100% untouched** so real `bbc-mods` + `VICBBE` + `VISF` own them completely with zero hook or pool interference.
   - Preserved `RVA_REQ_ADD` (`0x01D8_E120`) safely chained for shaved genital/body hair persistence only.
   - Fixed `EXTERNAL_BODY_MOD` detection in `sliders.rs` to check strictly `ApplyBodyshape` (`0x0118_2D30`) + `LookupFlex31266` (`0x03E4_95E0`) so `vi_body.dll` yields body sliders cleanly while `VISF` / `Hot-CofVIe` posing hooks on `PoseAndUpdateFused` (`0x04DA_5740`) never trigger false body-slider yield.
   - Kept all refined **Auto-Alignment** improvements:
-    - Rock-solid free-roam suppression gate (`is_paired_scene`: locomotion speed + capsule/paired-scene check) and anatomical priority scoring (hands on hips never steal priority from `Pelvis <-> Pelvis`).
-    - Animation-name-locked auto-alignment reading BOTH `bbc-mods.log` (`VISF`) and `hotcofvie.log` (Official Hot-CofVIe v1.3.0 scenes, in-car scenes, post-scene bed cuddle, and 500 ms transition grace window), with enhanced Diagnostic HUD (`Source: ANIM LOCK` / `GEOMETRY`, `PAIRED` / `FREE ROAM`, live bone distances).
+    - Rock-solid free-roam suppression gate (`is_paired_scene`: locomotion speed + capsule/paired-scene check) and anatomical priority scoring (`+18 cm` hand penalty so hands on hips never steal priority from `Pelvis <-> Pelvis`).
+    - Animation-name-locked auto-alignment reading BOTH `bbc-mods.log` (`VISF`) and `hotcofvie.log` (Official Hot-CofVIe v1.3.0 scenes, in-car scenes, post-scene bed cuddle, and 500 ms transition grace window), with live Diagnostic HUD (`Source: ANIM LOCK` / `GEOMETRY`, `PAIRED` / `FREE ROAM`, live bone distances).
     - Deterministic deferred `PoseAndUpdateFused` (`0x04DA_5740`) hook chaining when `hotcofvie.asi` / `vise_core.dll` is present.
 
 ## v0.1.22-beta.22

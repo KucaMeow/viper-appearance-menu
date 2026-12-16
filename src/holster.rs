@@ -51,14 +51,44 @@ const PROPERTY: usize = 24;
 /// How long a step of the change of clothes may take.
 const STEP_MS: u64 = 6000;
 
-fn get<T: Copy>(at: usize) -> Option<T> {
-    let len = core::mem::size_of::<T>();
-    if !(0x1_0000..0x7FFF_FFFE_0000).contains(&at) {
-        return None;
+/// Region-cached safe memory reader: remembers the last committed readable region `(lo..hi)` so
+/// probing the model registry costs ~2–4 `VirtualQuery` calls instead of 1,500–4,000 syscalls!
+#[derive(Default)]
+struct SafeMem {
+    lo: usize,
+    hi: usize,
+}
+
+impl SafeMem {
+    #[inline]
+    fn ok(&mut self, at: usize, len: usize) -> bool {
+        if !(0x1_0000..0x7FFF_FFFE_0000).contains(&at) {
+            return false;
+        }
+        let Some(end) = at.checked_add(len) else {
+            return false;
+        };
+        let mut p = at;
+        while p < end {
+            if !(self.lo..self.hi).contains(&p) {
+                match sys::query(p) {
+                    Some(r) if r.readable() => (self.lo, self.hi) = (r.base, r.base + r.size),
+                    _ => return false,
+                }
+            }
+            if self.hi <= p {
+                return false;
+            }
+            p = self.hi;
+        }
+        true
     }
-    let r = sys::query(at)?;
-    // SAFETY: committed and readable, checked just now.
-    (r.readable() && at + len <= r.base + r.size).then(|| unsafe { rd(at) })
+
+    #[inline]
+    fn get<T: Copy>(&mut self, at: usize) -> Option<T> {
+        // SAFETY: committed and readable, checked via cached region bounds.
+        self.ok(at, core::mem::size_of::<T>()).then(|| unsafe { rd(at) })
+    }
 }
 
 fn put_u32(at: usize, v: u32) -> bool {
@@ -73,11 +103,11 @@ fn put_u32(at: usize, v: u32) -> bool {
 }
 
 /// The address of the model property `key` of a model, if it has one.
-fn model_property(model: u64, key: u32) -> Option<usize> {
-    let head: usize = get(game_addr(REGISTRY))?;
-    let groups = get::<u32>(head)? as usize;
-    let array: usize = get(head + 8)?;
-    let lists: usize = get(head + LISTS)?;
+fn model_property(mem: &mut SafeMem, model: u64, key: u32) -> Option<usize> {
+    let head: usize = mem.get(game_addr(REGISTRY))?;
+    let groups = mem.get::<u32>(head)? as usize;
+    let array: usize = mem.get(head + 8)?;
+    let lists: usize = mem.get(head + LISTS)?;
     if !groups.is_power_of_two() {
         return None;
     }
@@ -85,24 +115,28 @@ fn model_property(model: u64, key: u32) -> Option<usize> {
     let mut slot = None;
     'find: for _ in 0..groups {
         let grp = array + g * GROUP;
-        for j in 0..16 {
-            if get::<u8>(grp + j)? < 0x80 && get::<u64>(grp + 16 + j * SLOT)? == model {
+        let ctrl: [u8; 16] = mem.get(grp)?;
+        let mut saw_empty = false;
+        for (j, &c) in ctrl.iter().enumerate() {
+            if c < 0x80 && mem.get::<u64>(grp + 16 + j * SLOT)? == model {
                 slot = Some(grp + 16 + j * SLOT);
                 break 'find;
+            } else if c == 0x80 {
+                saw_empty = true;
             }
         }
-        if (0..16).any(|j| get::<u8>(grp + j) == Some(0x80)) {
+        if saw_empty {
             return None;
         }
         g = (g + 1) & (groups - 1);
     }
-    let index = get::<u16>(slot? + SLOT_PROPS)? as usize;
+    let index = mem.get::<u16>(slot? + SLOT_PROPS)? as usize;
     if index == 0xFFFF {
         return None;
     }
-    let list: usize = get(lists + index * 16)?;
-    let n = get::<u16>(lists + index * 16 + 8)? as usize;
-    (0..n.min(64)).map(|k| list + k * PROPERTY).find(|&p| get::<u32>(p) == Some(key))
+    let list: usize = mem.get(lists + index * 16)?;
+    let n = mem.get::<u16>(lists + index * 16 + 8)? as usize;
+    (0..n.min(64)).map(|k| list + k * PROPERTY).find(|&p| mem.get::<u32>(p) == Some(key))
 }
 
 /// One hip tag taken out of a model property: where the property is, and the count before.
@@ -116,25 +150,25 @@ struct Taken {
 impl Taken {
     /// A tag taken out before (by an earlier copy of the mod): the value just past the count, and
     /// the property made with one value more.
-    fn found(prop: usize, value: u32) -> Option<Self> {
-        let made = get::<u32>(prop + 8)?;
-        let count = get::<u32>(prop + 12)?;
-        let values: usize = get(prop + 16)?;
-        (made == count + 1 && count < 32 && get::<u32>(values + 4 * count as usize) == Some(value))
+    fn found(mem: &mut SafeMem, prop: usize, value: u32) -> Option<Self> {
+        let made = mem.get::<u32>(prop + 8)?;
+        let count = mem.get::<u32>(prop + 12)?;
+        let values: usize = mem.get(prop + 16)?;
+        (made == count + 1 && count < 32 && mem.get::<u32>(values + 4 * count as usize) == Some(value))
             .then_some(Self { prop, value, count: count + 1 })
     }
 
     /// Takes the tag `value` out of the property at `prop`.
-    fn take(prop: usize, value: u32) -> Option<Self> {
-        let count = get::<u32>(prop + 12)?;
-        let values: usize = get(prop + 16)?;
+    fn take(mem: &mut SafeMem, prop: usize, value: u32) -> Option<Self> {
+        let count = mem.get::<u32>(prop + 12)?;
+        let values: usize = mem.get(prop + 16)?;
         if count == 0 || count > 32 {
             return None;
         }
-        let i = (0..count as usize).find(|&i| get::<u32>(values + 4 * i) == Some(value))?;
+        let i = (0..count as usize).find(|&i| mem.get::<u32>(values + 4 * i) == Some(value))?;
         let last = values + 4 * (count as usize - 1);
         // The last value takes its place, the tag goes last, out of the count.
-        let other = get::<u32>(last)?;
+        let other = mem.get::<u32>(last)?;
         if !(put_u32(values + 4 * i, other) && put_u32(last, value) && put_u32(prop + 12, count - 1)) {
             return None;
         }
@@ -142,10 +176,10 @@ impl Taken {
     }
 
     /// Puts it back in the count (the values stay in their new order).
-    fn put_back(self) {
-        let Some(values) = get::<usize>(self.prop + 16) else { return };
+    fn put_back(self, mem: &mut SafeMem) {
+        let Some(values) = mem.get::<usize>(self.prop + 16) else { return };
         let last = values + 4 * (self.count as usize - 1);
-        if get::<u32>(self.prop + 12) == Some(self.count - 1) && get::<u32>(last) == Some(self.value) {
+        if mem.get::<u32>(self.prop + 12) == Some(self.count - 1) && mem.get::<u32>(last) == Some(self.value) {
             put_u32(self.prop + 12, self.count);
         }
     }
@@ -163,8 +197,13 @@ pub struct Plan {
 /// The state kept between ticks.
 #[derive(Default)]
 pub struct LegHolster {
-    /// Piece kinds and models already looked up: `(piece, style) -> (kind, model)`.
-    known: BTreeMap<(u32, u32), (u32, u64)>,
+    /// Cached piece kinds (`piece_hash -> kind_hash`, `0` = cached catalog miss) using O(1) Swiss lookup.
+    known_kind: BTreeMap<u32, u32>,
+    /// Cached piece models (`(piece, style) -> model`, `0` = cached miss) — populated lazily ONLY
+    /// when a leg holster is actually worn or hip tags are currently taken out!
+    known_model: BTreeMap<(u32, u32), u64>,
+    /// Memoized `hip_tags` probe results per model (`model -> Vec<(prop_addr, value)>`).
+    hip_tag_cache: BTreeMap<u64, Vec<(usize, u32)>>,
     /// The models whose hip tags are out.
     taken: BTreeMap<u64, Vec<Taken>>,
     /// The worn pieces last acted on, and the ones seen on the last tick (acted on once they stay
@@ -176,23 +215,62 @@ pub struct LegHolster {
 }
 
 /// Whether a model carries one of the hip tags (in the count, or taken out by us).
-fn hip_tags(model: u64) -> Vec<(usize, u32)> {
-    HIP_TAGS
-        .iter()
-        .filter_map(|&(key, value)| model_property(model, key).map(|p| (p, value)))
-        .filter(|&(p, value)| {
-            let count = get::<u32>(p + 12).unwrap_or(0).min(32) as usize;
-            let values = get::<usize>(p + 16).unwrap_or(0);
-            (0..count).any(|i| get::<u32>(values + 4 * i) == Some(value)) || Taken::found(p, value).is_some()
-        })
-        .collect()
+fn hip_tags(mem: &mut SafeMem, model: u64) -> Vec<(usize, u32)> {
+    let mut out = Vec::new();
+    for &(key, value) in &HIP_TAGS {
+        let Some(p) = model_property(mem, model, key) else { continue };
+        let count = mem.get::<u32>(p + 12).unwrap_or(0).min(32) as usize;
+        let values = mem.get::<usize>(p + 16).unwrap_or(0);
+        let mut present = false;
+        for i in 0..count {
+            if mem.get::<u32>(values + 4 * i) == Some(value) {
+                present = true;
+                break;
+            }
+        }
+        if present || Taken::found(mem, p, value).is_some() {
+            out.push((p, value));
+        }
+    }
+    out
 }
 
 impl LegHolster {
-    fn look_up(&mut self, it: Item) -> (u32, u64) {
-        *self.known.entry((it.hash, it.variant)).or_insert_with(|| {
-            (catalog::kind_of_piece(it.hash).unwrap_or(0), catalog::model_of(it.hash, it.variant).unwrap_or(0))
-        })
+    fn kind_of(&mut self, piece_hash: u32) -> u32 {
+        if let Some(&k) = self.known_kind.get(&piece_hash) {
+            return k;
+        }
+        if self.known_kind.len() >= 2048 {
+            self.known_kind.clear();
+        }
+        let k = catalog::kind_of_piece_fast(piece_hash).unwrap_or(0);
+        self.known_kind.insert(piece_hash, k);
+        k
+    }
+
+    fn model_of(&mut self, it: Item) -> u64 {
+        let key = (it.hash, it.variant);
+        if let Some(&m) = self.known_model.get(&key) {
+            return m;
+        }
+        if self.known_model.len() >= 2048 {
+            self.known_model.clear();
+        }
+        let m = catalog::model_of_fast(it.hash, it.variant).unwrap_or(0);
+        self.known_model.insert(key, m);
+        m
+    }
+
+    fn hip_tags_cached(&mut self, mem: &mut SafeMem, model: u64) -> Vec<(usize, u32)> {
+        if let Some(cached) = self.hip_tag_cache.get(&model) {
+            return cached.clone();
+        }
+        if self.hip_tag_cache.len() >= 512 {
+            self.hip_tag_cache.clear();
+        }
+        let found = hip_tags(mem, model);
+        self.hip_tag_cache.insert(model, found.clone());
+        found
     }
 
     /// Looks at what the player wears. While a leg holster is worn, the worn pieces' models should
@@ -214,12 +292,31 @@ impl LegHolster {
             return None;
         }
         self.worn = items.clone();
-        let looked: Vec<(u32, u64)> = items.iter().map(|&it| self.look_up(it)).collect();
-        let leg = looked.iter().any(|l| l.0 == LEG_HOLSTER);
+        let kinds: Vec<u32> = items.iter().map(|&it| self.kind_of(it.hash)).collect();
+        let leg = kinds.iter().any(|&k| k == LEG_HOLSTER);
+
+        // Strict fast-path gate: when NO leg holster is worn AND no hip tags are currently taken,
+        // skip ALL model_of / model_property / hip_tags probes completely — eliminating 1,500–4,000
+        // kernel VirtualQuery syscalls on every hat/glasses/mask/outfit toggle!
+        if !leg && self.taken.is_empty() {
+            return None;
+        }
+
+        let mut mem = SafeMem::default();
+        let looked: Vec<(u32, u64)> = items
+            .iter()
+            .zip(kinds.iter())
+            .map(|(&it, &k)| (k, self.model_of(it)))
+            .collect();
+
         // Models taken out by an earlier copy of the mod are ours to put back.
         for &(_, model) in &looked {
             if model != 0 && !self.taken.contains_key(&model) {
-                let before: Vec<Taken> = hip_tags(model).into_iter().filter_map(|(p, v)| Taken::found(p, v)).collect();
+                let tags = self.hip_tags_cached(&mut mem, model);
+                let before: Vec<Taken> = tags
+                    .into_iter()
+                    .filter_map(|(p, v)| Taken::found(&mut mem, p, v))
+                    .collect();
                 if !before.is_empty() {
                     self.taken.insert(model, before);
                 }
@@ -228,7 +325,11 @@ impl LegHolster {
         let mut want: Vec<u64> = Vec::new();
         if leg {
             for &(kind, model) in &looked {
-                if kind != LEG_HOLSTER && model != 0 && !want.contains(&model) && !hip_tags(model).is_empty() {
+                if kind != LEG_HOLSTER
+                    && model != 0
+                    && !want.contains(&model)
+                    && !self.hip_tags_cached(&mut mem, model).is_empty()
+                {
                     want.push(model);
                 }
             }
@@ -239,7 +340,7 @@ impl LegHolster {
         let worn_models: Vec<u64> = looked.iter().map(|l| l.1).collect();
         let (now, later): (Vec<u64>, Vec<u64>) = give.into_iter().partition(|m| !worn_models.contains(m));
         for m in now {
-            self.give(m);
+            self.give(&mut mem, m);
         }
         if take.is_empty() && later.is_empty() {
             return None;
@@ -250,23 +351,27 @@ impl LegHolster {
         Some(Plan { without, full: items, take, give: later })
     }
 
-    fn give(&mut self, m: u64) {
+    fn give(&mut self, mem: &mut SafeMem, m: u64) {
         if let Some(ts) = self.taken.remove(&m) {
             for t in ts {
-                t.put_back();
+                t.put_back(mem);
             }
+            self.hip_tag_cache.remove(&m);
             viper::log!("holster: hip tags of model {m:016X} put back");
         }
     }
 
     /// The middle of a plan: the belts are off; their tags change.
     pub fn switch(&mut self, plan: &Plan) {
+        let mut mem = SafeMem::default();
         for &m in &plan.give {
-            self.give(m);
+            self.give(&mut mem, m);
         }
         for &m in &plan.take {
-            let ts: Vec<Taken> = hip_tags(m).into_iter().filter_map(|(p, v)| Taken::take(p, v)).collect();
+            let tags = self.hip_tags_cached(&mut mem, m);
+            let ts: Vec<Taken> = tags.into_iter().filter_map(|(p, v)| Taken::take(&mut mem, p, v)).collect();
             if !ts.is_empty() {
+                self.hip_tag_cache.remove(&m);
                 viper::log!("holster: leg holster worn; {} hip tag(s) of model {m:016X} taken out", ts.len());
                 self.taken.insert(m, ts);
             }
