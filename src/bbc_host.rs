@@ -126,27 +126,41 @@ pub fn candidate_bbc_dirs(
     dirs
 }
 
+/// Verified GTA VI 1.0.2.1 static `_tls_index` global (`viper_rt::layout::game::GAME_TLS_INDEX`).
+/// Used as fallback when `larp_loader::tls::redirect` zeroes `IMAGE_TLS_DIRECTORY64.AddressOfIndex`
+/// before VIper mods run.
+pub const GAME_TLS_INDEX_RVA: usize = 0x06E0_8B2C;
+
+/// Reads `SizeOfImage` from a mapped PE32+ image header, returning `0` if invalid.
+unsafe fn read_pe32_plus_size_of_image(base: usize) -> usize {
+    if base < 0x10000 {
+        return 0;
+    }
+    if (base as *const u16).read_unaligned() != 0x5A4D {
+        return 0;
+    }
+    let pe_off = ((base + 0x3C) as *const u32).read_unaligned() as usize;
+    if pe_off > 0x1000 || ((base + pe_off) as *const u32).read_unaligned() != 0x0000_4550 {
+        return 0;
+    }
+    let opt_magic = ((base + pe_off + 24) as *const u16).read_unaligned();
+    if opt_magic != 0x020B {
+        return 0;
+    }
+    ((base + pe_off + 24 + 56) as *const u32).read_unaligned() as usize
+}
+
 /// Reads the title image's static TLS index from PE32+ `DataDirectory[9]` (`IMAGE_TLS_DIRECTORY64`),
 /// matching `bbc-mods/loader/src/lib.rs`.
 ///
 /// # Safety
 /// `base` must point to a mapped PE32+ image whose full `SizeOfImage` bytes are readable.
 pub unsafe fn read_title_tls_index_from_pe(base: usize) -> u32 {
-    if base < 0x10000 {
-        return u32::MAX;
-    }
-    if (base as *const u16).read_unaligned() != 0x5A4D {
+    let size_of_image = read_pe32_plus_size_of_image(base);
+    if size_of_image == 0 {
         return u32::MAX;
     }
     let pe_off = ((base + 0x3C) as *const u32).read_unaligned() as usize;
-    if pe_off > 0x1000 || ((base + pe_off) as *const u32).read_unaligned() != 0x0000_4550 {
-        return u32::MAX;
-    }
-    let opt_magic = ((base + pe_off + 24) as *const u16).read_unaligned();
-    if opt_magic != 0x020B {
-        return u32::MAX;
-    }
-    let size_of_image = ((base + pe_off + 24 + 56) as *const u32).read_unaligned() as usize;
     let num_dirs = ((base + pe_off + 24 + 108) as *const u32).read_unaligned();
     if num_dirs <= 9 {
         return u32::MAX;
@@ -159,6 +173,41 @@ pub unsafe fn read_title_tls_index_from_pe(base: usize) -> u32 {
         }
     }
     u32::MAX
+}
+
+/// Resolves the mapped title's TLS index, falling back to `base + fallback_rva` (`GAME_TLS_INDEX`
+/// `0x06E0_8B2C`) whenever `larp_loader::tls::redirect` has zeroed `IMAGE_TLS_DIRECTORY64.AddressOfIndex`
+/// (or left the PE TLS cell at `0` / invalid).
+///
+/// Returns `(tls_index, source)` where `source` is `"pe"`, `"GAME_TLS_INDEX"`, or `"none"`.
+///
+/// # Safety
+/// `base` must point to a mapped PE32+ image whose full `SizeOfImage` bytes are readable.
+pub unsafe fn resolve_title_tls_index_with_rva(base: usize, fallback_rva: usize) -> (u32, &'static str) {
+    let pe_idx = read_title_tls_index_from_pe(base);
+    if pe_idx != u32::MAX && pe_idx != 0 && pe_idx < 64 {
+        return (pe_idx, "pe");
+    }
+    let size_of_image = read_pe32_plus_size_of_image(base);
+    if fallback_rva != 0 && fallback_rva.saturating_add(4) <= size_of_image {
+        let g_idx = ((base + fallback_rva) as *const u32).read_unaligned();
+        if g_idx != u32::MAX && g_idx < 64 {
+            return (g_idx, "GAME_TLS_INDEX");
+        }
+    }
+    if pe_idx != u32::MAX && pe_idx < 64 {
+        return (pe_idx, "pe");
+    }
+    (u32::MAX, "none")
+}
+
+/// Resolves the mapped GTA VI `1.0.2.1` title TLS index using PE TLS directory + `GAME_TLS_INDEX`
+/// (`0x06E0_8B2C`) fallback.
+///
+/// # Safety
+/// `base` must point to the mapped `game_scarlett_master.exe` PE32+ image.
+pub unsafe fn resolve_title_tls_index(base: usize) -> (u32, &'static str) {
+    resolve_title_tls_index_with_rva(base, GAME_TLS_INDEX_RVA)
 }
 
 #[cfg(all(not(test), target_os = "windows", target_arch = "x86_64"))]
@@ -307,9 +356,9 @@ mod runtime {
             return;
         }
 
-        let title_tls_index = unsafe { read_title_tls_index_from_pe(title_base) };
+        let (title_tls_index, tls_source) = unsafe { resolve_title_tls_index(title_base) };
         viper::log!(
-            "bbc_host: found {} plugin(s) in mods\\bbc (title_base={:#x}, tls_index={})",
+            "bbc_host: found {} plugin(s) in mods\\bbc (title_base={:#x}, tls_index={} [source={tls_source}])",
             candidates.len(),
             title_base,
             title_tls_index
@@ -337,7 +386,7 @@ mod runtime {
             if !sym.is_null() {
                 let init: BbcModInitFn = unsafe { core::mem::transmute(sym) };
                 viper::log!(
-                    "bbc_host: initializing {name_lower} from {full_path} (base={:#x}, tls_index={})",
+                    "bbc_host: initializing {name_lower} from {full_path} (base={:#x}, tls_index={} [source={tls_source}])",
                     title_base,
                     title_tls_index
                 );
@@ -458,5 +507,43 @@ mod tests {
 
         let got = unsafe { read_title_tls_index_from_pe(base) };
         assert_eq!(got, 7);
+        assert_eq!(unsafe { resolve_title_tls_index_with_rva(base, 0x500) }, (7, "pe"));
+    }
+
+    #[test]
+    fn falls_back_to_game_tls_index_when_pe_address_of_index_is_zeroed() {
+        // Simulate `larp_loader::tls::redirect` zeroing `IMAGE_TLS_DIRECTORY64.AddressOfIndex`:
+        // PE lookup returns `u32::MAX`, so `resolve_title_tls_index_with_rva` must recover the
+        // real static TLS index from the `GAME_TLS_INDEX` global!
+        let mut img = vec![0u8; 0x1000];
+        let base = img.as_ptr() as usize;
+        img[0..2].copy_from_slice(&0x5A4Du16.to_le_bytes());
+        img[0x3C..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+        img[0x80..0x84].copy_from_slice(&0x0000_4550u32.to_le_bytes());
+        let opt = 0x80 + 24;
+        img[opt..opt + 2].copy_from_slice(&0x020Bu16.to_le_bytes());
+        let img_len = img.len() as u32;
+        img[opt + 56..opt + 60].copy_from_slice(&img_len.to_le_bytes());
+        img[opt + 108..opt + 112].copy_from_slice(&16u32.to_le_bytes());
+        let tls_rva = 0x300usize;
+        img[opt + 112 + 9 * 8..opt + 112 + 9 * 8 + 4].copy_from_slice(&(tls_rva as u32).to_le_bytes());
+        // AddressOfIndex zeroed (as done by larp_loader::tls::redirect)
+        img[tls_rva + 16..tls_rva + 24].copy_from_slice(&0u64.to_le_bytes());
+        // Static GAME_TLS_INDEX cell holds slot 3
+        let fallback_rva = 0x500usize;
+        img[fallback_rva..fallback_rva + 4].copy_from_slice(&3u32.to_le_bytes());
+
+        assert_eq!(unsafe { read_title_tls_index_from_pe(base) }, u32::MAX);
+        assert_eq!(
+            unsafe { resolve_title_tls_index_with_rva(base, fallback_rva) },
+            (3, "GAME_TLS_INDEX")
+        );
+
+        // Also verifies slot 0 (e.g. Darner/VIctory emulated TLS slot 0) is accepted cleanly.
+        img[fallback_rva..fallback_rva + 4].copy_from_slice(&0u32.to_le_bytes());
+        assert_eq!(
+            unsafe { resolve_title_tls_index_with_rva(base, fallback_rva) },
+            (0, "GAME_TLS_INDEX")
+        );
     }
 }

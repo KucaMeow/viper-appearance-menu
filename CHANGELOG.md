@@ -2,6 +2,9 @@
 
 ## v0.1.22-beta.42
 
+- **Fixed Native BBC Plugin Host TLS Index Recovery (`src/bbc_host.rs`)**:
+  - Diagnosed why Safehouse Wardrobe clicks on `Body Studio` / `Mandy and Vicki` could fall through to the donor item (`INTERLOCKING CHAIN BRACELET`) when loaded via `mods\bbc\`: `larp_loader::tls::redirect` zeroes `IMAGE_TLS_DIRECTORY64.AddressOfIndex` before VIper runs, so reading only the PE TLS directory passed `tls_index = u32::MAX` to `bbc_mod_init`.
+  - Added automatic fallback to GTA VI `1.0.2.1`'s live static `_tls_index` global (`GAME_TLS_INDEX = 0x06E0_8B2C`) with clear diagnostic logging (`[source=pe]` vs `[source=GAME_TLS_INDEX]`), restoring full `vi_body.dll` / `bbc_mods.dll` / `mandy_overhaul.dll` Wardrobe & script-context interception on VODKA, Darner, and VIctory!
 - **NEW — 38-Slider Perfection-Grade Face Sculptor (`face_mesh.rs`, `face_sculpt.rs`, `height.rs`, `sliders.rs`, `lib.rs`, Launcher UI)**:
   - **17 LOD0 `0x4042` Head-Mesh Vertex Sliders (`src/face_mesh.rs`)** with Dual-Path GPU Vertex Refresh:
     - Directly reshapes GTA VI's 64 KiB-aligned LOD0 head vertex blobs (`FM_SIG_L0 = 0x03D6_C426_0000_4042`) across **Jaw & Chin (8)** (`jaw_s`, `jaw_wm`, `jaw_f`, `jaw_u`, `chin_s`, `chin_w`, `chin_f`, `chin_u`, with tooth-protection mask `fs_jaw_weight`), **Cheeks (3)** (`cheek_s`, `cheek_o`, `cheek_u`), **Nose (4)** (`nose_w`, `nose_l`, `nose_u`, `nose_b`), and **Lips (2)** (`lip_f` keeping the lip seam shut, `mouth_w`).
