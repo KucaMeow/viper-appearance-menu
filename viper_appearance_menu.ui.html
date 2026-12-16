@@ -607,13 +607,11 @@
         ArrowUp: "Up", ArrowDown: "Down", ArrowLeft: "Left", ArrowRight: "Right",
         PageUp: "PageUp", PageDown: "PageDown", Home: "Home", End: "End",
         Insert: "Insert", Delete: "Delete", Space: "Space", Tab: "Tab", Backspace: "Backspace",
-        Minus: "Minus", Equal: "Equal", BracketLeft: "BracketLeft", BracketRight: "BracketRight",
-        Backslash: "Backslash", Semicolon: "Semicolon", Quote: "Quote",
-        Comma: "Comma", Period: "Period", Slash: "Slash", Backquote: "Grave"
+        Minus: "Minus", Comma: "Comma", Period: "Period"
       };
       key = map[c] || "";
     }
-    if (!key) return null;
+    if (!key) return "ERR_UNSUPPORTED";
     if (key === "F1") return "ERR_F1";
     const parts = [];
     if (e.ctrlKey) parts.push("Ctrl");
@@ -649,6 +647,7 @@
     const chord = eventToChord(e);
     if (!chord) return;
     if (chord === "ERR_F1") { status("The emulator uses F1; pick another key", "bad"); return; }
+    if (chord === "ERR_UNSUPPORTED") { status("Key not supported by VIper; use Letters, Digits, Numpad (+ - * / .), Arrows, Comma, Period, Minus, Home/End/PgUp/PgDn, or F5-F12", "bad"); return; }
     $(listeningKey).value = chord;
     const bound = listeningKey;
     stopListening();

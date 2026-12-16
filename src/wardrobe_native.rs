@@ -468,7 +468,7 @@ pub fn external_wardrobe_detected() -> bool {
 /// Used by `persist_tick` so background outfit/hair restores never fire while browsing the
 /// Wardrobe or `bbc-mods` / `vi_body` Body Studio.
 pub fn is_in_wardrobe() -> bool {
-    IN_WARDROBE.load(Ordering::Acquire)
+    IN_WARDROBE.load(Ordering::Acquire) || crate::height::is_shop_menu_active()
 }
 
 /// Returns `true` if there is any pending Wardrobe event/command waiting for the script thread.
@@ -956,24 +956,26 @@ fn handle_cat_subcats(catalog: u32, count: u32, elems: [u32; 3], now: u64, show:
                 FOCUSED_IDX.store(0, Ordering::Release);
             }
         } else if count >= 3 && elems[0] == NODE_WARDROBE && elems[1] == TXT_TAB_AM {
-            // Enter category `ci` whenever the user recently pressed Select (even if `ON_AM_TAB`
-            // had drifted after switching from `Mandy and Vicki`) or `PENDING_DRILL_CAT` matches,
-            // while still ignoring background tab pre-scans where no Select occurred.
-            let last_sel = LAST_ANY_SELECT_MS
-                .load(Ordering::Acquire)
-                .max(LAST_CAT_SELECT_MS.load(Ordering::Acquire));
+            // Native catalog prefetches can arrive for several categories after a single
+            // click. An explicit selection owns the transition. Repeated reads of an open
+            // category must not reset focus or discard a pending preview either.
             if let Some(cat_idx) = decode_cat_hash(elems[2]) {
-                let pending_ok = PENDING_DRILL_CAT.load(Ordering::Acquire) == cat_idx as u32;
-                if pending_ok || now.saturating_sub(last_sel) <= 1500 {
-                    let prev = ACTIVE_CAT.swap(cat_idx as u32, Ordering::AcqRel);
+                let pending = PENDING_DRILL_CAT.load(Ordering::Acquire);
+                let last_sel = LAST_ANY_SELECT_MS.load(Ordering::Acquire)
+                    .max(LAST_CAT_SELECT_MS.load(Ordering::Acquire));
+                let recover = pending == u32::MAX
+                    && last_sel > LAST_BACK_MS.load(Ordering::Acquire)
+                    && last_sel > LAST_TAB_SWITCH_MS.load(Ordering::Acquire)
+                    && now.saturating_sub(last_sel) <= 1500;
+                if (pending == cat_idx as u32 || recover)
+                    && ACTIVE_CAT.compare_exchange(u32::MAX, cat_idx as u32, Ordering::AcqRel, Ordering::Acquire).is_ok()
+                {
                     ON_AM_TAB.store(true, Ordering::Release);
                     PENDING_DRILL_CAT.store(u32::MAX, Ordering::Release);
                     TAB_BAR_VISIBLE.store(false, Ordering::Release);
                     FOCUSED_IDX.store(0, Ordering::Release);
                     PREVIEW_DIRTY.store(false, Ordering::Release);
-                    if prev != cat_idx as u32 {
-                        ENTERED_CAT_AT_MS.store(now, Ordering::Release);
-                    }
+                    ENTERED_CAT_AT_MS.store(now, Ordering::Release);
                 }
             }
         } else if count >= 2 && elems[0] == NODE_WARDROBE && elems[1] != TXT_TAB_AM {
@@ -1521,6 +1523,7 @@ mod runtime {
     /// labels lock-free, self-heals `ON_AM_TAB`/`ACTIVE_CAT` from Scaleform's live rendered rows,
     /// and forwards all other hashes (including `bbc-mods`'s `0xBEBE_xxxx` and stock GTA VI strings)
     /// to the previous hook or stock trampoline.
+    #[allow(dead_code)]
     unsafe extern "win64" fn hook_text_lookup(ctx: usize, hash: u32, flag: u32) -> *const u8 {
         if (hash & TXT_NAMESPACE_MASK) == TXT_TAB_AM {
             observe_text_lookup(hash, sys::now_ms());
@@ -1814,6 +1817,7 @@ mod runtime {
         (count, elems)
     }
 
+    #[allow(dead_code)]
     unsafe extern "win64" fn hook_cat_subcats(catalog: u32, path_arr: usize, flags: u32) -> usize {
         let show = ENABLED.load(Ordering::Acquire);
         let (count, elems) = if catalog == CAT_WARDROBE {
@@ -1839,6 +1843,7 @@ mod runtime {
         ret
     }
 
+    #[allow(dead_code)]
     unsafe extern "win64" fn hook_ui_push_event(
         mgr: usize,
         channel: u32,
@@ -1872,8 +1877,13 @@ mod runtime {
         detour_or_chain(base, size, rva, expected, replacement, orig_out)
     }
 
-    pub fn install(enabled: bool) {
-        ENABLED.store(enabled, Ordering::Release);
+    pub fn install(_enabled: bool) {
+        // v0.1.22-beta.41: leave GTA VI's native Safehouse Wardrobe (`SHOP_MENU`, `CTheText::Lookup`,
+        // `UIScriptEventMgr::PushEvent`, `GET_CATALOG_SUBCATEGORIES`, and `CatalogNode` tree)
+        // 100% UNTOUCHED so real `bbc-mods` + `VICBBE` own them completely with zero interference!
+        ENABLED.store(false, Ordering::Release);
+        INSTALLED.store(false, Ordering::Release);
+        CHAINED.store(false, Ordering::Release);
         set_label(TXT_TAB_AM, "Appearance Menu");
         let base = hooks::game_base();
         let size = hooks::game_size();
@@ -1881,6 +1891,8 @@ mod runtime {
             return;
         }
 
+        // Read-only probe for external Wardrobe mods (`bbc-mods` / `vi_body`) so `bbc_safe_anchor_mode`
+        // stays automatically aware without placing ANY hooks on `SHOP_MENU` or `CTheText::Lookup`.
         let check_site = |rva: u32, expected: &[u8]| -> EntryKind {
             let need = expected.len().max(14);
             if (rva as usize).saturating_add(need) > size {
@@ -1903,73 +1915,9 @@ mod runtime {
             EXTERNAL_MOD.store(true, Ordering::Release);
         }
 
-        if matches!(k_text, EntryKind::Mismatch)
-            || matches!(k_push, EntryKind::Mismatch)
-            || matches!(k_sub, EntryKind::Mismatch)
-        {
-            viper::log!(
-                "wardrobe_native: unsupported entry bytes (text={k_text:?}, push={k_push:?}, subcats={k_sub:?}) — skipping safely"
-            );
-            return;
-        }
-
-        // SAFETY: all 3 sites passed strict prologue / `E9` / `FF 25` verification above.
-        let m_text = match unsafe {
-            detour_or_chain(
-                base,
-                size,
-                RVA_TEXT_LOOKUP,
-                PROLOGUE_TEXT_LOOKUP,
-                hook_text_lookup as *const () as usize,
-                &ORIG_TEXT_LOOKUP,
-            )
-        } {
-            Ok(m) => m,
-            Err(e) => {
-                viper::log!("wardrobe_native: text_lookup hook failed: {e}");
-                return;
-            }
-        };
-
-        let m_push = match unsafe {
-            detour_or_chain(
-                base,
-                size,
-                RVA_UI_PUSH_EVENT,
-                PROLOGUE_UI_PUSH_EVENT,
-                hook_ui_push_event as *const () as usize,
-                &ORIG_UI_PUSH_EVENT,
-            )
-        } {
-            Ok(m) => m,
-            Err(e) => {
-                viper::log!("wardrobe_native: ui_push_event hook failed: {e}");
-                return;
-            }
-        };
-
-        let m_sub = match unsafe {
-            detour_or_chain(
-                base,
-                size,
-                RVA_CAT_SUBCATS,
-                PROLOGUE_CAT_SUBCATS,
-                hook_cat_subcats as *const () as usize,
-                &ORIG_CAT_SUBCATS,
-            )
-        } {
-            Ok(m) => m,
-            Err(e) => {
-                viper::log!("wardrobe_native: cat_subcats hook failed: {e}");
-                return;
-            }
-        };
-
-        CHAINED.store(any_external, Ordering::Release);
-        INSTALLED.store(true, Ordering::Release);
-
-        // Also hook `RVA_REQ_ADD` (`0x01D8_E120`) cleanly so persisted shaved pubic hair (`0x1058_A252`)
-        // cannot be re-added by GTA VI's Wardrobe mirror builder or external mods (`bbc-mods`).
+        // Install ONLY `RVA_REQ_ADD` (`0x01D8_E120`) cleanly via `detour_or_chain` so persisted
+        // shaved pubic hair (`0x1058_A252`) stays respected without affecting `bbc-mods`'s
+        // `Outfits -> Naked`, `Mandy and Vicki`, or `Loadout Wheel` undress.
         let m_req = match unsafe {
             detour_or_chain(
                 base,
@@ -1991,7 +1939,7 @@ mod runtime {
         };
 
         viper::log!(
-            "wardrobe_native: safehouse Wardrobe integration active (tab=0x{TXT_TAB_AM:08X}, text={m_text}, push={m_push}, subcats={m_sub}, req_add={m_req}, external_coexist={any_external}, enabled={enabled})"
+            "wardrobe_native: SHOP_MENU / CTheText::Lookup left 100% untouched for BBC/VICBBE (req_add={m_req}, external_detected={any_external})"
         );
     }
 }
@@ -2257,12 +2205,18 @@ mod tests {
         //     at t=3010 BEFORE drawing Height Scale (`leaf_hash(1, 0)` at t=3020)!
         //     `C_prev` (cat 2) MUST NEVER steal `ACTIVE_CAT` from `PENDING_DRILL_CAT` (cat 1)!
         assert!(!handle_shop_menu_event([EV_ITEM_SELECTED, 1, 0, 0, 0, 0], 3000, || {}));
+        // Catalog prefetches can report the same stale path before the new leaves appear.
+        handle_cat_subcats(CAT_WARDROBE, 3, [NODE_WARDROBE, TXT_TAB_AM, cat_hash(2)], 3005, true);
+        assert_eq!(PENDING_DRILL_CAT.load(Ordering::Acquire), 1);
+        assert_eq!(ACTIVE_CAT.load(Ordering::Acquire), u32::MAX);
         observe_text_lookup(leaf_hash(2, 0), 3010);
         observe_text_lookup(leaf_hash(2, 1), 3011);
         assert_eq!(ACTIVE_CAT.load(Ordering::Acquire), u32::MAX);
         assert_eq!(PENDING_DRILL_CAT.load(Ordering::Acquire), 1);
         observe_text_lookup(leaf_hash(1, 0), 3020);
         observe_text_lookup(leaf_hash(1, 1), 3021);
+        // A late prefetch must not replace the category confirmed by the rendered leaves.
+        handle_cat_subcats(CAT_WARDROBE, 3, [NODE_WARDROBE, TXT_TAB_AM, cat_hash(2)], 3025, true);
         assert!(ON_AM_TAB.load(Ordering::Acquire));
         assert_eq!(ACTIVE_CAT.load(Ordering::Acquire), 1);
 
@@ -2281,6 +2235,9 @@ mod tests {
         assert!(!handle_shop_menu_event([EV_ITEM_SELECTED, 0, HK_BACK_LO, 0, 0, 0], 4000, || {}));
         assert_eq!(ACTIVE_CAT.load(Ordering::Acquire), u32::MAX);
         assert_eq!(poll_command(4000), Some(PendingCommand::EnteredAmTab));
+        // A stale catalog path after Back cannot reopen the category using the last leaf click.
+        handle_cat_subcats(CAT_WARDROBE, 3, [NODE_WARDROBE, TXT_TAB_AM, cat_hash(1)], 4020, true);
+        assert_eq!(ACTIVE_CAT.load(Ordering::Acquire), u32::MAX);
         // Outgoing Scaleform leaf frame 33ms after Back MUST be ignored!
         observe_text_lookup(leaf_hash(1, 5), 4033);
         assert_eq!(ACTIVE_CAT.load(Ordering::Acquire), u32::MAX);

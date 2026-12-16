@@ -1853,16 +1853,17 @@ mod runtime {
             return;
         }
         // SAFETY: `base..base+size` is the mapped game image.
+        // Detect external body-slider mods (`vi_body.dll` / `mandy_overhaul.dll`) strictly via
+        // `ApplyBodyshape` (`0x0118_2D30`) and `LookupFlex31266` (`0x03E4_95E0`) — NEVER via
+        // `PoseAndUpdateFused` (`0x04DA_5740`), which is also hooked by posing/animation mods
+        // (`VISF`, `chainsaw.dll`, `Hot-CofVIe`) that do not own body sliders.
         let bodyshape_patched = unsafe {
             hooks::is_prologue_patched(base, size, RVA_APPLY_BODYSHAPE, PROLOGUE_APPLY_BODYSHAPE)
-        };
-        let skel_patched = unsafe {
-            hooks::is_prologue_patched(base, size, RVA_CR_SKELETON_POSE_UPDATE, PROLOGUE_SKELETON_POSE)
         };
         let flex_patched = unsafe {
             hooks::is_prologue_patched(base, size, RVA_LOOKUP_FLEX31266, PROLOGUE_FLEX31266)
         };
-        let ext = bodyshape_patched || skel_patched || flex_patched;
+        let ext = bodyshape_patched || flex_patched;
         EXTERNAL_BODY_MOD.store(ext, Ordering::Release);
 
         let yielding = match mode {
@@ -1874,7 +1875,7 @@ mod runtime {
 
         if ext {
             viper::log!(
-                "sliders: external CBBE/body mod detected (bodyshape={bodyshape_patched}, skel={skel_patched}, flex={flex_patched}); compat={} yielding={yielding}",
+                "sliders: external CBBE/body mod detected (bodyshape={bodyshape_patched}, flex={flex_patched}); compat={} yielding={yielding}",
                 mode.as_key()
             );
         }

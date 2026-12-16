@@ -46,8 +46,8 @@ use core::cell::RefCell;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use viper::appearance::{Item, Outfit};
-use viper::menu::{Event, Input, Menu, MenuHandler, Page, Row};
-use viper::{Error, Flow, Game, Key, Mod, Model, Result, ScriptHandle};
+use viper::menu::{Event, Input, Menu, MenuHandler, Page, Row, RowKind};
+use viper::{Args, Error, Flow, Game, Key, Mod, Model, Result, ScriptHandle};
 
 use profile::{PresetMode, ProfileStore, TargetCharacter};
 
@@ -302,7 +302,7 @@ impl MenuHandler for SharedMenu {
         w.opened_on_phone = height::is_cellphone_active();
         if w.opened_on_phone {
             viper::log!(
-                "appearance: opened while native cellphone / Phone OS is active — keeping 3D phone framing on menu pages, using main-screen Wardrobe UI + camera inside piece browsers"
+                "appearance: opened while native cellphone / Phone OS is active — using main-screen Wardrobe UI for clothing categories and piece browsers"
             );
         }
         let reopen = w.reopen.take();
@@ -326,12 +326,61 @@ impl MenuHandler for SharedMenu {
     }
 
     fn event(&mut self, g: &Game<'_>, menu: &mut Menu, event: Event) -> Result<()> {
-        self.0.borrow_mut().event(g, menu, event)
+        let mut w = self.0.borrow_mut();
+        let was_clothes = w.opened_on_phone && menu.page().is_some_and(|p| clothes_page(p.id, w.group));
+        let left_clothes = matches!(&event, Event::Left { page } if clothes_page(*page, w.group));
+        let result = w.event(g, menu, event);
+        if w.opened_on_phone && w.shop.is_none() {
+            let mut shown = false;
+            if let Some(p) = menu.page_mut().filter(|p| clothes_page(p.id, w.group) && w.use_shop_screen()) {
+                w.screen.show(g, clothes_view(p));
+                if !w.screen.failed() {
+                    claim_clothes_page(p);
+                    if w.camera_on {
+                        let focus = if matches!(p.id, HEAD_SCALE_EDIT | FACE_SCULPT | FACE_SCULPT_EDIT) {
+                            camera::Focus(0.64, 0.95, false)
+                        } else {
+                            camera::WHOLE
+                        };
+                        w.camera.look(g, focus);
+                    }
+                    shown = true;
+                }
+            }
+            if !shown && (was_clothes || left_clothes) {
+                let returning_to_main = menu.page().is_some_and(|p| p.id == MAIN);
+                w.screen.hide(g);
+                w.camera.off(g);
+                if returning_to_main && height::is_cellphone_active() {
+                    // Entering a `drawn_by_mod()` wardrobe page invokes `root.viper_hide`, which ends
+                    // VIper Phone OS's Scaleform mirror session. Leaving `MAIN` open here would invoke
+                    // `root.viper_set` un-intercepted and pop up the legacy overlay menu! Close cleanly
+                    // and ask Phone OS to re-arm mirroring and reopen Appearance Menu on the handset.
+                    menu.close();
+                    g.after(50, |g| {
+                        if height::is_cellphone_active() {
+                            let _ = g.call_export(
+                                "viper-phone-os",
+                                "os_open_mod",
+                                &Args::new().with("viper_appearance_menu"),
+                            );
+                        }
+                        Ok(())
+                    });
+                } else if let Some(p) = menu.page_mut().filter(|p| clothes_page(p.id, w.group)) {
+                    restore_phone_page(p);
+                }
+            }
+        }
+        result
     }
 
     fn closed(&mut self, g: &Game<'_>) {
         let mut w = self.0.borrow_mut();
         w.menu_open = false;
+        if w.opened_on_phone {
+            w.screen.hide(g);
+        }
         w.opened_on_phone = false;
         w.leave_shop(g);
         w.camera.off(g);
@@ -499,6 +548,98 @@ fn title(t: &str) -> String {
     let mut out: String = t.chars().take(TITLE - 1).collect::<String>().trim_end().to_string();
     out.push('\u{2026}');
     out
+}
+
+// Phone OS mirrors ordinary menu pages on the handset. Once the player enters Clothes or
+// Body editor from Phone OS, every clothing & body subpage stays on the wardrobe screen
+// (`drawn_by_mod`) so the legacy VIper overlay menu never pops up alongside or instead of it.
+fn clothes_page(id: u32, group: Group) -> bool {
+    matches!(
+        id,
+        CLOTHES
+            | WORN
+            | SETS
+            | IDS
+            | STYLES
+            | PREVIEW
+            | BODY_MENU
+            | BODY_EDITOR
+            | BODY_PIECE
+            | BODY_SLIDERS
+            | SLIDER_PRESETS
+            | SLIDER_CAT
+            | SLIDER_EDIT
+            | MOVED_FROM_BODY
+            | HEIGHT_EDIT
+            | HEAD_SCALE_EDIT
+            | JIGGLE_EDIT
+            | ALIGN_EDIT
+            | FACE_SCULPT
+            | FACE_SCULPT_EDIT
+    ) || ((TREE..TREE_END).contains(&id)
+        && matches!(
+            group,
+            Group::OwnClothes | Group::Components | Group::Props | Group::OwnBody | Group::Body | Group::BodyShape
+        ))
+        || (id == LIST
+            && matches!(
+                group,
+                Group::OwnClothes
+                    | Group::Components
+                    | Group::Props
+                    | Group::All
+                    | Group::Ids
+                    | Group::OwnBody
+                    | Group::Body
+                    | Group::BodyShape
+            ))
+}
+
+fn restore_phone_page(p: &mut Page) {
+    let selected = p.selected();
+    let mut plain = Page::new(p.id, core::mem::take(&mut p.title), core::mem::take(&mut p.rows));
+    plain.search = p.search.take();
+    plain.select(selected);
+    *p = plain;
+}
+
+fn claim_clothes_page(p: &mut Page) {
+    let page = core::mem::replace(p, Page::new(0, "", Vec::new()));
+    *p = page.drawn_by_mod();
+}
+
+fn clothes_view(p: &Page) -> screen::View {
+    let n = p.rows.len();
+    let at = p.selected();
+    let top = at.saturating_sub(screen::ROWS / 2).min(n.saturating_sub(screen::ROWS));
+    let clean = |s: &str| s.replace(['\t', '\n', '\r'], " ");
+    let rows = p.rows.iter().skip(top).take(screen::ROWS)
+        .map(|r| {
+            let detail = if !r.detail.is_empty() {
+                clean(&r.detail)
+            } else if let RowKind::Toggle(on) = r.kind {
+                if on { String::from("ON") } else { String::from("OFF") }
+            } else {
+                String::new()
+            };
+            format!("{}\t{detail}\t0", clean(&r.label))
+        })
+        .collect::<Vec<_>>();
+    let hints = if p.search.is_some() {
+        "Type to search  Enter/A select  B back"
+    } else {
+        "Enter/A select  B back"
+    };
+    screen::View {
+        title: p.title.to_uppercase(),
+        search: p.search.clone().unwrap_or_default(),
+        counter: format!("{}/{n}", if n == 0 { 0 } else { at + 1 }),
+        rows: rows.join("\n"),
+        highlighted: if n == 0 { -1 } else { (at - top) as i32 },
+        about: p.rows.get(at).map_or_else(String::new, |r| r.description.clone()),
+        hints: hints.into(),
+        ..Default::default()
+    }
 }
 
 /// A page whose title fits.
@@ -886,12 +1027,30 @@ struct Wardrobe {
     /// Channel index currently open inside `FACE_SCULPT_EDIT`.
     face_open_idx: usize,
     /// `true` when Appearance Menu was opened while GTA VI's native 3D cellphone (e.g. VIper Phone OS)
-    /// is active: keeps the 3D phone camera on all `viper::menu` pages (so the phone screen stays
-    /// readable!) while switching cleanly to main-screen `screen.gfx` + Wardrobe framing inside piece browsers.
+    /// is active. Clothing categories and piece browsers use the main screen instead of the phone glass.
     opened_on_phone: bool,
     /// World position recorded when the player manually nudged Scene/Intimacy alignment per slot,
     /// used by `auto_reset_align_on_exit` to clear manual offsets once they walk away / enter a vehicle.
     align_anchor_pos: [Option<[f32; 3]>; 2],
+    /// World position recorded when `wardrobe_native::is_in_wardrobe()` became true, used to clear
+    /// stale `IN_WARDROBE` state if the player left Wardrobe without firing an exit hotkey event.
+    wardrobe_open_pos: Option<[f32; 3]>,
+    /// Throttled timestamp (ms) per slot for auto-align diagnostic logs when a partner is nearby.
+    auto_align_diag_ms: [u64; 2],
+    /// When `true`, displays a live Auto-Align Targeting & Diagnostic HUD on screen.
+    align_hud: bool,
+    /// Last timestamp (ms) the targeting HUD was refreshed.
+    align_hud_last_ms: u64,
+    /// Last `(mtime, size)` observed on `bbc-mods.log` for zero-cost animation-name polling.
+    bbc_log_stamp: (u64, u64),
+    /// Last `(mtime, size)` observed on `plugins\hotcofvie\hotcofvie.log` for Hot-CofVIe scenes.
+    hotcofvie_log_stamp: (u64, u64),
+    /// Last timestamp (ms) intimacy logs were polled for active stage names.
+    bbc_log_poll_ms: u64,
+    /// Latest parsed `bbc-mods` / `VISF` intimacy animation-name hints per protagonist slot (`[Jason, Lucia]`).
+    bbc_anim_hints: [Option<height::AnimSceneHint>; 2],
+    /// Stateful Hot-CofVIe v1.3.0 scene, in-car, and post-scene bed cuddle tracker (500 ms grace).
+    hc_tracker: height::HotCofvieTracker,
     /// One-shot log guard per protagonist slot (`[Jason, Lucia]`) when custom height applies live.
     height_apply_logged: [bool; 2],
     /// Per-protagonist external matrix-lock yield guard (detects VISF/intimacy `anchor_ped_matrix`
@@ -1883,16 +2042,7 @@ impl Wardrobe {
                     Go::ToggleKeepLowerDetails => Row::toggle(label, self.details.keep_lower_details),
                     Go::ToggleNoTightsCull => Row::toggle(label, self.details.no_tights_cull),
                     Go::ToggleNativeWardrobe => {
-                        let row = Row::toggle(label, self.sliders.native_wardrobe);
-                        if wardrobe_native::is_installed() && wardrobe_native::is_chained() {
-                            row.detail("Active (chained)")
-                        } else if wardrobe_native::external_wardrobe_detected()
-                            && !wardrobe_native::is_installed()
-                        {
-                            row.detail("External mod")
-                        } else {
-                            row
-                        }
+                        Row::toggle(label, false).detail("Yielded to BBC/VICBBE")
                     }
                     Go::CycleCbbeCompat => Row::action(label)
                         .detail(self.sliders.cbbe_compat.label(sliders::external_body_mod_detected())),
@@ -4024,10 +4174,8 @@ impl Wardrobe {
         self.draw_shop(g, menu);
     }
 
-    /// True when GTA VI's native 3D cellphone (e.g. VIper Phone OS) is active AND we are on a
-    /// `viper::menu` page (which Phone OS mirrors onto the 3D phone glass!), so we keep the 3D
-    /// phone right in front of the camera. When entering Appearance Menu's dedicated main-screen
-    /// Wardrobe browser (`self.shop.is_some()`), returns `false` so the Wardrobe camera frames the character!
+    /// Default framing outside a piece browser. SharedMenu overrides this for clothing
+    /// categories once their main-screen overlay is available.
     #[inline]
     fn on_cellphone(&self) -> bool {
         (self.opened_on_phone || height::is_cellphone_active()) && self.shop.is_none()
@@ -5889,113 +6037,229 @@ impl Wardrobe {
             || !height::is_vanilla_jiggle(s0.2)
             || face_sculpt::is_slot_active(0)
             || height::has_align_offset(0)
-            || height::get_auto_align_mm(0) != [0, 0, 0];
+            || height::get_auto_align_mm(0) != [0, 0, 0]
+            || self.align_hud;
         let active1 = !height::is_vanilla(s1.0)
             || !height::is_vanilla_head(s1.1)
             || !height::is_vanilla_jiggle(s1.2)
             || face_sculpt::is_slot_active(1)
             || height::has_align_offset(1)
-            || height::get_auto_align_mm(1) != [0, 0, 0];
+            || height::get_auto_align_mm(1) != [0, 0, 0]
+            || self.align_hud;
         if !active0 && !active1 {
             return;
         }
         let now_ms = g.now_ms();
+        height::tick_deferred_pose_hook(now_ms);
         let allow_yield = self.sliders.yield_scale_in_intimacy;
-        let auto_align_on = self.sliders.auto_align_intimacy && !allow_yield;
-        let in_wardrobe = wardrobe_native::is_in_wardrobe();
+        if self.sliders.auto_align_intimacy && !height::auto_align_enabled() {
+            height::set_auto_align_config(true, self.sliders.align_contact_mode);
+        }
+        if now_ms.saturating_sub(self.bbc_log_poll_ms) >= 250 {
+            self.bbc_log_poll_ms = now_ms;
+            if let Some(tail) = height::poll_bbc_log_text(&mut self.bbc_log_stamp) {
+                self.bbc_anim_hints[0] = height::parse_bbc_log_tail(&tail, true);
+                self.bbc_anim_hints[1] = height::parse_bbc_log_tail(&tail, false);
+            }
+            if let Some(tail) = height::poll_hotcofvie_log_text(now_ms, &mut self.hotcofvie_log_stamp) {
+                self.hc_tracker.update_from_tail(&tail, now_ms);
+            }
+        }
+        // Passive read-only `SHOP_MENU` UIApp (`0x4CE0_2008`) check (ZERO `SHOP_MENU` hooks).
+        let in_wardrobe_ui = height::is_shop_menu_active();
+        if !in_wardrobe_ui {
+            self.wardrobe_open_pos = None;
+        }
         for (slot, active, (desired, head_m, jig_m)) in [(0usize, active0, s0), (1usize, active1, s1)]
         {
             if !active {
                 continue;
             }
-            // Disable foot-grounding Z shift while seated inside a vehicle (seat anchor owns Z!),
-            // and run context-aware intimacy auto-alignment when keeping custom scale on foot!
-            if let Ok(me) = g.player() {
-                let lead_model = if slot == 0 { LEAD_MAN } else { LEAD_WOMAN };
-                let target_model = self.lead_redirects[slot].unwrap_or(lead_model);
-                if me.is_alive()
-                    && me
-                        .model()
-                        .ok()
-                        .is_some_and(|md| md == lead_model || md == target_model)
-                {
+            // Locate the live protagonist ped for `slot` (either `g.player()` or spawned companion
+            // lead ped so auto-alignment & auto-reset keep working even after character switches!).
+            let lead_model = if slot == 0 { LEAD_MAN } else { LEAD_WOMAN };
+            let target_model = self.lead_redirects[slot].unwrap_or(lead_model);
+            let subject: Option<(usize, Option<Model>, [f32; 3], bool, f32)> = g
+                .player()
+                .ok()
+                .filter(|me| {
+                    me.is_alive()
+                        && me
+                            .model()
+                            .ok()
+                            .is_some_and(|md| md == lead_model || md == target_model)
+                })
+                .and_then(|me| {
+                    let p = me.position().ok()?;
                     let on_foot = me.vehicle().ok().flatten().is_none();
-                    height::set_slot_ground_enabled(slot, on_foot);
+                    let speed = me.entity().speed().unwrap_or(0.0);
+                    Some((me.entity().address(), me.model().ok(), [p.x, p.y, p.z], on_foot, speed))
+                })
+                .or_else(|| {
+                    for ped in g.peds() {
+                        if !ped.is_alive() {
+                            continue;
+                        }
+                        if ped
+                            .model()
+                            .ok()
+                            .is_some_and(|md| md == lead_model || md == target_model)
+                        {
+                            if let Ok(p) = ped.position() {
+                                let on_foot = ped.vehicle().ok().flatten().is_none();
+                                let speed = ped.entity().speed().unwrap_or(0.0);
+                                return Some((
+                                    ped.entity().address(),
+                                    ped.model().ok(),
+                                    [p.x, p.y, p.z],
+                                    on_foot,
+                                    speed,
+                                ));
+                            }
+                        }
+                    }
+                    None
+                });
 
-                    if auto_align_on && on_foot && !in_wardrobe && !height::is_vanilla(desired) {
-                        let me_addr = me.entity().address();
-                        let me_model = me.model().ok();
-                        if let Ok(my_pos) = me.position() {
-                            let mut best_partner: Option<(usize, Option<usize>, f32, f32)> = None;
-                            for ped in g.peds() {
-                                if !ped.is_alive() {
-                                    continue;
-                                }
-                                let p_addr = ped.entity().address();
-                                if p_addr == me_addr || p_addr < 0x1_0000 {
-                                    continue;
-                                }
-                                if ped.vehicle().ok().flatten().is_some() {
-                                    continue;
-                                }
-                                // Skip Wardrobe duplicate clones of the exact same model.
-                                let p_model = ped.model().ok();
-                                if p_model == me_model {
-                                    continue;
-                                }
-                                let Ok(pp) = ped.position() else { continue };
-                                let dx = pp.x - my_pos.x;
-                                let dy = pp.y - my_pos.y;
-                                let dz = pp.z - my_pos.z;
-                                let d2 = dx * dx + dy * dy + dz * dz;
-                                if d2 <= 1.85 * 1.85 && best_partner.is_none_or(|b| d2 < b.3) {
-                                    let p_slot = p_model.and_then(|m| self.active_lead_slot(m));
-                                    let p_mult = p_slot
-                                        .map(|ps| self.effective_scales(ps).0)
-                                        .unwrap_or(height::VANILLA_SCALE);
-                                    best_partner = Some((p_addr, p_slot, p_mult, d2));
-                                }
-                            }
-                            if let Some((p_addr, p_slot, p_mult, _)) = best_partner {
-                                let _ = height::update_intimacy_auto_align(
-                                    slot, me_addr, p_addr, desired, p_slot, p_mult,
-                                );
-                            } else {
-                                height::decay_auto_align(slot);
-                            }
-                        } else {
-                            height::decay_auto_align(slot);
+            // Disable foot-grounding Z shift while seated inside a vehicle or Hot-CofVIe car scene,
+            // and run context-aware intimacy auto-alignment when keeping custom scale on foot!
+            if let Some((me_addr, me_model, cur, on_foot, my_speed)) = subject {
+                let hc_car = self.hc_tracker.is_in_car_scene();
+                height::set_slot_ground_enabled(slot, on_foot && !hc_car);
+
+                // Active animation hint: prefer live Hot-CofVIe scene hint if active, else `bbc-mods` / VISF.
+                let active_hint = self
+                    .hc_tracker
+                    .hint(slot == 0)
+                    .or(self.bbc_anim_hints[slot].as_ref());
+
+                // Auto-align whenever the user enabled it AND this slot is NOT actively yielding to
+                // 1.00x (and skip during Hot-CofVIe car scenes or bed cuddles!).
+                let slot_yielding = height::slot_yielding_active(slot);
+                let auto_align_on = self.sliders.auto_align_intimacy
+                    && !slot_yielding
+                    && !hc_car
+                    && !self.hc_tracker.cuddle_active;
+                if auto_align_on && on_foot && !in_wardrobe_ui {
+                    let mut best_partner: Option<(usize, Option<usize>, f32, f32, f32)> = None;
+                    let mut check_candidate = |ped: &viper::Ped<'_>| {
+                        if !ped.is_alive() {
+                            return;
+                        }
+                        let p_addr = ped.entity().address();
+                        if p_addr == me_addr || p_addr < 0x1_0000 {
+                            return;
+                        }
+                        if ped.vehicle().ok().flatten().is_some() {
+                            return;
+                        }
+                        // Skip Wardrobe duplicate clones of the exact same model.
+                        let p_model = ped.model().ok();
+                        if p_model == me_model {
+                            return;
+                        }
+                        let Ok(pp) = ped.position() else { return };
+                        let dx = pp.x - cur[0];
+                        let dy = pp.y - cur[1];
+                        let dz = pp.z - cur[2];
+                        let d2 = dx * dx + dy * dy + dz * dz;
+                        if d2 <= 2.50 * 2.50 && best_partner.is_none_or(|b| d2 < b.3) {
+                            let p_slot = p_model.and_then(|m| self.active_lead_slot(m));
+                            let p_mult = p_slot
+                                .map(|ps| self.effective_scales(ps).0)
+                                .unwrap_or(height::VANILLA_SCALE);
+                            let p_speed = ped.entity().speed().unwrap_or(0.0);
+                            best_partner = Some((p_addr, p_slot, p_mult, d2, p_speed));
+                        }
+                    };
+                    if let Ok(pl) = g.player() {
+                        check_candidate(&pl);
+                    }
+                    for ped in g.peds() {
+                        check_candidate(&ped);
+                    }
+                    if let Some((p_addr, p_slot, p_mult, d2, p_speed)) = best_partner {
+                        let anim_lock = active_hint.and_then(|h| h.lock);
+                        let contact = height::update_intimacy_auto_align(
+                            slot, me_addr, p_addr, desired, p_slot, p_mult, my_speed, p_speed,
+                            anim_lock,
+                        );
+                        if contact == height::ActiveContact::None
+                            && d2 <= 1.35 * 1.35
+                            && now_ms.saturating_sub(self.auto_align_diag_ms[slot]) >= 5_000
+                        {
+                            self.auto_align_diag_ms[slot] = now_ms;
+                            let who = if slot == 0 { "Jason" } else { "Lucia" };
+                            viper::log!(
+                                "height: auto_align standby on {who} (scale={desired:.2}x, mode={}, d2={d2:.3}, spd={my_speed:.2}/{p_speed:.2}, partner={p_addr:#x}, on_foot={on_foot}, yielding={slot_yielding}, in_wardrobe_ui={in_wardrobe_ui})",
+                                self.sliders.align_contact_mode.label(),
+                            );
                         }
                     } else {
                         height::decay_auto_align(slot);
                     }
+                } else {
+                    height::decay_auto_align(slot);
+                }
 
-                    // Auto-reset manual Scene/Intimacy alignment once the scene ends (entering a
-                    // vehicle, opening Wardrobe, or walking > 1.25 m away with no active contact).
-                    if self.sliders.auto_reset_align_on_exit && height::has_align_offset(slot) {
-                        if let Ok(my_pos) = me.position() {
-                            let cur = [my_pos.x, my_pos.y, my_pos.z];
-                            let anchor = *self.align_anchor_pos[slot].get_or_insert(cur);
-                            let contact_active =
-                                height::active_auto_contact(slot) != height::ActiveContact::None;
-                            if height::should_auto_reset_align(
-                                anchor,
-                                cur,
-                                !on_foot,
-                                in_wardrobe,
-                                contact_active,
-                            ) {
-                                height::reset_align(slot);
-                                self.align_anchor_pos[slot] = None;
-                                let who = if slot == 0 { "Jason" } else { "Lucia" };
-                                viper::log!(
-                                    "height: auto-reset manual scene alignment to 0 cm on {who} after leaving scene"
-                                );
-                            }
-                        }
-                    } else if !height::has_align_offset(slot) {
+                // Live Auto-Align Targeting & Diagnostic HUD (when toggled ON in Scene alignment).
+                if self.align_hud
+                    && slot == self.slider_slot(g)
+                    && now_ms.saturating_sub(self.align_hud_last_ms) >= 250
+                {
+                    self.align_hud_last_ms = now_ms;
+                    let who = if slot == 0 { "Jason" } else { "Lucia" };
+                    let t = height::auto_align_telemetry(slot);
+                    let man = height::get_align_mm(slot);
+                    let clamp_tag = if t.clamped { " [CLAMPED!]" } else { "" };
+                    let scene_tag = if t.scene_paired { "PAIRED" } else { "FREE ROAM" };
+                    let src_line = if t.from_anim {
+                        let stage = active_hint.map(|h| h.stage_name.as_str()).unwrap_or("?");
+                        format!("Source: ANIM LOCK (\"{stage}\")")
+                    } else if self.sliders.align_contact_mode != height::AlignContactMode::Auto {
+                        String::from("Source: MANUAL MODE LOCK")
+                    } else {
+                        String::from("Source: GEOMETRY")
+                    };
+                    let hud = format!(
+                        "Mode: {} -> {}\n{src_line}\n{who} {desired:.2}x | Scene: {scene_tag} (root {:.2}m)\nDists: Pel {:.2}m | Oral {:.2}m | Hand {:.2}m\nAuto: {:+}/{:+}/{:+} mm (max +/-{}){clamp_tag} | Man: {}",
+                        self.sliders.align_contact_mode.short_label(),
+                        t.contact.hud_label(),
+                        t.root_dist_mm as f32 * 0.001,
+                        t.dists_mm[0] as f32 * 0.001,
+                        t.dists_mm[1] as f32 * 0.001,
+                        t.dists_mm[2] as f32 * 0.001,
+                        t.applied_mm[0],
+                        t.applied_mm[1],
+                        t.applied_mm[2],
+                        height::AUTO_ALIGN_MAX_MM,
+                        height::format_align_cm(man),
+                    );
+                    let _ = g.help_text(&hud, 400);
+                }
+
+                // Auto-reset manual Scene/Intimacy alignment once the scene ends (entering a
+                // vehicle, opening Wardrobe, or walking > 1.25 m away with no active contact).
+                if self.sliders.auto_reset_align_on_exit && height::has_align_offset(slot) {
+                    let anchor = *self.align_anchor_pos[slot].get_or_insert(cur);
+                    let contact_active =
+                        height::active_auto_contact(slot) != height::ActiveContact::None;
+                    if height::should_auto_reset_align(
+                        anchor,
+                        cur,
+                        !on_foot,
+                        in_wardrobe_ui,
+                        contact_active,
+                    ) {
+                        height::reset_align(slot);
                         self.align_anchor_pos[slot] = None;
+                        let who = if slot == 0 { "Jason" } else { "Lucia" };
+                        viper::log!(
+                            "height: auto-reset manual scene alignment to 0 cm on {who} after leaving scene"
+                        );
                     }
+                } else if !height::has_align_offset(slot) {
+                    self.align_anchor_pos[slot] = None;
                 }
             }
             if !allow_yield {
@@ -6003,7 +6267,28 @@ impl Wardrobe {
                     self.height_lock_guards[slot].reset();
                 }
                 height::set_slot_yielding(slot, false);
+            } else if self.hc_tracker.is_active(now_ms) && !height::is_vanilla(desired) {
+                // Official Hot-CofVIe v1.3.0 sex scene, bed cuddle, or 500 ms post-scene grace:
+                // hold yield cleanly with zero 1-frame snap between `hotcoffee: ended` and `cuddle: after the scene`.
+                if !height::slot_yielding_active(slot) {
+                    height::set_slot_yielding(slot, true);
+                    let who = if slot == 0 { "Jason" } else { "Lucia" };
+                    viper::log!(
+                        "height: Hot-CofVIe scene/cuddle active on {who} (car={}, cuddle={}) — yielding cleanly to 1.00x",
+                        self.hc_tracker.is_in_car_scene(),
+                        self.hc_tracker.cuddle_active
+                    );
+                }
+                continue;
             } else if !height::is_vanilla(desired) {
+                if !self.height_lock_guards[slot].is_yielding() && height::slot_yielding_active(slot)
+                {
+                    height::set_slot_yielding(slot, false);
+                    let who = if slot == 0 { "Jason" } else { "Lucia" };
+                    viper::log!(
+                        "height: Hot-CofVIe scene/cuddle ended on {who} — restoring saved height {desired:.2}x"
+                    );
+                }
                 // Check player ped against `ExternalLockGuard` so we yield cleanly if VISF intimacy
                 // locks `CPed +0x5C/+0x6C` to exact `0.0` every frame (only when toggle is ON).
                 let lead_model = if slot == 0 { LEAD_MAN } else { LEAD_WOMAN };
@@ -6438,8 +6723,8 @@ impl Wardrobe {
         let auto_on = self.sliders.auto_align_intimacy;
         let auto_detail = if !auto_on {
             String::from("OFF")
-        } else if self.sliders.yield_scale_in_intimacy {
-            String::from("ON (set Yield OFF)")
+        } else if height::slot_yielding_active(slot) {
+            String::from("ON (Yielding to 1.00x)")
         } else {
             let contact = height::active_auto_contact(slot);
             if contact == height::ActiveContact::None {
@@ -6450,19 +6735,24 @@ impl Wardrobe {
         };
         let mode_lbl = self.sliders.align_contact_mode.label();
         let auto_reset_lbl = if self.sliders.auto_reset_align_on_exit { "ON" } else { "OFF" };
+        let hud_lbl = if self.align_hud { "ON" } else { "OFF" };
         let desc = format!(
-            "Manual fine-tune for {who}: {txt} (range +/-150 cm Z, +/-100 cm X/Y; stacks additively with Auto-align!). Bindable via VIper Launcher -> Appearance Menu -> Hotkeys."
+            "Manual fine-tune for {who}: {txt} (range +/-150 cm Z, +/-100 cm X/Y; stacks additively with Auto-align up to +/-{} cm!). Bindable via VIper Launcher -> Appearance Menu -> Hotkeys.",
+            height::AUTO_ALIGN_MAX_MM / 10
         );
         let rows = alloc::vec![
             Row::action("Auto-align scaled peds in intimacy")
                 .detail(auto_detail)
-                .description("ON (when 'Reset scale during intimacy' is OFF): detects live Pelvis<->Pelvis, Oral (Head<->Pelvis), and Hand<->Pelvis contact in vanilla space and smoothly aligns scaled characters. Stacks with manual X/Y/Z fine-tune below!"),
+                .description("ON: detects live Pelvis<->Pelvis, Oral (Head<->Pelvis), and Hand<->Pelvis contact in vanilla space and smoothly aligns scaled characters (up to +/-120 cm). Stacks with manual X/Y/Z fine-tune below!"),
             Row::action("Auto-align contact mode")
                 .detail(mode_lbl)
                 .description("Cycles contact anchor detection: Auto (Pelvis / Oral / Hand), Pelvis<->Pelvis, Oral (Mouth<->Pelvis), or Hand<->Pelvis."),
             Row::action("Auto-reset manual alignment on scene end")
                 .detail(auto_reset_lbl)
                 .description("ON (default): automatically clears manual X/Y/Z alignment back to 0 cm when walking > 1.25 m away after a scene, entering a vehicle, or opening the Wardrobe so you never stay stuck clipping into the ground."),
+            Row::action("Targeting & diagnostic HUD")
+                .detail(hud_lbl)
+                .description("Shows a live on-screen readout of active auto-align target, partner distance, bone gap (dx/dy/dz mm), applied auto-align offset vs max limit (with [CLAMPED!] indicator), and manual offset."),
             Row::action("Height Up +2 cm (Z+)").detail(txt.clone()).description(desc.clone()),
             Row::action("Height Down -2 cm (Z-)").detail(txt.clone()).description(desc.clone()),
             Row::action("Height Up +5 cm (fast)").detail(txt.clone()).description(desc.clone()),
@@ -6486,6 +6776,17 @@ impl Wardrobe {
                 self.sliders.auto_align_intimacy = !self.sliders.auto_align_intimacy;
                 self.sliders.sync_atomics();
                 self.write_sliders(g);
+                let slot = self.slider_slot(g);
+                let desired = self.effective_scales(slot).0;
+                viper::log!(
+                    "height: auto_align diag (enabled={}, yield_in_intimacy={}, mode={}, slot={}, scale={desired:.2}x, in_wardrobe_flag={}, shop_menu_ui={})",
+                    self.sliders.auto_align_intimacy,
+                    self.sliders.yield_scale_in_intimacy,
+                    self.sliders.align_contact_mode.label(),
+                    slot,
+                    wardrobe_native::is_in_wardrobe(),
+                    height::is_shop_menu_active(),
+                );
                 say(
                     g,
                     if self.sliders.auto_align_intimacy {
@@ -6499,6 +6800,17 @@ impl Wardrobe {
                 self.sliders.align_contact_mode = self.sliders.align_contact_mode.next();
                 self.sliders.sync_atomics();
                 self.write_sliders(g);
+                let slot = self.slider_slot(g);
+                let desired = self.effective_scales(slot).0;
+                viper::log!(
+                    "height: auto_align diag (enabled={}, yield_in_intimacy={}, mode={}, slot={}, scale={desired:.2}x, in_wardrobe_flag={}, shop_menu_ui={})",
+                    self.sliders.auto_align_intimacy,
+                    self.sliders.yield_scale_in_intimacy,
+                    self.sliders.align_contact_mode.label(),
+                    slot,
+                    wardrobe_native::is_in_wardrobe(),
+                    height::is_shop_menu_active(),
+                );
                 say(g, &format!("Auto-align contact mode: {}", self.sliders.align_contact_mode.label()));
             }
             2 => {
@@ -6513,17 +6825,29 @@ impl Wardrobe {
                     },
                 );
             }
-            3 => self.nudge_scene_align(g, 2, 20),
-            4 => self.nudge_scene_align(g, 2, -20),
-            5 => self.nudge_scene_align(g, 2, 50),
-            6 => self.nudge_scene_align(g, 2, -50),
-            7 => self.nudge_scene_align(g, 2, 150),
-            8 => self.nudge_scene_align(g, 2, -150),
-            9 => self.nudge_scene_align(g, 1, 20),
-            10 => self.nudge_scene_align(g, 1, -20),
-            11 => self.nudge_scene_align(g, 0, 20),
-            12 => self.nudge_scene_align(g, 0, -20),
-            13 => self.reset_scene_align(g),
+            3 => {
+                self.align_hud = !self.align_hud;
+                self.align_hud_last_ms = 0;
+                say(
+                    g,
+                    if self.align_hud {
+                        "Auto-align targeting HUD: ON"
+                    } else {
+                        "Auto-align targeting HUD: OFF"
+                    },
+                );
+            }
+            4 => self.nudge_scene_align(g, 2, 20),
+            5 => self.nudge_scene_align(g, 2, -20),
+            6 => self.nudge_scene_align(g, 2, 50),
+            7 => self.nudge_scene_align(g, 2, -50),
+            8 => self.nudge_scene_align(g, 2, 150),
+            9 => self.nudge_scene_align(g, 2, -150),
+            10 => self.nudge_scene_align(g, 1, 20),
+            11 => self.nudge_scene_align(g, 1, -20),
+            12 => self.nudge_scene_align(g, 0, 20),
+            13 => self.nudge_scene_align(g, 0, -20),
+            14 => self.reset_scene_align(g),
             _ => return,
         }
         let updated = self.align_edit_page(g);
@@ -8068,6 +8392,57 @@ impl MenuHandler for Wardrobe {
 mod tests {
     use super::*;
     use alloc::vec;
+
+    #[test]
+    fn phone_clothes_categories_render_before_the_first_piece_and_restore_on_back() {
+        let mut menu = Menu::new();
+        menu.open(page(MAIN, "Appearance", vec![Row::submenu("Clothes")]));
+        let rows = CLOTHES_ROWS.iter().map(|(_, label, _)| Row::submenu(*label)).collect();
+        menu.push(page(CLOTHES, "Clothes", rows));
+        assert!(clothes_page(CLOTHES, Group::All));
+        claim_clothes_page(menu.page_mut().unwrap());
+        assert!(menu.view().is_none());
+        for row in 1..=3 {
+            assert_eq!(menu.input(Input::Down), Some(Event::Moved { page: CLOTHES, row }));
+        }
+        let p = menu.page_mut().unwrap();
+        assert!(clothes_view(p).rows.lines().nth(3).unwrap().starts_with("All clothing\t"));
+        restore_phone_page(p);
+        assert_eq!(menu.view().unwrap().position, 4);
+        assert!(clothes_page(TREE, Group::Components));
+        let mut tree = page(TREE, "Clothing", (0..20).map(|i| Row::submenu(format!("Item {i}"))).collect());
+        tree.select(19);
+        let view = clothes_view(&tree);
+        assert_eq!(view.highlighted, screen::ROWS as i32 - 1);
+        assert_eq!(view.rows.lines().count(), screen::ROWS);
+        menu.push(tree.drawn_by_mod());
+        assert_eq!(menu.input(Input::Back), Some(Event::Left { page: TREE }));
+        assert_eq!(menu.page().unwrap().selected(), 3);
+        claim_clothes_page(menu.page_mut().unwrap());
+        assert_eq!(menu.input(Input::Back), Some(Event::Left { page: CLOTHES }));
+        assert!(menu.view().is_some());
+        assert!(!clothes_page(MAIN, Group::Components));
+        assert!(!clothes_page(SHOP, Group::Components));
+        assert!(clothes_page(TREE, Group::Body));
+        assert!(clothes_page(TREE, Group::BodyShape));
+        assert!(clothes_page(BODY_MENU, Group::All));
+        assert!(clothes_page(HEIGHT_EDIT, Group::All));
+        assert!(clothes_page(HEAD_SCALE_EDIT, Group::All));
+        assert!(clothes_page(FACE_SCULPT, Group::All));
+        assert!(clothes_page(ALIGN_EDIT, Group::All));
+        assert!(clothes_page(WORN, Group::All));
+        assert!(clothes_page(SETS, Group::All));
+        assert!(clothes_page(IDS, Group::All));
+        assert!(clothes_page(LIST, Group::All));
+        assert!(clothes_page(LIST, Group::Ids));
+        assert!(clothes_page(LIST, Group::Body));
+        let mut search_page = page(SETS, "Outfits", vec![Row::action("Suit"), Row::toggle("Uncapped", true)]).with_search();
+        search_page.search = Some("su".into());
+        let sv = clothes_view(&search_page);
+        assert_eq!(sv.search, "su");
+        assert!(sv.hints.contains("Type to search"));
+        assert!(sv.rows.lines().nth(1).unwrap().starts_with("Uncapped\tON\t"));
+    }
 
     fn piece(hash: u32, kind_hash: u32, body: bool, slot: Slot) -> Piece {
         Piece {

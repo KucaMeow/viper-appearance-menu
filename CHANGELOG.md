@@ -1,5 +1,55 @@
 # Changelog
 
+## v0.1.22-beta.41
+
+- **Clean `v0.1.22-beta.22` Base + Refined Auto-Alignment ONLY (100% Untouched `bbc-mods` / `VICBBE` / `VISF` Coexistence)**:
+  - Rebuilt strictly from the verified `v0.1.22-beta.22` base (F8 / Phone OS Appearance Menu, hair / body / genital hair persistence, outfits, Face Sculptor, Body Sliders with automatic `vi_body.dll` yield).
+  - Left `SHOP_MENU` (`0x03E9_B500` / `0x01B9_6760`), `CTheText::Lookup` (`0x0375_D280`), Pause Menu, `generic_dynamic_list`, `Loadout Wheel`, and `scrThread::UpdateAll` **100% untouched** so real `bbc-mods` + `VICBBE` + `VISF` own them completely with zero hook or pool interference.
+  - Preserved `RVA_REQ_ADD` (`0x01D8_E120`) safely chained for shaved genital/body hair persistence only.
+  - Fixed `EXTERNAL_BODY_MOD` detection in `sliders.rs` to check strictly `ApplyBodyshape` (`0x0118_2D30`) + `LookupFlex31266` (`0x03E4_95E0`) so `vi_body.dll` yields body sliders cleanly while `VISF` / `Hot-CofVIe` posing hooks on `PoseAndUpdateFused` (`0x04DA_5740`) never trigger false body-slider yield.
+  - Kept all refined **Auto-Alignment** improvements:
+    - Rock-solid free-roam suppression gate (`is_paired_scene`: locomotion speed + capsule/paired-scene check) and anatomical priority scoring (hands on hips never steal priority from `Pelvis <-> Pelvis`).
+    - Animation-name-locked auto-alignment reading BOTH `bbc-mods.log` (`VISF`) and `hotcofvie.log` (Official Hot-CofVIe v1.3.0 scenes, in-car scenes, post-scene bed cuddle, and 500 ms transition grace window), with enhanced Diagnostic HUD (`Source: ANIM LOCK` / `GEOMETRY`, `PAIRED` / `FREE ROAM`, live bone distances).
+    - Deterministic deferred `PoseAndUpdateFused` (`0x04DA_5740`) hook chaining when `hotcofvie.asi` / `vise_core.dll` is present.
+
+## v0.1.22-beta.22
+
+- **Augmented Intimacy Auto-Alignment Reach + Live Targeting & Diagnostic HUD (`height.rs`, `lib.rs`)**:
+  - Raised per-axis auto-alignment cap from `±650 mm` (`±65 cm`) to **`±1200 mm` (`±120 cm`)** (combined cap `±1800 mm` X/Y, `±2200 mm` Z) and widened contact engagement thresholds (`Auto`: `0.78 m` enter / `0.92 m` hold; forced modes: `1.85 m` root distance) so wide-gap animations across `0.50x`–`2.00x` stay locked cleanly.
+  - Enabled auto-alignment & live telemetry even when the active character is at `1.00x` (catches partner-scaled scenes and powers standard-size gap diagnostics).
+  - Added toggleable **`Targeting & diagnostic HUD`** under **Body editor → Scene / intimacy alignment**: displays live contact target (`Pelvis <-> Pelvis`, `Oral`, `Hand`, `Idle`), partner root distance, raw bone gap `(dx, dy, dz)` in mm, applied auto-align offset vs `±1200 mm` limit (with `[CLAMPED!]` flag), and manual offset.
+- **Mirrored Phone OS → Clothes Wardrobe UI & Camera to Phone OS → Body editor (`lib.rs`)**:
+  - Entering **Body editor** (and all of its subpages: Body shape, Body sliders, Height scale, Head size scale, Face sculptor, Breast jiggle, Scene alignment, Body parts) from Phone OS now opens the wardrobe camera & wardrobe UI immediately (with automatic close-up head framing on Head size scale & Face sculptor), renders toggle rows (`ON`/`OFF`), and cleanly re-arms Phone OS mirroring on Back to Main without popping up the legacy menu.
+- **Fixed Launcher UI Alignment Keybind Mapping (`viper_appearance_menu.ui.html`)**:
+  - Restored full alignment keybind controls in the published Launcher UI and rejected punctuation keys that `viper`'s `Key::parse` does not support (like `Slash`, which previously saved `align_fwd = Slash` and silently fell back to `(unbound)` so only `align_back` worked!), with a clear message listing valid keys.
+
+## v0.1.22-beta.21
+
+- **Fixed Intimacy Auto-Alignment Permanently Disabled When `Reset scale during intimacy` (`yield_scale_in_intimacy`) Is ON While Custom Scale Is Still Active (`lib.rs`, `height.rs`)**:
+  - Diagnosed from `beta.20` diagnostic logs (`yield_in_intimacy=true` with `scale=0.82x` still active during `bbc-mods v0.7.28` intimacy, because saving hotkeys in the Launcher UI wrote the default `yield_scale_in_intimacy = true` into `viper_appearance_menu.toml`, and `bbc-mods` does not lock `+0x5C/+0x6C` to `0.0`).
+  - Changed the auto-alignment gate from `auto_align_intimacy && !yield_scale_in_intimacy` to `auto_align_intimacy && !height::slot_yielding_active(slot)` so auto-alignment works whenever the character is actually scaled (pausing automatically only if an external synced-scene mod actively yields scale to `1.00x`).
+  - Added throttled (5 s) standby diagnostic logging when a nearby partner (`<= 1.35 m`) does not trigger contact, and updated the `Scene / intimacy alignment` row detail to reflect live `slot_yielding_active(slot)` state.
+
+## v0.1.22-beta.20
+
+- **Fixed Intimacy Auto-Alignment Blocked in Safehouse by Background Wardrobe Catalog Preload (`height.rs`, `lib.rs`)**:
+  - Diagnosed from live logs (`viper_appearance_menu.log` + `bbc-mods.log`): ~5.7 seconds after loading into the safehouse, GTA VI pre-queries `GET_CATALOG_SUBCATEGORIES(CAT_WARDROBE, [NODE_WARDROBE])` in the background, which set `wardrobe_native::IN_WARDROBE = true` even when the player never opened the Wardrobe. Because intimacy happened inside the safehouse, `in_wardrobe` stayed `true` and blocked `update_intimacy_auto_align` on every frame (and immediately triggered `should_auto_reset_align`).
+  - Added `height::is_shop_menu_active()` checking GTA VI's live `g_UiAppMgr` (`SHOP_MENU` `0x4CE0_2008` active state == `2`) so background safehouse catalog preloads never set `in_wardrobe_ui = true` or block intimacy auto-alignment / spuriously reset manual alignment.
+  - Added diagnostic logging on `auto_align` toggle/mode changes and rig-read failures so future logs immediately surface exact state (`enabled`, `yield_in_intimacy`, `mode`, `scale`, `in_wardrobe_flag`, `shop_menu_ui`).
+
+## v0.1.22-beta.19
+
+- **Fixed Legacy Menu Opening Alongside Wardrobe UI When Entering Clothes from Phone OS (`lib.rs`)**:
+  - Kept every clothing subpage (`Wearing now`, `Ready-made outfits`, `Search everything`, `By ID`, and style/preview lists, including search) on the wardrobe screen (`drawn_by_mod()`) while opened from Phone OS so the legacy VIper overlay menu never pops up alongside or instead of the wardrobe UI.
+  - Backing out of `Clothes` to the main menu while on Phone OS now closes the overlay cleanly and re-arms VIper Phone OS's mirror session (`viper-phone-os.os_open_mod`) so you land straight back on the 3D phone glass instead of popping up the legacy menu.
+- **Fixed Intimacy Auto-Alignment Not Reactivating on Subsequent Sessions After Alignment Reset (`height.rs`, `lib.rs`)**:
+  - Cleared stale contact hysteresis (`AUTO_ALIGN_ACTIVE_CONTACT`) on `reset_align`, kept `AUTO_ALIGN_ENABLED` synchronized with `auto_align_intimacy`, cleared stale `IN_WARDROBE` state when moving `> 3 m` away or entering a vehicle, extended auto-alignment + auto-reset to cover spawned scaled companion leads (after character switches), and widened partner candidate discovery to `2.50 m` (preserving the exact `0.58 m / 0.72 m` bone-pair contact threshold).
+
+## v0.1.22-beta.18
+
+- Phone OS now shows Clothes and its clothing and accessory categories on the wardrobe screen as soon as you enter them. Back returns to the phone at the main menu. This respects the Wardrobe screen and Camera in the menu settings.
+- Wardrobe category selection now ignores cached catalog paths for other categories. Back no longer reopens the previous category when the game refreshes its catalog.
+
 ## v0.1.22-beta.17
 
 - CDN cache-bust rebuild of `v0.1.22-beta.16` (identical fixes & features).
