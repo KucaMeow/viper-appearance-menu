@@ -16,8 +16,10 @@ mod catalog;
 mod copy;
 mod current;
 mod details;
+mod face_mesh;
 mod face_sculpt;
 mod guard;
+mod hair_hit;
 mod height;
 mod holster;
 mod trace;
@@ -110,6 +112,7 @@ fn register(m: &mut Mod) {
     sliders::install(sliders_store.cbbe_compat);
     wardrobe_native::install(sliders_store.native_wardrobe);
     height::install();
+    hair_hit::install();
     let wardrobe = Wardrobe {
         mine_only: m.setting_bool("only_my_character").unwrap_or(true),
         replace: m.setting_bool("replace_same_place").unwrap_or(true),
@@ -238,6 +241,9 @@ fn register(m: &mut Mod) {
     let w = wardrobe.clone();
     m.on_unload(move |g| {
         let mut w = w.borrow_mut();
+        face_mesh::shutdown();
+        face_sculpt::shutdown();
+        hair_hit::shutdown();
         sliders::shutdown();
         wardrobe_native::shutdown();
         height::shutdown();
@@ -342,7 +348,7 @@ impl MenuHandler for SharedMenu {
                 if !w.screen.failed() {
                     claim_clothes_page(p);
                     if w.camera_on {
-                        let focus = if matches!(p.id, HEAD_SCALE_EDIT | FACE_SCULPT | FACE_SCULPT_EDIT) {
+                        let focus = if matches!(p.id, HEAD_SCALE_EDIT | FACE_SCULPT | FACE_SCULPT_CAT | FACE_SCULPT_EDIT) {
                             camera::Focus(0.64, 0.95, false)
                         } else {
                             camera::WHOLE
@@ -580,6 +586,7 @@ fn clothes_page(id: u32, group: Group) -> bool {
             | JIGGLE_EDIT
             | ALIGN_EDIT
             | FACE_SCULPT
+            | FACE_SCULPT_CAT
             | FACE_SCULPT_EDIT
     ) || ((TREE..TREE_END).contains(&id)
         && matches!(
@@ -1035,8 +1042,21 @@ struct Wardrobe {
     native_jiggle_preview: Option<(usize, f32)>,
     /// Active uncommitted hover Face Sculptor preset preview inside the native Safehouse Wardrobe `(slot, face)`.
     native_face_preview: Option<(usize, face_sculpt::CharacterFace)>,
+    /// Active category currently open inside `FACE_SCULPT_CAT`.
+    face_cat: face_sculpt::FaceCategory,
+    /// Ordered channel indices currently shown inside `FACE_SCULPT_CAT`.
+    face_channels: Vec<usize>,
     /// Channel index currently open inside `FACE_SCULPT_EDIT`.
     face_open_idx: usize,
+    /// Last timestamp (ms) `FsXtra` companion/cutscene protagonist copies were scanned (500 ms interval).
+    face_xtra_poll_ms: u64,
+    /// Cached `(ped_addr, slot)` list of non-player protagonist copies for `FsXtra` cutscene persistence.
+    face_xtra_cache: Vec<(usize, usize)>,
+    /// Tracks whether `face_mesh` / `face_sculpt` runtime has ever been armed so resetting back to
+    /// Vanilla always delivers a clean restore tick before idling.
+    face_runtime_armed: bool,
+    /// Tracks whether `hair_hit` targets are currently non-empty so returning to 1.00x clears them.
+    hair_targets_armed: bool,
     /// `true` when Appearance Menu was opened while GTA VI's native 3D cellphone (e.g. VIper Phone OS)
     /// is active. Clothing categories and piece browsers use the main screen instead of the phone glass.
     opened_on_phone: bool,
@@ -1155,6 +1175,7 @@ const JIGGLE_EDIT: u32 = 31;
 const ALIGN_EDIT: u32 = 32;
 const FACE_SCULPT: u32 = 33;
 const FACE_SCULPT_EDIT: u32 = 34;
+const FACE_SCULPT_CAT: u32 = 35;
 const TREE_END: u32 = 120;
 
 /// What a row of the menu tree does.
@@ -1245,7 +1266,7 @@ const BODY_ROWS: Branch = &[
     (Go::BodySliders, "Body sliders (Beta)", "36 real-time continuous native body sliders + CBBE-compatible starter presets. Smooth Left/Right adjustment with zero outfit rebuild; automatically yields if vi_body / CBBE is installed."),
     (Go::HeightScale, "Height scale", "Scale character height cleanly from 0.50x to 2.00x (or restore to exact Vanilla 1.00x) with zero frame flicker — locks CPed::SetMatrix, ApplyScale, and crSkeleton::m_Parent together so body & head stay in lockstep alongside CBBE / bbc-mods."),
     (Go::HeadScale, "Head size scale", "Scale head size independently from 25% (Pinhead) to 300% (Donkey Kong Mode), or restore to Vanilla (100%). Scales SKEL_Head and all face/eye/hair descendants cleanly after CBBE / vi_body."),
-    (Go::FaceSculpt, "Face sculptor", "Sculpt live FACIAL/FB face bones (jaw, chin, cheekbones, eyes, brows, lips, mouth width, face width/length) + starter presets. Works alongside CBBE / vi_body, Head Size Scale, and live facial expressions!"),
+    (Go::FaceSculpt, "Face sculptor", "38 face sliders: 17 LOD0 head-mesh sliders (jaw, chin, cheeks, nose, lips) + 21 skinned face bones (head shape, eyes, ears, teeth, neck) with cutscene persistence. Works alongside CBBE / vi_body and Head Size Scale!"),
     (Go::BreastJiggle, "Jiggle physics (All 5 Zones)", "Tune live dynamic jiggle across ALL 5 body zones (Breasts, Butt/Glutes, Thighs, Belly/Stomach, Male Genitals — 23 verified GTA VI bones) from 0% (Frozen/Off) to 250% (Maximum), with 100% = Vanilla. Uses EMA rest-pose tracking + bounded spring-mass impulse so static CBBE/Wardrobe shapes NEVER stretch."),
     (Go::SceneAlign, "Scene / intimacy alignment", "Auto-align scaled characters cleanly during bbc-mods intimacy (Pelvis / Oral / Hand contact detection) + manual X/Y/Z fine-tune (±50 cm in 2 cm steps, plus bindable align_* hotkeys)."),
     (Go::ClearBodyShapeMorphs, "Clear Body Shape morphs (for CBBE)", "Removes any old MetaPed Body Shape morph pieces (e.g. Overall override, Breast/Butt/Hip morphs from prior presets) currently worn on this character and in saved Body Only profiles so CBBE / vi_body presets never flash or fight them. Keeps all clothes, hair, face, tattoos, and piercings."),
@@ -6092,6 +6113,22 @@ impl Wardrobe {
             || height::get_auto_align_mm(1) != [0, 0, 0]
             || self.align_hud;
         if !active0 && !active1 {
+            if self.hair_targets_armed {
+                self.hair_targets_armed = false;
+                hair_hit::publish_targets(&[]);
+            }
+            if self.face_runtime_armed {
+                self.face_runtime_armed = false;
+                let now_ms = g.now_ms();
+                if let Ok(me) = g.player() {
+                    if me.is_alive() {
+                        let pslot = self.slider_slot(g);
+                        let paddr = me.entity().address();
+                        face_sculpt::tick(paddr, pslot, &[], now_ms);
+                        face_mesh::tick(pslot, paddr, [0.0; face_mesh::NUM_MESH_SLIDERS], &[], now_ms);
+                    }
+                }
+            }
             return;
         }
         let now_ms = g.now_ms();
@@ -6386,6 +6423,98 @@ impl Wardrobe {
                 }
             }
             let _ = self.apply_scales_now(g, slot, desired, head_m, jig_m, false);
+        }
+
+        // Publish live scaled protagonist/companion targets to `hair_hit` (0.50x..=2.00x).
+        let mut hair_targets: Vec<(usize, f32)> = Vec::new();
+        for (slot, (desired, _, _)) in [(0usize, s0), (1usize, s1)] {
+            if height::is_vanilla(desired) || height::slot_yielding_active(slot) {
+                continue;
+            }
+            let lead_model = if slot == 0 { LEAD_MAN } else { LEAD_WOMAN };
+            let target_model = self.lead_redirects[slot].unwrap_or(lead_model);
+            if let Ok(me) = g.player() {
+                if me.is_alive()
+                    && me.model().ok().is_some_and(|md| md == lead_model || md == target_model)
+                {
+                    let addr = me.entity().address();
+                    let nat = height::natural_scale_of(addr, Some(slot));
+                    let eff = (nat * height::clamp(desired)).clamp(height::MIN_SCALE, height::MAX_SCALE);
+                    if !hair_targets.iter().any(|&(p, _)| p == addr) {
+                        hair_targets.push((addr, eff));
+                    }
+                }
+            }
+            for ped in g.peds() {
+                if !ped.is_alive() || hair_targets.len() >= hair_hit::MAX_TARGETS {
+                    break;
+                }
+                if ped.model().ok().is_some_and(|md| md == lead_model || md == target_model) {
+                    let addr = ped.entity().address();
+                    if !hair_targets.iter().any(|&(p, _)| p == addr) {
+                        let nat = height::natural_scale_of(addr, Some(slot));
+                        let eff = (nat * height::clamp(desired)).clamp(height::MIN_SCALE, height::MAX_SCALE);
+                        hair_targets.push((addr, eff));
+                    }
+                }
+            }
+        }
+        if !hair_targets.is_empty() {
+            self.hair_targets_armed = true;
+            hair_hit::publish_targets(&hair_targets);
+        } else if self.hair_targets_armed {
+            self.hair_targets_armed = false;
+            hair_hit::publish_targets(&[]);
+        }
+
+        // Drive 38-slider Face Sculptor runtime: 21 skinned face bones (+ 6 FsXtra companion /
+        // cutscene protagonist copies scanned every 500 ms) + 17 LOD0 `0x4042` head-mesh sliders.
+        let face_any = face_sculpt::is_slot_active(0) || face_sculpt::is_slot_active(1);
+        if face_any || self.face_runtime_armed {
+            self.face_runtime_armed = face_any;
+            let (player_addr, player_slot) = match g.player() {
+                Ok(me) if me.is_alive() => {
+                    let ps = me
+                        .model()
+                        .ok()
+                        .and_then(|m| self.active_lead_slot(m))
+                        .unwrap_or_else(|| self.slider_slot(g));
+                    (me.entity().address(), ps)
+                }
+                _ => (0, self.slider_slot(g)),
+            };
+            if now_ms.saturating_sub(self.face_xtra_poll_ms) >= 500 {
+                self.face_xtra_poll_ms = now_ms;
+                self.face_xtra_cache.clear();
+                for ped in g.peds() {
+                    if !ped.is_alive() {
+                        continue;
+                    }
+                    let addr = ped.entity().address();
+                    if addr == 0 || addr == player_addr {
+                        continue;
+                    }
+                    if let Some(ps) = ped.model().ok().and_then(|m| self.active_lead_slot(m)) {
+                        if !self.face_xtra_cache.iter().any(|&(p, _)| p == addr) {
+                            self.face_xtra_cache.push((addr, ps));
+                        }
+                    }
+                }
+            }
+            face_sculpt::tick(player_addr, player_slot, &self.face_xtra_cache, now_ms);
+            if player_addr != 0 && player_slot < 2 {
+                let mut other_peds: Vec<usize> = Vec::new();
+                for ped in g.peds() {
+                    if ped.is_alive() {
+                        let a = ped.entity().address();
+                        if a != 0 && a != player_addr {
+                            other_peds.push(a);
+                        }
+                    }
+                }
+                let mesh_want = face_sculpt::snapshot_mesh_slot(player_slot);
+                face_mesh::tick(player_slot, player_addr, mesh_want, &other_peds, now_ms);
+            }
         }
     }
 
@@ -6741,22 +6870,33 @@ impl Wardrobe {
         let who = if slot == 0 { "Jason" } else { "Lucia" };
         let face = self.sliders.leads[slot].face;
         let active = face.active_count();
-        let mut rows = Vec::with_capacity(face_sculpt::PRESETS.len() + face_sculpt::NUM_FACE_CHANNELS);
+        let mut rows =
+            Vec::with_capacity(face_sculpt::PRESETS.len() + face_sculpt::FaceCategory::ALL.len());
         for (i, preset) in face_sculpt::PRESETS.iter().enumerate() {
             let mut r = Row::action(preset.name).description(preset.description);
             if i == 0 {
-                r = r.detail(if active == 0 { String::from("Active") } else { format!("{active} active") });
+                r = r.detail(if active == 0 {
+                    String::from("Active")
+                } else {
+                    format!("{active}/38 active")
+                });
             } else {
                 r = r.detail("Preset");
             }
             rows.push(r);
         }
-        for (idx, ch) in face_sculpt::CHANNELS.iter().enumerate() {
-            let val = face.get(idx);
+        for &cat in &face_sculpt::FaceCategory::ALL {
+            let cnt = face.active_in_category(cat);
+            let total = face_sculpt::CHANNELS.iter().filter(|c| c.category == cat).count();
+            let detail = if cnt == 0 {
+                format!("{total} sliders")
+            } else {
+                format!("{cnt}/{total} active")
+            };
             rows.push(
-                Row::submenu(ch.label)
-                    .detail(face_sculpt::format_val(val))
-                    .description(ch.description),
+                Row::submenu(cat.label())
+                    .detail(detail)
+                    .description(cat.description()),
             );
         }
         page(FACE_SCULPT, &format!("Face sculptor: {who}"), rows)
@@ -6781,11 +6921,34 @@ impl Wardrobe {
             }
             return;
         }
-        let ch_idx = row - n_presets;
-        if ch_idx < face_sculpt::NUM_FACE_CHANNELS {
-            self.face_open_idx = ch_idx;
-            menu.push(self.face_sculpt_edit_page(g, ch_idx));
+        let cat_idx = row - n_presets;
+        if let Some(&cat) = face_sculpt::FaceCategory::ALL.get(cat_idx) {
+            self.face_cat = cat;
+            self.face_channels = face_sculpt::CHANNELS
+                .iter()
+                .enumerate()
+                .filter_map(|(i, c)| (c.category == cat).then_some(i))
+                .collect();
+            menu.push(self.face_sculpt_cat_page(g));
         }
+    }
+
+    fn face_sculpt_cat_page(&self, g: &Game<'_>) -> Page {
+        let slot = self.slider_slot(g);
+        let who = if slot == 0 { "Jason" } else { "Lucia" };
+        let face = self.sliders.leads[slot].face;
+        let rows: Vec<Row> = self
+            .face_channels
+            .iter()
+            .map(|&idx| {
+                let ch = &face_sculpt::CHANNELS[idx];
+                let val = face.get(idx);
+                Row::submenu(ch.label)
+                    .detail(ch.format_value(val))
+                    .description(format!("{} (range {}).", ch.description, ch.format_range()))
+            })
+            .collect();
+        page(FACE_SCULPT_CAT, &format!("{}: {who}", self.face_cat.label()), rows)
     }
 
     fn face_sculpt_edit_page(&self, g: &Game<'_>, idx: usize) -> Page {
@@ -6793,18 +6956,26 @@ impl Wardrobe {
         let who = if slot == 0 { "Jason" } else { "Lucia" };
         let ch = &face_sculpt::CHANNELS[idx];
         let val = self.sliders.leads[slot].face.get(idx);
-        let val_txt = face_sculpt::format_val(val);
-        let desc = format!("{} (range -1.00 to +1.00, 0.00 = Vanilla). {}", ch.description, who);
+        let val_txt = ch.format_value(val);
+        let (std_s, fast_s, fine_s) = ch.step_sizes();
+        let fmt_step = |s: f32| -> String {
+            if ch.kind.is_percent() {
+                format!("{:.0}%", s * 100.0)
+            } else {
+                format!("{:.1} mm", s * 1000.0)
+            }
+        };
+        let desc = format!("{} (range {}, 0 = Vanilla). {}", ch.description, ch.format_range(), who);
         let rows = alloc::vec![
-            Row::action("Increase +0.10").detail(val_txt.clone()).description(desc.clone()),
-            Row::action("Decrease -0.10").detail(val_txt.clone()).description(desc.clone()),
-            Row::action("Increase +0.25 (fast)").detail(val_txt.clone()).description(desc.clone()),
-            Row::action("Decrease -0.25 (fast)").detail(val_txt.clone()).description(desc.clone()),
-            Row::action("Increase +0.05 (fine)").detail(val_txt.clone()).description(desc.clone()),
-            Row::action("Decrease -0.05 (fine)").detail(val_txt.clone()).description(desc.clone()),
-            Row::action("Reset to 0.00 (Vanilla)")
-                .detail(if val.abs() < 0.005 { String::from("Active") } else { val_txt })
-                .description(format!("Resets {} back to 0.00 (Vanilla) for {who}.", ch.label)),
+            Row::action(format!("Increase +{}", fmt_step(std_s))).detail(val_txt.clone()).description(desc.clone()),
+            Row::action(format!("Decrease -{}", fmt_step(std_s))).detail(val_txt.clone()).description(desc.clone()),
+            Row::action(format!("Increase +{} (fast)", fmt_step(fast_s))).detail(val_txt.clone()).description(desc.clone()),
+            Row::action(format!("Decrease -{} (fast)", fmt_step(fast_s))).detail(val_txt.clone()).description(desc.clone()),
+            Row::action(format!("Increase +{} (fine)", fmt_step(fine_s))).detail(val_txt.clone()).description(desc.clone()),
+            Row::action(format!("Decrease -{} (fine)", fmt_step(fine_s))).detail(val_txt.clone()).description(desc.clone()),
+            Row::action("Reset to Vanilla")
+                .detail(if val.abs() < 1e-5 { String::from("Active") } else { val_txt })
+                .description(format!("Resets {} back to Vanilla for {who}.", ch.label)),
         ];
         page(FACE_SCULPT_EDIT, ch.label, rows)
     }
@@ -6814,15 +6985,17 @@ impl Wardrobe {
         if idx >= face_sculpt::NUM_FACE_CHANNELS {
             return;
         }
+        let ch = &face_sculpt::CHANNELS[idx];
+        let (std_s, fast_s, fine_s) = ch.step_sizes();
         let slot = self.slider_slot(g);
         let cur = self.sliders.leads[slot].face.get(idx);
         let next = match row {
-            0 => face_sculpt::step(cur, 0.10),
-            1 => face_sculpt::step(cur, -0.10),
-            2 => face_sculpt::step(cur, 0.25),
-            3 => face_sculpt::step(cur, -0.25),
-            4 => face_sculpt::step(cur, 0.05),
-            5 => face_sculpt::step(cur, -0.05),
+            0 => face_sculpt::step_channel(idx, cur, std_s),
+            1 => face_sculpt::step_channel(idx, cur, -std_s),
+            2 => face_sculpt::step_channel(idx, cur, fast_s),
+            3 => face_sculpt::step_channel(idx, cur, -fast_s),
+            4 => face_sculpt::step_channel(idx, cur, fine_s),
+            5 => face_sculpt::step_channel(idx, cur, -fine_s),
             6 => 0.0,
             _ => return,
         };
@@ -8314,6 +8487,12 @@ impl MenuHandler for Wardrobe {
             Event::Selected { page: JIGGLE_EDIT, row } => self.jiggle_edit_event(g, menu, row),
             Event::Selected { page: ALIGN_EDIT, row } => self.align_edit_event(g, menu, row),
             Event::Selected { page: FACE_SCULPT, row } => self.face_sculpt_event(g, menu, row),
+            Event::Selected { page: FACE_SCULPT_CAT, row } => {
+                if let Some(&idx) = self.face_channels.get(row) {
+                    self.face_open_idx = idx;
+                    menu.push(self.face_sculpt_edit_page(g, idx));
+                }
+            }
             Event::Selected { page: FACE_SCULPT_EDIT, row } => self.face_sculpt_edit_event(g, menu, row),
             Event::Selected { page: at, row } if (CUSTOM..CUSTOM_END).contains(&at) => {
                 self.custom_event(g, menu, (at - CUSTOM) as usize, row)?;
@@ -8368,6 +8547,22 @@ impl MenuHandler for Wardrobe {
             | Event::Search { page: SHOP, .. }
             | Event::Moved { page: SHOP, .. }
             | Event::Side { page: SHOP, .. } => self.shop_event(g, menu, event),
+            Event::Left { page: FACE_SCULPT_EDIT } => {
+                if menu.page().is_some_and(|p| p.id == FACE_SCULPT_CAT) {
+                    let updated = self.face_sculpt_cat_page(g);
+                    if let Some(p) = menu.page_mut() {
+                        p.set_rows(updated.rows);
+                    }
+                }
+            }
+            Event::Left { page: FACE_SCULPT_CAT } => {
+                if menu.page().is_some_and(|p| p.id == FACE_SCULPT) {
+                    let updated = self.face_sculpt_page(g);
+                    if let Some(p) = menu.page_mut() {
+                        p.set_rows(updated.rows);
+                    }
+                }
+            }
             Event::Left { page: SHOP } => {
                 self.leave_shop(g);
                 if menu.page().is_some_and(|p| p.id == FAVORITES) {
@@ -8554,6 +8749,8 @@ mod tests {
         assert!(clothes_page(HEIGHT_EDIT, Group::All));
         assert!(clothes_page(HEAD_SCALE_EDIT, Group::All));
         assert!(clothes_page(FACE_SCULPT, Group::All));
+        assert!(clothes_page(FACE_SCULPT_CAT, Group::All));
+        assert!(clothes_page(FACE_SCULPT_EDIT, Group::All));
         assert!(clothes_page(ALIGN_EDIT, Group::All));
         assert!(clothes_page(WORN, Group::All));
         assert!(clothes_page(SETS, Group::All));

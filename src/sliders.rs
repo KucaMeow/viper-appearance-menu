@@ -1355,12 +1355,12 @@ impl SliderStore {
                                 stored_jiggle[slot] = Some(val);
                             }
                         }
-                    } else if let Some(fi) = crate::face_sculpt::channel_index(k) {
-                        if let Ok(val) = v.parse::<f32>() {
-                            if val.is_finite() {
-                                self.leads[slot].face.set(fi, val);
-                            }
-                        }
+                    } else if let Some((fi, mapped)) = v
+                        .parse::<f32>()
+                        .ok()
+                        .and_then(|val| crate::face_sculpt::parse_persisted_key(k, val))
+                    {
+                        self.leads[slot].face.set(fi, mapped);
                     } else if channel_index(k).is_some() {
                         if let Ok(val) = v.parse::<f32>() {
                             if val.is_finite() {
@@ -1660,8 +1660,8 @@ impl SliderStore {
             }
             for (i, ch) in crate::face_sculpt::CHANNELS.iter().enumerate() {
                 let fv = lead.face.get(i);
-                if fv.abs() >= 0.005 {
-                    out.push_str(&format!("face_sculpt_{}={fv:.2}\n", ch.id));
+                if fv.abs() >= 1e-5 {
+                    out.push_str(&format!("face_sculpt_{}={fv:.4}\n", ch.id));
                 }
             }
             for (k, v) in &lead.values {
@@ -2136,12 +2136,15 @@ mod tests {
         s.leads[1].set_height(1.35);
         s.leads[1].set_head_scale(2.50);
         s.leads[1].set_breast_jiggle(1.75);
-        s.leads[1].face.set(crate::face_sculpt::IDX_CHEEKBONES, 0.65);
-        s.leads[1].face.set(crate::face_sculpt::IDX_LIP_FULLNESS, 0.40);
+        s.leads[1].face.set(crate::face_sculpt::IDX_CHEEK_S, 0.20);
+        s.leads[1].face.set(crate::face_sculpt::IDX_LIP_F, 0.18);
+        s.leads[1].face.set(crate::face_sculpt::IDX_JAW_WM, 0.0045);
+        s.leads[1].face.set(crate::face_sculpt::IDX_EYE_O, 0.0025);
         s.leads[0].set("gcmusclechest", 0.75);
         s.leads[0].set_height(0.75);
         s.leads[0].set_head_scale(0.35);
-        s.leads[0].face.set(crate::face_sculpt::IDX_JAW_SIZE, 0.50);
+        s.leads[0].face.set(crate::face_sculpt::IDX_JAW_S, 0.08);
+        s.leads[0].face.set(crate::face_sculpt::IDX_HEAD_W, -0.05);
 
         let text = s.format_text();
         assert!(text.contains("height=0.75"));
@@ -2153,8 +2156,9 @@ mod tests {
         assert!(text.contains("auto_align_intimacy=false"));
         assert!(text.contains("auto_reset_align_on_exit=false"));
         assert!(text.contains("align_contact_mode=oral"));
-        assert!(text.contains("face_sculpt_cheekbones=0.65"));
-        assert!(text.contains("face_sculpt_jaw_size=0.50"));
+        assert!(text.contains("face_sculpt_cheek_s=0.2000"));
+        assert!(text.contains("face_sculpt_jaw_wm=0.0045"));
+        assert!(text.contains("face_sculpt_jaw_s=0.0800"));
         let mut loaded = SliderStore::new(None, None, None, None, None, None, None, None, None, [None, None], [None, None], [None, None]);
         assert!(!loaded.load_text(&text));
         assert_eq!(loaded.cbbe_compat, CbbeCompatMode::On);
@@ -2171,12 +2175,15 @@ mod tests {
         assert!((loaded.leads[1].height() - 1.35).abs() < 0.005);
         assert!((loaded.leads[1].head_scale() - 2.50).abs() < 0.005);
         assert!((loaded.leads[1].breast_jiggle() - 1.75).abs() < 0.005);
-        assert!((loaded.leads[1].face.get(crate::face_sculpt::IDX_CHEEKBONES) - 0.65).abs() < 0.005);
-        assert!((loaded.leads[1].face.get(crate::face_sculpt::IDX_LIP_FULLNESS) - 0.40).abs() < 0.005);
+        assert!((loaded.leads[1].face.get(crate::face_sculpt::IDX_CHEEK_S) - 0.20).abs() < 1e-4);
+        assert!((loaded.leads[1].face.get(crate::face_sculpt::IDX_LIP_F) - 0.18).abs() < 1e-4);
+        assert!((loaded.leads[1].face.get(crate::face_sculpt::IDX_JAW_WM) - 0.0045).abs() < 1e-4);
+        assert!((loaded.leads[1].face.get(crate::face_sculpt::IDX_EYE_O) - 0.0025).abs() < 1e-4);
         assert!((loaded.leads[0].get("gcmusclechest") - 0.75).abs() < 0.01);
         assert!((loaded.leads[0].height() - 0.75).abs() < 0.005);
         assert!((loaded.leads[0].head_scale() - 0.35).abs() < 0.005);
-        assert!((loaded.leads[0].face.get(crate::face_sculpt::IDX_JAW_SIZE) - 0.50).abs() < 0.005);
+        assert!((loaded.leads[0].face.get(crate::face_sculpt::IDX_JAW_S) - 0.08).abs() < 1e-4);
+        assert!((loaded.leads[0].face.get(crate::face_sculpt::IDX_HEAD_W) - (-0.05)).abs() < 1e-4);
 
         // Resetting height/head/jiggle/face to vanilla omits their lines cleanly.
         loaded.leads[0].reset_height();
@@ -2190,10 +2197,17 @@ mod tests {
         let text2 = loaded.format_text();
         assert!(!text2.contains("height=0.75"));
         assert!(!text2.contains("head_scale=0.35"));
-        assert!(!text2.contains("face_sculpt_jaw_size=0.50"));
+        assert!(!text2.contains("face_sculpt_jaw_s=0.0800"));
         assert!(!text2.contains("breast_jiggle=1.75"));
         assert!(text2.contains("height=1.35"));
         assert!(text2.contains("head_scale=2.50"));
+
+        // Backward compatibility: legacy beta.15..41 face_sculpt keys load cleanly into 38-slider schema.
+        let mut legacy = SliderStore::new(None, None, None, None, None, None, None, None, None, [None, None], [None, None], [None, None]);
+        let legacy_txt = "[lucia]\nface_sculpt_cheekbones=0.50\nface_sculpt_lip_fullness=0.50\nface_sculpt_brow_height=0.40\n";
+        let _ = legacy.load_text(legacy_txt);
+        assert!((legacy.leads[1].face.get(crate::face_sculpt::IDX_CHEEK_S) - 0.15).abs() < 1e-4);
+        assert!((legacy.leads[1].face.get(crate::face_sculpt::IDX_LIP_F) - 0.15).abs() < 1e-4);
 
         // Changing launcher TOML overrides stored file option cleanly.
         let mut from_toml = SliderStore::new(

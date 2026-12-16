@@ -19,7 +19,7 @@
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering};
 
 /// Minimum user-selectable body height multiplier (`0.50x`).
 pub const MIN_SCALE: f32 = 0.50;
@@ -777,15 +777,6 @@ static TRACKED_PELVIS_IDX: [AtomicI32; MAX_TRACKED_PEDS] = [const { AtomicI32::n
 /// Cached jiggle bone indices per tracked slot (`[entry * NUM_JIGGLE_BONES + b]`, `-2` = unresolved, `-1` = absent).
 static TRACKED_JIGGLE_BONE_IDX: [AtomicI32; MAX_TRACKED_PEDS * NUM_JIGGLE_BONES] =
     [const { AtomicI32::new(-2) }; MAX_TRACKED_PEDS * NUM_JIGGLE_BONES];
-/// Cached live facial bone indices per tracked entry (`24` primary + `4` extra lip = `28`).
-const TOTAL_FACE_BONES: usize = crate::face_sculpt::NUM_FACE_BONES + 4;
-static TRACKED_FACE_IDX: [AtomicI32; MAX_TRACKED_PEDS * TOTAL_FACE_BONES] =
-    [const { AtomicI32::new(-2) }; MAX_TRACKED_PEDS * TOTAL_FACE_BONES];
-/// Last `total_bones` observed when resolving `TRACKED_FACE_IDX` for each tracked entry.
-/// Invalidates & re-resolves automatically the instant `sub[3]` (the head/facial sub-skeleton)
-/// streams in and grows `total_bones` past `part0_count`!
-static TRACKED_FACE_TOTAL: [AtomicI32; MAX_TRACKED_PEDS] =
-    [const { AtomicI32::new(-1) }; MAX_TRACKED_PEDS];
 
 static SLOT_YIELDING: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
 /// Enables automatic foot-grounding Z offset per slot (`true` on foot / in Wardrobe; `false` in vehicle).
@@ -1945,10 +1936,6 @@ pub fn track_ped_full(
                     for k in 0..NUM_JIGGLE_BONES {
                         TRACKED_JIGGLE_BONE_IDX[i * NUM_JIGGLE_BONES + k].store(-2, Ordering::Release);
                     }
-                    for k in 0..TOTAL_FACE_BONES {
-                        TRACKED_FACE_IDX[i * TOTAL_FACE_BONES + k].store(-2, Ordering::Release);
-                    }
-                    TRACKED_FACE_TOTAL[i].store(-1, Ordering::Release);
                 }
             }
             return;
@@ -1979,10 +1966,6 @@ pub fn track_ped_full(
     for k in 0..NUM_JIGGLE_BONES {
         TRACKED_JIGGLE_BONE_IDX[idx * NUM_JIGGLE_BONES + k].store(-2, Ordering::Release);
     }
-    for k in 0..TOTAL_FACE_BONES {
-        TRACKED_FACE_IDX[idx * TOTAL_FACE_BONES + k].store(-2, Ordering::Release);
-    }
-    TRACKED_FACE_TOTAL[idx].store(-1, Ordering::Release);
     TRACKED_SKEL[idx].store(if skel_addr >= 0x1_0000 { skel_addr } else { 0 }, Ordering::Release);
     TRACKED_ADDR[idx].store(ped_addr, Ordering::Release);
 }
@@ -2072,10 +2055,6 @@ pub fn clear_tracked_peds() {
             unsafe { (*core::ptr::addr_of_mut!(JIGGLE_EMA))[i * NUM_JIGGLE_BONES + k].reset() };
         }
         unsafe { (*core::ptr::addr_of_mut!(PELVIS_MOTION))[i] = (false, 0, [0.0; 3], [0.0; 3]) };
-        for k in 0..TOTAL_FACE_BONES {
-            TRACKED_FACE_IDX[i * TOTAL_FACE_BONES + k].store(-2, Ordering::Release);
-        }
-        TRACKED_FACE_TOTAL[i].store(-1, Ordering::Release);
     }
     reset_align(0);
     reset_align(1);
@@ -2087,7 +2066,6 @@ pub fn clear_tracked_peds() {
             SLOT_LAST_SHIFT_MM[s][ax].store(0, Ordering::Release);
         }
     }
-    crate::face_sculpt::reset_resolve_logs();
 }
 
 #[inline]
@@ -2302,6 +2280,7 @@ pub struct ApplyOutcome {
 #[cfg(all(not(test), target_os = "windows", target_arch = "x86_64"))]
 mod runtime {
     use super::*;
+    use core::sync::atomic::AtomicU64;
     use viper_rt::hooks;
 
     const ENT_KIND_OFF: usize = 0x30;
@@ -2588,12 +2567,64 @@ mod runtime {
         wr(dst + 0x20, os);
     }
 
+    /// 4-Matrix Height Sync (adapted from Modmee `plugin.cpp::frame_set`, GPL-3.0-or-later):
+    /// stamps `target_enc` onto `[+0x1C, +0x2C]` of all four matrices a ped owns:
+    /// `ped + 0x40`, `[ped + 0x28] + 0x160`, `[ped + 0x28] + 0x1E0`, and `[ped + 0x38] + 0x50`,
+    /// validating translation match (`<= 1.0 m`) and matching scale pair (`w1 ≈ w2`) on each so
+    /// movement/physics updates never copy vanilla `1.00x` back onto the ped!
+    fn stamp_ped_four_matrices(ped: usize, target_enc: f32) -> bool {
+        let Some(pm) = rd::<[f32; 16]>(ped + ENT_RIGHT_OFF) else {
+            return false;
+        };
+        let oa = rd::<usize>(ped + 0x28).unwrap_or(0);
+        let ob = rd::<usize>(ped + 0x38).unwrap_or(0);
+        let mats = [
+            ped + ENT_RIGHT_OFF,
+            if valid_ptr(oa) { oa + 0x160 } else { 0 },
+            if valid_ptr(oa) { oa + 0x1E0 } else { 0 },
+            if valid_ptr(ob) { ob + 0x50 } else { 0 },
+        ];
+        let mut wrote = false;
+        for (k, &mat) in mats.iter().enumerate() {
+            if mat == 0 {
+                continue;
+            }
+            let Some(m) = rd::<[f32; 16]>(mat) else {
+                continue;
+            };
+            let w1 = m[7];
+            let w2 = m[11];
+            if !w1.is_finite()
+                || !w2.is_finite()
+                || !(-0.75..=1.60).contains(&w1)
+                || !(-0.75..=1.60).contains(&w2)
+                || (w1 - w2).abs() > 1e-4
+            {
+                continue;
+            }
+            if k != 0
+                && ((m[12] - pm[12]).abs() > 1.0
+                    || (m[13] - pm[13]).abs() > 1.0
+                    || (m[14] - pm[14]).abs() > 1.0)
+            {
+                continue;
+            }
+            if (w1 - target_enc).abs() <= 1e-5 && (w2 - target_enc).abs() <= 1e-5 {
+                continue;
+            }
+            wr_f32(mat + 0x1C, target_enc);
+            wr_f32(mat + 0x2C, target_enc);
+            wrote = true;
+        }
+        wrote
+    }
+
     /// Post-pass executed inside `crSkeleton::PoseAndUpdateFused` and `crSkeleton::Update`:
-    /// 1. Keeps `[skel + 0x08]` (`m_Parent` `Mat34V`) & `ped + 0x5C/+0x6C` locked to Body Height Scale
-    ///    (eliminates head/body desync and maintains scale in intimacy when user turned yield OFF).
+    /// 1. Keeps all 4 ped matrices (`ped+0x40`, `[ped+0x28]+0x160/+0x1E0`, `[ped+0x38]+0x50`) &
+    ///    `[skel + 0x08]` (`m_Parent` `Mat34V`) locked to Body Height Scale.
     /// 2. Applies independent **Head Size Scale (`25%`–`300%`)** onto `SKEL_Head` and all `part0`/`part1+`
-    ///    descendants (face, eyes, jaw, teeth, hair, hats).
-    /// 3. Applies **Breast Jiggle Physics (`0%`–`250%`)** cleanly onto `SEC_L/R_Full/Mid_Breast` bones.
+    ///    descendants (face, eyes, jaw, teeth, hair, hats), composing cleanly over `face_sculpt::fs_pose`.
+    /// 3. Applies **5-Zone Jiggle Physics (`0%`–`250%`)** cleanly onto 23 verified soft-tissue bones.
     fn apply_skel_postpass(skel: usize) {
         if !HOOK_ENABLED.load(Ordering::Acquire) || !valid_ptr(skel) {
             return;
@@ -2604,11 +2635,10 @@ mod runtime {
         let yielding = slot_yielding_active(slot);
         let want_height = mult_x100 != VANILLA_X100 && !yielding;
         let want_head = head_x100 != VANILLA_X100 && !yielding;
-        let want_face = crate::face_sculpt::is_slot_active(slot);
         let want_jiggle = jiggle_x100 != VANILLA_X100 || slot_has_custom_jiggle(slot);
         let align_mm = combined_align_mm(slot);
         let want_align = align_mm[0] != 0 || align_mm[1] != 0 || align_mm[2] != 0;
-        if !want_height && !want_head && !want_face && !want_jiggle && !want_align {
+        if !want_height && !want_head && !want_jiggle && !want_align {
             for ax in 0..3 {
                 SLOT_LAST_SHIFT_MM[slot][ax].store(0, Ordering::Release);
             }
@@ -2616,14 +2646,13 @@ mod runtime {
         }
         SKEL_HOOK_HITS[slot].fetch_add(1, Ordering::AcqRel);
 
-        // 1. Lock `ped + 0x5C/+0x6C` AND `crSkeleton::m_Parent` (`[skel + 0x08] + 0x1C/+0x2C`)
+        // 1. Lock all 4 ped matrices AND `crSkeleton::m_Parent` (`[skel + 0x08] + 0x1C/+0x2C`)
         //    to exact custom Body Height Scale every single render frame!
         if want_height {
             let natural = cached_natural_scale(slot).unwrap_or(1.0);
             let target_enc = encode_mat34v_scale(natural, from_x100(mult_x100));
             if is_valid_ped_matrix(ped) {
-                wr_f32(ped + ENT_SCALE_XY_OFF, target_enc);
-                wr_f32(ped + ENT_SCALE_Z_OFF, target_enc);
+                stamp_ped_four_matrices(ped, target_enc);
             }
             if let Some(parent_mtx) = rd::<usize>(skel + 0x08) {
                 if valid_ptr(parent_mtx) && parent_mtx != ped + ENT_RIGHT_OFF {
@@ -2662,7 +2691,7 @@ mod runtime {
         //    Idempotent direct `[hscale, hscale, hscale]` write so repeated `crSkeleton::Update`
         //    passes on the same frame never compound!
         let mut head_idx = TRACKED_HEAD_IDX[entry_i].load(Ordering::Acquire);
-        if (want_head || want_height || want_face) && head_idx == -2 {
+        if (want_head || want_height) && head_idx == -2 {
             head_idx = bone_index_from_tag(skel, SKEL_HEAD_TAG);
             TRACKED_HEAD_IDX[entry_i].store(head_idx, Ordering::Release);
         }
@@ -2710,171 +2739,6 @@ mod runtime {
                                 part0_count, part0_parents, extra_parents, bidx,
                             );
                         }
-                    }
-                }
-            }
-        }
-
-        // 2b. Bone-Based Face Sculptor (`FACIAL_*` / `FB_*` / `BM_*` facial rig bones):
-        //     Resolves all 28 live facial bones once per skeleton, derives the exact live head
-        //     orthonormal `(R_hat, F_hat, U_hat)` basis from `(L_Eye, R_Eye, Chin)` so directional
-        //     sculpting follows head turn/tilt/lying poses cleanly, and composes idempotently on
-        //     top of `vi_body` CBBE, `Head Size Scale`, and live facial expressions!
-        if want_face {
-            let vals = crate::face_sculpt::snapshot_slot(slot);
-            // Re-resolve whenever `total_bones` changes (e.g. when `sub[3]` facial sub-skeleton
-            // streams in and grows `total_bones` past `part0_count`!).
-            if TRACKED_FACE_TOTAL[entry_i].load(Ordering::Acquire) != total_bones {
-                for k in 0..TOTAL_FACE_BONES {
-                    TRACKED_FACE_IDX[entry_i * TOTAL_FACE_BONES + k].store(-2, Ordering::Release);
-                }
-                TRACKED_FACE_TOTAL[entry_i].store(total_bones, Ordering::Release);
-            }
-            let mut face_bidx = [-1i32; TOTAL_FACE_BONES];
-            let mut resolved_total = 0usize;
-            for k in 0..TOTAL_FACE_BONES {
-                let cell = entry_i * TOTAL_FACE_BONES + k;
-                let mut bidx = TRACKED_FACE_IDX[cell].load(Ordering::Acquire);
-                if bidx == -2 {
-                    let tag = if k < crate::face_sculpt::NUM_FACE_BONES {
-                        crate::face_sculpt::FACE_BONE_TAGS[k]
-                    } else {
-                        crate::face_sculpt::EXTRA_LIP_TAGS[k - crate::face_sculpt::NUM_FACE_BONES]
-                    };
-                    bidx = bone_index_from_tag(skel, tag);
-                    TRACKED_FACE_IDX[cell].store(bidx, Ordering::Release);
-                }
-                face_bidx[k] = bidx;
-                if bidx >= 0 && bidx < total_bones {
-                    resolved_total += 1;
-                }
-            }
-            if crate::face_sculpt::should_log_resolve(slot, resolved_total) {
-                let who = if slot == 0 { "Jason" } else { "Lucia" };
-                viper::log!(
-                    "face_sculpt: resolved {}/{} live facial bones on {} (total_bones={}, part0={})",
-                    resolved_total, TOTAL_FACE_BONES, who, total_bones, part0_count
-                );
-            }
-
-            // Build live head orthonormal basis `(r_hat, f_hat, u_hat)` in ped-local `obj[]` space.
-            let read_obj_pos = |bidx: i32| -> Option<[f32; 3]> {
-                if bidx < 0 || bidx >= total_bones {
-                    return None;
-                }
-                let sl = rd::<i16>(remap_base + (bidx as usize) * 2).unwrap_or(-1);
-                if sl < 0 || (sl as i32) >= active_slots {
-                    return None;
-                }
-                let p = rd::<[f32; 3]>(obj_base + (sl as usize) * 0x30 + 0x10)?;
-                (p[0].is_finite() && p[1].is_finite() && p[2].is_finite()).then_some(p)
-            };
-            let (r_hat, f_hat, u_hat) = match (
-                read_obj_pos(face_bidx[crate::face_sculpt::BONE_L_EYE]),
-                read_obj_pos(face_bidx[crate::face_sculpt::BONE_R_EYE]),
-                read_obj_pos(face_bidx[crate::face_sculpt::BONE_CHIN])
-                    .or_else(|| read_obj_pos(face_bidx[crate::face_sculpt::BONE_JAW])),
-            ) {
-                (Some(le), Some(re), Some(ch)) => {
-                    let mid_eye = [(le[0] + re[0]) * 0.5, (le[1] + re[1]) * 0.5, (le[2] + re[2]) * 0.5];
-                    if let (Some(r), Some(u0)) = (vec_norm(vec_sub(re, le)), vec_norm(vec_sub(mid_eye, ch))) {
-                        if let Some(f) = vec_norm(vec_cross(u0, r)) {
-                            let u = vec_norm(vec_cross(r, f)).unwrap_or(u0);
-                            (r, f, u)
-                        } else {
-                            ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0])
-                        }
-                    } else {
-                        ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0])
-                    }
-                }
-                _ => ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
-            };
-
-            // Pass 1: apply idempotent local scale to every active facial bone & propagate hierarchy.
-            let mut face_dirty = [0u64; 32];
-            let mut any_scale_dirty = false;
-            for k in 0..TOTAL_FACE_BONES {
-                let bidx = face_bidx[k];
-                if bidx < 0 || bidx >= total_bones {
-                    continue;
-                }
-                let delta = if k < crate::face_sculpt::NUM_FACE_BONES {
-                    crate::face_sculpt::bone_delta(k, &vals)
-                } else {
-                    crate::face_sculpt::extra_lip_delta(k - crate::face_sculpt::NUM_FACE_BONES, &vals)
-                };
-                if (delta.scale_xyz[0] - 1.0).abs() < 1e-4
-                    && (delta.scale_xyz[1] - 1.0).abs() < 1e-4
-                    && (delta.scale_xyz[2] - 1.0).abs() < 1e-4
-                {
-                    continue;
-                }
-                let sl = rd::<i16>(remap_base + (bidx as usize) * 2).unwrap_or(-1);
-                if sl < 0 || (sl as i32) >= active_slots {
-                    continue;
-                }
-                let lp = pose_buf + (sl as usize) * 0x30;
-                let ls = rd::<[f32; 4]>(lp + 0x20).unwrap_or([1.0, 1.0, 1.0, 0.0]);
-                wr(lp + 0x20, [delta.scale_xyz[0], delta.scale_xyz[1], delta.scale_xyz[2], ls[3]]);
-                recompute_obj_from_parent(
-                    pose_buf, obj_base, remap_base, total_bones, active_slots,
-                    part0_count, part0_parents, extra_parents, bidx,
-                );
-                let u = bidx as usize;
-                if u < 2048 {
-                    face_dirty[u >> 6] |= 1u64 << (u & 63);
-                    any_scale_dirty = true;
-                }
-            }
-            if any_scale_dirty {
-                for bidx in 0..total_bones {
-                    let u = bidx as usize;
-                    if u < 2048 && (face_dirty[u >> 6] & (1u64 << (u & 63))) != 0 {
-                        continue;
-                    }
-                    let pidx = get_bone_parent(bidx, part0_count, part0_parents, extra_parents);
-                    if pidx >= 0 && (pidx as usize) < 2048 {
-                        let pu = pidx as usize;
-                        if (face_dirty[pu >> 6] & (1u64 << (pu & 63))) != 0 {
-                            if u < 2048 {
-                                face_dirty[u >> 6] |= 1u64 << (u & 63);
-                            }
-                            recompute_obj_from_parent(
-                                pose_buf, obj_base, remap_base, total_bones, active_slots,
-                                part0_count, part0_parents, extra_parents, bidx,
-                            );
-                        }
-                    }
-                }
-            }
-
-            // Pass 2: apply idempotent live head-space RFU shifts directly onto `obj[sl].t`.
-            for k in 0..TOTAL_FACE_BONES {
-                let bidx = face_bidx[k];
-                if bidx < 0 || bidx >= total_bones {
-                    continue;
-                }
-                let delta = if k < crate::face_sculpt::NUM_FACE_BONES {
-                    crate::face_sculpt::bone_delta(k, &vals)
-                } else {
-                    crate::face_sculpt::extra_lip_delta(k - crate::face_sculpt::NUM_FACE_BONES, &vals)
-                };
-                let [sr, sf, su] = delta.head_shift_rfu;
-                if sr.abs() < 1e-5 && sf.abs() < 1e-5 && su.abs() < 1e-5 {
-                    continue;
-                }
-                let sl = rd::<i16>(remap_base + (bidx as usize) * 2).unwrap_or(-1);
-                if sl < 0 || (sl as i32) >= active_slots {
-                    continue;
-                }
-                let dst = obj_base + (sl as usize) * 0x30 + 0x10;
-                if let Some(t) = rd::<[f32; 4]>(dst) {
-                    if t[0].is_finite() && t[1].is_finite() && t[2].is_finite() {
-                        let dx = (r_hat[0] * sr + f_hat[0] * sf + u_hat[0] * su) * hscale;
-                        let dy = (r_hat[1] * sr + f_hat[1] * sf + u_hat[1] * su) * hscale;
-                        let dz = (r_hat[2] * sr + f_hat[2] * sf + u_hat[2] * su) * hscale;
-                        wr(dst, [t[0] + dx, t[1] + dy, t[2] + dz, t[3]]);
                     }
                 }
             }
@@ -3063,8 +2927,7 @@ mod runtime {
         }
         let natural = cached_natural_scale(slot).unwrap_or(1.0);
         let target_enc = encode_mat34v_scale(natural, from_x100(mult_x100));
-        wr_f32(ped + ENT_SCALE_XY_OFF, target_enc);
-        wr_f32(ped + ENT_SCALE_Z_OFF, target_enc);
+        stamp_ped_four_matrices(ped, target_enc);
     }
 
     /// Chained post-hook on `CPed::SetMatrix(ped, mtx, a3, a4, a5)` (`0x14506E300`):
@@ -3090,8 +2953,7 @@ mod runtime {
         SET_MATRIX_HITS[slot].fetch_add(1, Ordering::AcqRel);
         let natural = cached_natural_scale(slot).unwrap_or(1.0);
         let target_enc = encode_mat34v_scale(natural, from_x100(mult_x100));
-        wr_f32(ped + ENT_SCALE_XY_OFF, target_enc);
-        wr_f32(ped + ENT_SCALE_Z_OFF, target_enc);
+        stamp_ped_four_matrices(ped, target_enc);
     }
 
     unsafe extern "win64" fn hook_pose_update(skel: usize, frame_data: usize, map: usize) {
@@ -3099,6 +2961,12 @@ mod runtime {
         if orig != 0 {
             let f: unsafe extern "win64" fn(usize, usize, usize) = core::mem::transmute(orig);
             f(skel, frame_data, map);
+        }
+        if HOOK_ENABLED.load(Ordering::Acquire) {
+            // 21 skinned face-bone controls + FsXtra cutscene persistence (calls ORIG_SKEL_UPDATE
+            // directly — zero re-entrancy, zero new hooks on 0x04DA5740, composes cleanly before
+            // Head Size Scale, 5-Zone Jiggle Physics, and Foot-Grounding!).
+            crate::face_sculpt::fs_pose(skel, ORIG_SKEL_UPDATE.load(Ordering::Acquire));
         }
         apply_skel_postpass(skel);
     }
@@ -3563,14 +3431,8 @@ mod runtime {
         }
         let natural = natural_scale_of(ped_addr, slot);
         let target_enc = encode_mat34v_scale(natural, m);
-        let cur_xy = rd::<f32>(ped_addr + ENT_SCALE_XY_OFF)?;
-        let cur_z = rd::<f32>(ped_addr + ENT_SCALE_Z_OFF)?;
         let effective = target_enc + 1.0;
-        let wrote = (cur_xy - target_enc).abs() > 0.0005 || (cur_z - target_enc).abs() > 0.0005;
-        if wrote {
-            wr_f32(ped_addr + ENT_SCALE_XY_OFF, target_enc);
-            wr_f32(ped_addr + ENT_SCALE_Z_OFF, target_enc);
-        }
+        let wrote = stamp_ped_four_matrices(ped_addr, target_enc);
         // Also sync `crSkeleton::m_Parent` when distinct so head & body match immediately.
         if skel != 0 {
             if let Some(parent_mtx) = rd::<usize>(skel + 0x08) {

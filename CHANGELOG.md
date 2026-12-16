@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.1.22-beta.42
+
+- **NEW — 38-Slider Perfection-Grade Face Sculptor (`face_mesh.rs`, `face_sculpt.rs`, `height.rs`, `sliders.rs`, `lib.rs`, Launcher UI)**:
+  - **17 LOD0 `0x4042` Head-Mesh Vertex Sliders (`src/face_mesh.rs`)** with Dual-Path GPU Vertex Refresh:
+    - Directly reshapes GTA VI's 64 KiB-aligned LOD0 head vertex blobs (`FM_SIG_L0 = 0x03D6_C426_0000_4042`) across **Jaw & Chin (8)** (`jaw_s`, `jaw_wm`, `jaw_f`, `jaw_u`, `chin_s`, `chin_w`, `chin_f`, `chin_u`, with tooth-protection mask `fs_jaw_weight`), **Cheeks (3)** (`cheek_s`, `cheek_o`, `cheek_u`), **Nose (4)** (`nose_w`, `nose_l`, `nose_u`, `nose_b`), and **Lips (2)** (`lip_f` keeping the lip seam shut, `mouth_w`).
+    - Protected by strict pre-write & pre-refresh safety guards (`fm_head_there`, `fm_ped_head`, `fm_holds` byte-integrity check, `!shared_with_other_ped`, 8-second quiet window on character switch / load / `> 1 s` tick gap, and full `h.orig` restoration on reset/unload) plus a time-sliced 64 KiB scanner (~2 ms/tick budget, zero background threads).
+    - **Dual-Path GPU Refresh**: prefers host executable `larp_refresh` / `larp_refresh_version` (`v1`), with read-only introspection fallback of `game_base + 0x009B_1CC0` (matching both `vertexCopy` `update`/`updateWithRbx`/`updateWithR15` and `splitCopy` `noteWindows`+`updatePieces`, verifying `0x09E1_DAC0/C8/D0`, invoked inside a leaf x64 VEH wrapper with permanent disable on fault).
+  - **21 Skinned Face-Bone Controls + `FsXtra` Cutscene Persistence (`src/face_sculpt.rs`)**:
+    - Drives **Head (3)** (`head_w`, `head_h`, `head_d` on `bm_head`, composing cleanly with `Head Size Scale 25%–300%`), **Eyes (6)** (`eye_s`, `eye_o`, `eye_u`, `eye_f`, `iris_s`, `pupil_s`), **Ears (6)** (`ear_s`, `ear_o`, `ear_u`, `ear_lobe`, `ear_top_u`, `ear_top_o`), **Teeth (3)** (`teeth_u`, `teeth_f`, `teeth_s`), and **Head & Neck (3)** (`occ`, `throat`, `neck_w`).
+    - Uses `S_SKEL_WORLD_POS` (`0x04FB_4F10`) + `S_SKEL_WORLD_ROT` (`0x0512_9280`) bind-time parent-frame projection, `pose_base()` per-axis non-compounding latching, live `fs_mapping()` remap validation, and `FsXtra` (6 companion/cutscene protagonist slots scanned every 0.5 s) running inside our existing chained `0x04DA_5740` (`PoseAndUpdateFused`) post-hook with ZERO new hooks on `0x04DA_5740` and direct `ORIG_SKEL_UPDATE` invocation (zero re-entrancy).
+    - Organized into 9 clean anatomical categories in `Body editor > Face sculptor` (both F8 & Phone OS), persisted per protagonist (`Jason` / `Lucia`) at 4-decimal precision (`0.1 mm`) in `body_sliders.txt` with backward-compatible loading of legacy `beta.15–beta.41` keys.
+- **NEW — Height-Scaled Hair Collision (`src/hair_hit.rs`) + 4-Matrix Height Sync (`src/height.rs`)**:
+  - Installed strict stock-prologue naked x86-64 stubs (`core::arch::naked_asm!`) on **`0x04EE_4640`** (14-byte capsule) and **`0x04EE_49C0`** (17-byte sphere) — automatically skips cleanly if Modmee or another mod already owns them!
+  - Uses a lock-free permanent `400 × 0x90`-byte `VirtualAlloc` scratch pool indexed by `gs:[0x48]` thread ID (**ZERO TLS**, `tls=False`), scaling capsule & sphere collision bounds across `0.50x–2.00x` (zero-cost skip at `1.00x` or NPCs) including head-capsule axial length (`+0x78`) when wearing hats/helmets (`0x9925C067` / `0x119F1244`).
+  - Upgraded height stamping to synchronize all 4 ped matrices (`ped + 0x40`, `[ped + 0x28] + 0x160`, `[ped + 0x28] + 0x1E0`, `[ped + 0x38] + 0x50`) with translation-match and scale-pair validation.
+- **GPL-3.0 Attribution**: LOD0 `0x4042` head-mesh quantization/landmarks/displacement math, dual-path GPU refresh validation, 21-bone parent-frame projection & `pose_base()` latching, `hair_hit` collision scaling, and 4-matrix height sync are adapted from [`Modmee/modmee-character-editor`](https://github.com/Modmee/modmee-character-editor) (GPL-3.0-or-later), matching `viper_appearance_menu`'s `GPL-3.0-or-later` license.
+- **Zero Hook Collisions**: Preserves 100% of `beta.41` features (5-Zone Jiggle Physics, Head Size Scale, Height Scaling + Animation-Name-Locked Auto-Alignment, Prince Sora's `holster.rs`/`presets.rs` hitch fix, Native BBC Plugin Host `bbc_host.rs`) with zero hook conflicts against `vi_body.dll`, `bbc_mods.dll`, `mandy_overhaul.dll`, `Hot-CofVIe v1.3.0`, and Modmee.
+
 ## v0.1.22-beta.41
 
 - **Native BBC Mods Plugin Host (`src/bbc_host.rs`, Launcher UI `Load BBC Plugins (mods/bbc/)` toggle — ON by default)**:
