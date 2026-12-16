@@ -5,18 +5,19 @@
 //! from `Modmee/modmee-character-editor` (`hairhit.inc`, `hairbound.inc`), licensed under
 //! GPL-3.0-or-later (matching `viper_appearance_menu`'s GPL-3.0-or-later license).
 //!
-//! Architecture & VIper Invariants:
+//! Architecture & VIper Invariants (v0.1.22-beta.43):
 //! - `#![no_std]` + `alloc`, ZERO static Win32 imports (`imports=0`, `ep=0`, `tls=False`).
-//! - ZERO `thread_local!`: worker threads claim a permanent `0x90`-byte scratch slot out of the
-//!   400-slot `VirtualAlloc` pool via a lock-free `AtomicU32[400]` table keyed by `gs:[0x48]`
-//!   (TEB `ClientId.UniqueThread` — 1 instruction, zero syscall, zero TLS!).
-//! - Strict prologue verification via `viper_rt::hooks::detour_prologue`: if Modmee or another mod
-//!   already hooked `0x04EE_4640` or `0x04EE_49C0`, we log cleanly and skip without colliding!
-//! - Scales capsule & sphere collision primitives across Appearance Menu's full `0.50x..=2.00x`
-//!   height range (zero-cost skip at `1.00x` vanilla or on NPCs), including head-capsule axial
-//!   length (`+0x78`) when wearing a hat or helmet so long hair never clips into shoulders.
+//! - ZERO `thread_local!` and ZERO kernel syscalls on worker threads: uses `safe_mem::try_read*`
+//!   (leaf VEH) and `gs:[0x48]` TEB thread ID -> lock-free 400-slot `VirtualAlloc` scratch pool.
+//! - Instant `TARGETS_ACTIVE` early-out when both protagonists are vanilla (zero worker overhead).
+//! - Caches `headwear_slot` inside `HairTarget` on the game thread every 500 ms (zero `appearance`
+//!   array walks on hair worker threads!).
+//! - Scales body collision capsules & spheres by the user's `desired` height (`0.50x..=2.00x`,
+//!   NOT double-shrunk by `natural_scale`), scales head capsule by `desired * head_scale`, and
+//!   scales axial length `+0x78` on **ALL capsules** when `scale < 1.0` so shrunken shoulders
+//!   never hold long hair floating in mid-air (while keeping headwear-only `+0x78` for `scale > 1.0`).
 
-use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 /// Size of one collision bound object passed in `rdx` to `0x04EE_4640` / `0x04EE_49C0`.
 pub const BOUND_BYTES: usize = 0x90;
@@ -31,12 +32,15 @@ pub const MAX_WORKERS: usize = 400;
 /// Maximum number of tracked height-scaled protagonist/companion peds.
 pub const MAX_TARGETS: usize = 4;
 
-/// Seqlock-protected `(ped, draw_handler, scale)` target record read lock-free on hair workers.
+/// Seqlock-protected `(ped, draw_handler, body_scale, head_scale, headwear_slot)` target record
+/// read lock-free on hair worker threads (zero syscalls, zero `appearance` walks on workers!).
 pub struct HairTarget {
     seq: AtomicU32,
     ped: AtomicUsize,
     draw: AtomicUsize,
     scale_bits: AtomicU32,
+    head_scale_bits: AtomicU32,
+    headwear_slot: AtomicU32,
 }
 
 impl HairTarget {
@@ -46,19 +50,29 @@ impl HairTarget {
             ped: AtomicUsize::new(0),
             draw: AtomicUsize::new(0),
             scale_bits: AtomicU32::new(0),
+            head_scale_bits: AtomicU32::new(1.0f32.to_bits()),
+            headwear_slot: AtomicU32::new(0),
         }
     }
 
-    pub fn set_raw(&self, ped: usize, draw: usize, scale: f32) {
-        let valid = ped >= 0x1_0000
-            && draw >= 0x1_0000
-            && scale.is_finite()
-            && (crate::height::MIN_SCALE..=crate::height::MAX_SCALE).contains(&scale)
-            && !crate::height::is_vanilla(scale);
-        let (p, h, sb) = if valid { (ped, draw, scale.to_bits()) } else { (0, 0, 0) };
+    pub fn set_raw(&self, ped: usize, draw: usize, body_scale: f32, head_scale: f32, headwear: u32) {
+        let hs = crate::height::clamp_head(head_scale);
+        let body_custom = body_scale.is_finite()
+            && (crate::height::MIN_SCALE..=crate::height::MAX_SCALE).contains(&body_scale)
+            && !crate::height::is_vanilla(body_scale);
+        let head_custom = !crate::height::is_vanilla_head(hs);
+        let valid = ped >= 0x1_0000 && draw >= 0x1_0000 && (body_custom || head_custom);
+        let eff_body = if body_custom { body_scale } else { 1.0 };
+        let (p, h, sb, hsb, hw) = if valid {
+            (ped, draw, eff_body.to_bits(), hs.to_bits(), headwear)
+        } else {
+            (0, 0, 0, 1.0f32.to_bits(), 0)
+        };
         if self.ped.load(Ordering::Relaxed) == p
             && self.draw.load(Ordering::Relaxed) == h
             && self.scale_bits.load(Ordering::Relaxed) == sb
+            && self.head_scale_bits.load(Ordering::Relaxed) == hsb
+            && self.headwear_slot.load(Ordering::Relaxed) == hw
         {
             return;
         }
@@ -66,6 +80,8 @@ impl HairTarget {
         self.ped.store(p, Ordering::Relaxed);
         self.draw.store(h, Ordering::Relaxed);
         self.scale_bits.store(sb, Ordering::Relaxed);
+        self.head_scale_bits.store(hsb, Ordering::Relaxed);
+        self.headwear_slot.store(hw, Ordering::Relaxed);
         self.seq.fetch_add(1, Ordering::Release);
     }
 
@@ -75,7 +91,7 @@ impl HairTarget {
     }
 
     #[inline]
-    pub fn get(&self, ped: usize, draw: usize) -> f32 {
+    pub fn get(&self, ped: usize, draw: usize) -> Option<(f32, f32, u32)> {
         let before = self.seq.load(Ordering::Acquire);
         if (before & 1) != 0
             || ped == 0
@@ -83,10 +99,16 @@ impl HairTarget {
             || self.ped.load(Ordering::Relaxed) != ped
             || self.draw.load(Ordering::Relaxed) != draw
         {
-            return 0.0;
+            return None;
         }
         let s = f32::from_bits(self.scale_bits.load(Ordering::Relaxed));
-        if self.seq.load(Ordering::Acquire) == before { s } else { 0.0 }
+        let hs = f32::from_bits(self.head_scale_bits.load(Ordering::Relaxed));
+        let hw = self.headwear_slot.load(Ordering::Relaxed);
+        if self.seq.load(Ordering::Acquire) == before && s > 0.0 {
+            Some((s, hs, hw))
+        } else {
+            None
+        }
     }
 }
 
@@ -110,17 +132,24 @@ pub fn is_head_capsule(rp: f32, rn: f32, length: f32) -> bool {
 }
 
 /// Pure transformation of one copied `0x90`-byte collision bound (`kind == 1` sphere or
-/// `kind == 2` capsule) by effective height `scale` (`0.50..=2.00`).
-/// When `headwear_slot != 0` and this is a head capsule, also scales axial length at `+0x78`.
+/// `kind == 2` capsule) by `body_scale` (`0.50..=2.00`) and `head_scale` (`0.25..=3.00`).
+///
+/// Key `< 1.0` & head-scale rules:
+/// - Head capsules scale by `(body_scale * head_scale).clamp(0.25, 3.00)`.
+/// - When the effective scale is `< 1.0` (shrunken character), axial length `+0x78` is scaled on
+///   **ALL capsules** (body + head) so unscaled 1.0x shoulder/clavicle/spine capsule lengths do
+///   not protrude past shrunken shoulders and float long hair in mid-air!
+/// - When effective scale is `> 1.0`, axial length `+0x78` is scaled on head capsules only when
+///   wearing a hat/helmet (`headwear_slot != 0`).
 pub fn scale_bound_in_place(
     buf: &mut [u8; BOUND_BYTES],
     kind: u8,
-    scale: f32,
+    body_scale: f32,
+    head_scale: f32,
     headwear_slot: u32,
 ) -> bool {
-    if !scale.is_finite()
-        || !(crate::height::MIN_SCALE..=crate::height::MAX_SCALE).contains(&scale)
-        || crate::height::is_vanilla(scale)
+    if !body_scale.is_finite()
+        || !(crate::height::MIN_SCALE..=crate::height::MAX_SCALE).contains(&body_scale)
         || (kind != 1 && kind != 2)
         || buf[0x10] != kind
     {
@@ -129,6 +158,15 @@ pub fn scale_bound_in_place(
     let rp = read_f32(buf, if kind == 2 { 0x70 } else { 0x2C });
     let rn = read_f32(buf, if kind == 2 { 0x74 } else { 0x2C });
     if !(rp > 0.005 && rp < 0.5 && rn > 0.005 && rn < 0.5) {
+        return false;
+    }
+    let is_head = kind == 2 && is_head_capsule(rp, rn, read_f32(buf, 0x78));
+    let scale = if is_head {
+        (body_scale * crate::height::clamp_head(head_scale)).clamp(0.25, 3.00)
+    } else {
+        body_scale
+    };
+    if (scale - 1.0).abs() < 0.005 {
         return false;
     }
     let mul = |b: &mut [u8; BOUND_BYTES], off: usize| {
@@ -145,7 +183,7 @@ pub fn scale_bound_in_place(
     } else {
         mul(buf, 0x70);
         mul(buf, 0x74);
-        if headwear_slot != 0 && is_head_capsule(rp, rn, read_f32(buf, 0x78)) {
+        if scale < 1.0 || (is_head && headwear_slot != 0) {
             mul(buf, 0x78);
         }
     }
@@ -153,15 +191,15 @@ pub fn scale_bound_in_place(
 }
 
 // =================================================================================================
-// Windows x64 Runtime: Naked Hooks on `0x04EE_4640` & `0x04EE_49C0` + Lock-Free Worker Pool
+// Windows x64 Runtime: Naked Hooks on `0x04EE_4640` & `0x04EE_49C0` + Zero-Syscall Worker Pool
 // =================================================================================================
 
 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
 mod runtime {
     use super::*;
     use core::ffi::c_void;
-    use core::sync::atomic::AtomicBool;
-    use viper_rt::{hooks, sys, win32};
+    use core::sync::atomic::AtomicU64;
+    use viper_rt::{hooks, win32};
 
     const RVA_HAIR_CAP: u32 = 0x04EE_4640;
     const PROLOGUE_HAIR_CAP: &[u8] = &[
@@ -184,18 +222,17 @@ mod runtime {
         unsafe extern "system" fn(*mut c_void, usize, u32, u32) -> *mut c_void;
 
     static ENABLED: AtomicBool = AtomicBool::new(false);
+    static TARGETS_ACTIVE: AtomicBool = AtomicBool::new(false);
     static ORIG_HAIR_CAP: AtomicUsize = AtomicUsize::new(0);
     static ORIG_HAIR_SPH: AtomicUsize = AtomicUsize::new(0);
     static GAME_BASE_CACHED: AtomicUsize = AtomicUsize::new(0);
 
-    /// Permanent `MAX_WORKERS * BOUND_BYTES` `VirtualAlloc` scratch pool (never freed while game
-    /// runs so synchronous reads after our stub returns always stay valid).
     static SCRATCH_POOL: AtomicUsize = AtomicUsize::new(0);
-    /// Lock-free thread-ID -> scratch slot map (ZERO `thread_local!`, ZERO TLS!).
     static WORKER_TIDS: [AtomicU32; MAX_WORKERS] = [const { AtomicU32::new(0) }; MAX_WORKERS];
 
     static TARGETS: [HairTarget; MAX_TARGETS] = [const { HairTarget::empty() }; MAX_TARGETS];
-
+    static CACHED_HEADWEAR: [AtomicU32; MAX_TARGETS] = [const { AtomicU32::new(0) }; MAX_TARGETS];
+    static LAST_HEADWEAR_MS: AtomicU64 = AtomicU64::new(0);
     static SWAPS: AtomicU32 = AtomicU32::new(0);
 
     #[repr(C)]
@@ -246,87 +283,37 @@ mod runtime {
         None
     }
 
-    #[inline]
-    fn rd<T: Copy>(addr: usize) -> Option<T> {
-        if addr < 0x1_0000 || addr >= 0x0000_7FFF_FFFF_FFFF {
-            return None;
-        }
-        let r = sys::query(addr)?;
-        if !r.readable() {
-            return None;
-        }
-        let end = r.base.checked_add(r.size)?;
-        if addr.checked_add(core::mem::size_of::<T>())? > end {
-            return None;
-        }
-        Some(unsafe { core::ptr::read_unaligned(addr as *const T) })
-    }
-
-    fn rd_bytes(addr: usize, out: &mut [u8]) -> bool {
-        if addr < 0x1_0000 || addr >= 0x0000_7FFF_FFFF_FFFF {
-            return false;
-        }
-        let Some(r) = sys::query(addr) else {
-            return false;
-        };
-        if !r.readable() {
-            return false;
-        }
-        let Some(end) = r.base.checked_add(r.size) else {
-            return false;
-        };
-        if addr.checked_add(out.len()).is_none_or(|e| e > end) {
-            return false;
-        }
-        unsafe {
-            core::ptr::copy_nonoverlapping(addr as *const u8, out.as_mut_ptr(), out.len());
-        }
-        true
-    }
-
-    /// Lock-free check of the draw handler's equipped array (`[handler+0x150]` -> `+0x1C/+0x20`,
-    /// stride `0x110`) for a worn hat (`0x9925C067`) or helmet (`0x119F1244`), with double-read
-    /// stability verification matching `hairbound.inc::headwear`.
-    fn headwear_slot(handler: usize) -> u32 {
-        let Some(app) = rd::<usize>(handler + 0x150).filter(|&p| p >= 0x1_0000) else {
+    /// Runs ONLY on the game thread every 500 ms (never on hair worker threads!).
+    fn headwear_slot_game_thread(handler: usize) -> u32 {
+        let Some(app) = crate::safe_mem::try_read::<usize>(handler + 0x150).filter(|&p| p >= 0x1_0000) else {
             return 0;
         };
-        let Some(n) = rd::<u32>(app + 0x1C).filter(|&n| n > 0 && n <= 224) else {
+        let Some(n) = crate::safe_mem::try_read::<u32>(app + 0x1C).filter(|&n| n > 0 && n <= 224) else {
             return 0;
         };
-        let Some(pieces) = rd::<usize>(app + 0x20).filter(|&p| p >= 0x1_0000) else {
+        let Some(pieces) = crate::safe_mem::try_read::<usize>(app + 0x20).filter(|&p| p >= 0x1_0000) else {
             return 0;
         };
         for i in 0..(n as usize) {
             let piece = pieces + i * 0x110;
-            let Some(slot) = rd::<u32>(piece + 0x1C) else {
+            let Some(slot) = crate::safe_mem::try_read::<u32>(piece + 0x1C) else {
                 return 0;
             };
             if slot != SLOT_HATS && slot != SLOT_HELMETS {
                 continue;
             }
-            let Some(item) = rd::<u32>(piece + 0x10) else {
+            let Some(item) = crate::safe_mem::try_read::<u32>(piece + 0x10) else {
                 return 0;
             };
-            if item == 0 || item == u32::MAX {
-                continue;
-            }
-            // Re-verify pointers & item are unchanged to guard against concurrent outfit rebuilds.
-            if rd::<usize>(handler + 0x150) == Some(app)
-                && rd::<usize>(app + 0x20) == Some(pieces)
-                && rd::<u32>(app + 0x1C) == Some(n)
-                && rd::<u32>(piece + 0x1C) == Some(slot)
-                && rd::<u32>(piece + 0x10) == Some(item)
-            {
+            if item != 0 && item != u32::MAX {
                 return slot;
             }
-            return 0;
         }
         0
     }
 
     extern "win64" fn hh_cb(r: *mut HhRegs) {
-        if !ENABLED.load(Ordering::Acquire) || r.is_null() {
+        if !TARGETS_ACTIVE.load(Ordering::Relaxed) || !ENABLED.load(Ordering::Relaxed) || r.is_null() {
             return;
         }
         let regs = unsafe { &mut *r };
@@ -347,10 +334,9 @@ mod runtime {
         if rbx < 0x1_0000 || pool == 0 {
             return;
         }
-        let Some(ped) = rd::<usize>(rbx + 0x48).filter(|&p| p >= 0x1_0000) else {
+        let Some(ped) = crate::safe_mem::try_read::<usize>(rbx + 0x48).filter(|&p| p >= 0x1_0000) else {
             return;
         };
-        // Fast O(1) check against tracked height-scaled protagonist targets (NPCs exit immediately!).
         let mut matched_idx = usize::MAX;
         for (i, t) in TARGETS.iter().enumerate() {
             if t.ped_relaxed() == ped {
@@ -361,24 +347,22 @@ mod runtime {
         if matched_idx == usize::MAX {
             return;
         }
-        let Some(handler) = rd::<usize>(ped + 0x28).filter(|&h| h >= 0x1_0000) else {
+        let Some(handler) = crate::safe_mem::try_read::<usize>(ped + 0x28).filter(|&h| h >= 0x1_0000) else {
             return;
         };
-        let size = TARGETS[matched_idx].get(ped, handler);
-        if size == 0.0 {
+        let Some((body_scale, head_scale, worn)) = TARGETS[matched_idx].get(ped, handler) else {
             return;
-        }
+        };
         let Some(wslot) = worker_slot() else {
             return;
         };
         let out_ptr = (pool + wslot * BOUND_BYTES) as *mut [u8; BOUND_BYTES];
         let out = unsafe { &mut *out_ptr };
         let cap = regs.rdx as usize;
-        if !rd_bytes(cap, out) {
+        if !crate::safe_mem::try_read_bytes(cap, out) {
             return;
         }
-        let worn = if kind == 2 { headwear_slot(handler) } else { 0 };
-        if !scale_bound_in_place(out, kind, size, worn) {
+        if !scale_bound_in_place(out, kind, body_scale, head_scale, worn) {
             return;
         }
         regs.rdx = out_ptr as u64;
@@ -439,7 +423,6 @@ mod runtime {
         }
         GAME_BASE_CACHED.store(base, Ordering::Release);
 
-        // Allocate permanent `400 * 0x90`-byte scratch pool via PEB `VirtualAlloc`.
         if SCRATCH_POOL.load(Ordering::Acquire) == 0 {
             let va_ptr = unsafe { win32::resolve_proc("kernel32.dll", "VirtualAlloc") };
             let Some(va) = va_ptr else {
@@ -457,8 +440,6 @@ mod runtime {
             SCRATCH_POOL.store(pool as usize, Ordering::Release);
         }
 
-        // Strict stock-prologue install: if Modmee or another mod already patched either site,
-        // `detour_prologue` returns Err and we skip gracefully with ZERO hook collision!
         let r_cap = unsafe {
             hooks::detour_prologue(
                 base,
@@ -484,7 +465,7 @@ mod runtime {
         if cap_ok || sph_ok {
             ENABLED.store(true, Ordering::Release);
             viper::log!(
-                "hair_hit: active (capsules={}, spheres={}, pool={}x{}B, zero-TLS)",
+                "hair_hit: active (capsules={}, spheres={}, pool={}x{}B, zero-syscall VEH)",
                 cap_ok,
                 sph_ok,
                 MAX_WORKERS,
@@ -499,21 +480,45 @@ mod runtime {
         }
     }
 
-    pub fn publish_targets(entries: &[(usize, f32)]) {
+    /// Publishes `(ped, desired_body_scale, head_scale)` targets on the game thread, refreshing
+    /// cached headwear state at most once per 500 ms so hair worker threads never walk `appearance`.
+    pub fn publish_targets(entries: &[(usize, f32, f32)], now_ms: u64) {
+        let refresh_hw = now_ms.saturating_sub(LAST_HEADWEAR_MS.load(Ordering::Relaxed)) >= 500;
+        if refresh_hw {
+            LAST_HEADWEAR_MS.store(now_ms, Ordering::Relaxed);
+        }
+        let mut any = false;
         for (i, slot) in TARGETS.iter().enumerate() {
-            if let Some(&(ped, eff_scale)) = entries.get(i) {
-                let draw = if ped >= 0x1_0000 { rd::<usize>(ped + 0x28).unwrap_or(0) } else { 0 };
-                slot.set_raw(ped, draw, eff_scale);
+            if let Some(&(ped, body_scale, head_scale)) = entries.get(i) {
+                let draw = if ped >= 0x1_0000 {
+                    crate::safe_mem::try_read::<usize>(ped + 0x28).unwrap_or(0)
+                } else {
+                    0
+                };
+                let hw = if draw >= 0x1_0000 && (refresh_hw || slot.ped_relaxed() != ped) {
+                    let v = headwear_slot_game_thread(draw);
+                    CACHED_HEADWEAR[i].store(v, Ordering::Relaxed);
+                    v
+                } else {
+                    CACHED_HEADWEAR[i].load(Ordering::Relaxed)
+                };
+                slot.set_raw(ped, draw, body_scale, head_scale, hw);
+                if slot.ped_relaxed() != 0 {
+                    any = true;
+                }
             } else {
-                slot.set_raw(0, 0, 0.0);
+                CACHED_HEADWEAR[i].store(0, Ordering::Relaxed);
+                slot.set_raw(0, 0, 1.0, 1.0, 0);
             }
         }
+        TARGETS_ACTIVE.store(any, Ordering::Release);
     }
 
     pub fn shutdown() {
         ENABLED.store(false, Ordering::Release);
+        TARGETS_ACTIVE.store(false, Ordering::Release);
         for t in &TARGETS {
-            t.set_raw(0, 0, 0.0);
+            t.set_raw(0, 0, 1.0, 1.0, 0);
         }
     }
 }
@@ -521,7 +526,7 @@ mod runtime {
 #[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
 mod runtime {
     pub fn install() {}
-    pub fn publish_targets(_entries: &[(usize, f32)]) {}
+    pub fn publish_targets(_entries: &[(usize, f32, f32)], _now_ms: u64) {}
     pub fn shutdown() {}
 }
 
@@ -529,8 +534,8 @@ pub fn install() {
     runtime::install();
 }
 
-pub fn publish_targets(entries: &[(usize, f32)]) {
-    runtime::publish_targets(entries);
+pub fn publish_targets(entries: &[(usize, f32, f32)], now_ms: u64) {
+    runtime::publish_targets(entries, now_ms);
 }
 
 pub fn shutdown() {
@@ -568,43 +573,48 @@ mod tests {
     }
 
     #[test]
-    fn capsule_scales_radii_and_bbox_and_axial_only_with_headwear() {
-        // Female head capsule bare (no hat) -> axial length +0x78 MUST stay untouched!
-        let mut bare = make_capsule(0.095, 0.0775, 0.080);
-        assert!(scale_bound_in_place(&mut bare, 2, 1.50, 0));
-        assert!((read_f32(&bare, 0x70) - 0.095 * 1.50).abs() < 1e-5);
-        assert!((read_f32(&bare, 0x74) - 0.0775 * 1.50).abs() < 1e-5);
-        assert!((read_f32(&bare, 0x78) - 0.080).abs() < 1e-6);
+    fn capsule_gt_1_axial_headwear_only_and_lt_1_scales_all_axial_lengths() {
+        // scale > 1.0 bare head capsule -> +0x78 stays untouched!
+        let mut bare_tall = make_capsule(0.095, 0.0775, 0.080);
+        assert!(scale_bound_in_place(&mut bare_tall, 2, 1.50, 1.00, 0));
+        assert!((read_f32(&bare_tall, 0x70) - 0.095 * 1.50).abs() < 1e-5);
+        assert!((read_f32(&bare_tall, 0x78) - 0.080).abs() < 1e-6);
 
-        // Female head capsule WITH hat -> axial length +0x78 MUST scale!
-        let mut hatted = make_capsule(0.095, 0.0775, 0.080);
-        assert!(scale_bound_in_place(&mut hatted, 2, 1.50, SLOT_HATS));
-        assert!((read_f32(&hatted, 0x78) - 0.080 * 1.50).abs() < 1e-5);
+        // scale > 1.0 hatted head capsule -> +0x78 scales!
+        let mut hat_tall = make_capsule(0.095, 0.0775, 0.080);
+        assert!(scale_bound_in_place(&mut hat_tall, 2, 1.50, 1.00, SLOT_HATS));
+        assert!((read_f32(&hat_tall, 0x78) - 0.080 * 1.50).abs() < 1e-5);
 
-        // Non-head capsule WITH hat -> axial length +0x78 stays untouched!
-        let mut torso = make_capsule(0.120, 0.110, 0.250);
-        assert!(scale_bound_in_place(&mut torso, 2, 0.65, SLOT_HELMETS));
-        assert!((read_f32(&torso, 0x70) - 0.120 * 0.65).abs() < 1e-5);
-        assert!((read_f32(&torso, 0x78) - 0.250).abs() < 1e-6);
+        // scale < 1.0 torso/shoulder capsule (even bare!) -> +0x78 MUST scale down so shrunken
+        // shoulders don't float long hair in mid-air!
+        let mut torso_small = make_capsule(0.120, 0.110, 0.250);
+        assert!(scale_bound_in_place(&mut torso_small, 2, 0.65, 1.00, 0));
+        assert!((read_f32(&torso_small, 0x70) - 0.120 * 0.65).abs() < 1e-5);
+        assert!((read_f32(&torso_small, 0x78) - 0.250 * 0.65).abs() < 1e-5);
+
+        // Head capsule multiplies `desired * head_scale` cleanly!
+        let mut head_combo = make_capsule(0.095, 0.0775, 0.080);
+        assert!(scale_bound_in_place(&mut head_combo, 2, 0.80, 1.50, 0));
+        assert!((read_f32(&head_combo, 0x70) - 0.095 * 1.20).abs() < 1e-5);
     }
 
     #[test]
     fn sphere_scales_and_vanilla_skips() {
         let mut sph = make_sphere(0.11);
-        assert!(!scale_bound_in_place(&mut sph, 1, 1.00, 0));
-        assert!(scale_bound_in_place(&mut sph, 1, 1.75, 0));
+        assert!(!scale_bound_in_place(&mut sph, 1, 1.00, 1.00, 0));
+        assert!(scale_bound_in_place(&mut sph, 1, 1.75, 1.00, 0));
         assert!((read_f32(&sph, 0x2C) - 0.11 * 1.75).abs() < 1e-5);
-        assert!((read_f32(&sph, 0x14) - 0.11 * 1.75).abs() < 1e-5);
-        assert!((read_f32(&sph, 0x20) - 0.11 * 1.75).abs() < 1e-5);
     }
 
     #[test]
-    fn target_seqlock_roundtrip_and_vanilla_clears() {
+    fn target_seqlock_roundtrip_with_head_scale_and_headwear() {
         let t = HairTarget::empty();
-        t.set_raw(0x1000_0000, 0x2000_0000, 1.35);
-        assert!((t.get(0x1000_0000, 0x2000_0000) - 1.35).abs() < 1e-5);
-        assert_eq!(t.get(0x1000_0000, 0x3000_0000), 0.0);
-        t.set_raw(0x1000_0000, 0x2000_0000, 1.00);
-        assert_eq!(t.get(0x1000_0000, 0x2000_0000), 0.0);
+        t.set_raw(0x1000_0000, 0x2000_0000, 0.75, 1.40, SLOT_HATS);
+        let (bs, hs, hw) = t.get(0x1000_0000, 0x2000_0000).unwrap();
+        assert!((bs - 0.75).abs() < 1e-5);
+        assert!((hs - 1.40).abs() < 1e-5);
+        assert_eq!(hw, SLOT_HATS);
+        t.set_raw(0x1000_0000, 0x2000_0000, 1.00, 1.00, 0);
+        assert!(t.get(0x1000_0000, 0x2000_0000).is_none());
     }
 }

@@ -1,0 +1,457 @@
+//! Fast `250 ms` reactive fallback-outfit & anchor watchdog + chained `0x0277_8520`
+//! (`S_APPLY_OUTFIT`) read-only external-apply observer + Modmee `T-BB10` partial-snapshot guard.
+//!
+//! Solves GTA VI's stock fallback outfit plague (sudden swap to blue jeans + black tank top after
+//! Wardrobe/Intimacy/cutscene exit or 0-wearable strip) while keeping 100% coexistence with
+//! `bbc-mods`, `vi_body.dll`, `mandy_overhaul.dll`, and `viper-outfit-lock` via a strict 3-strike
+//! loop breaker.
+
+use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+
+use viper::appearance::Item;
+
+use crate::anchor;
+
+/// Minimum item count for a complete protagonist `Outfit::of` snapshot (`T-BB10` partial-snapshot
+/// guard — never pass a 0..3 item mid-stream snapshot into `fast::apply`).
+pub const MIN_COMPLETE_SNAPSHOT_ITEMS: usize = 4;
+
+/// Maximum consecutive reactive fallback restores before tripping the loop breaker so we can never
+/// tug-of-war with `bbc-mods` or `viper-outfit-lock`.
+pub const MAX_FALLBACK_STRIKES: u8 = 3;
+
+/// Minimum cooldown between reactive fallback restores (ms).
+pub const FALLBACK_RESTORE_COOLDOWN_MS: u64 = 1_200;
+
+/// Returns `true` iff `items` looks like a complete protagonist outfit snapshot (Modmee `T-BB10`
+/// guard): at least `MIN_COMPLETE_SNAPSHOT_ITEMS` non-zero items AND at least one recognized core
+/// identity piece (head/body/hair) when `catalog_ready` is true.
+pub fn has_core_identity_pieces<I>(
+    items: &[Item],
+    catalog_ready: bool,
+    is_identity: I,
+) -> bool
+where
+    I: Fn(u32) -> bool,
+{
+    let non_zero = items.iter().filter(|i| i.hash != 0).count();
+    if non_zero < MIN_COMPLETE_SNAPSHOT_ITEMS {
+        return false;
+    }
+    if !catalog_ready {
+        return true;
+    }
+    items.iter().any(|i| i.hash != 0 && is_identity(i.hash))
+}
+
+/// Decision emitted by [`FallbackWatchdog::evaluate`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FallbackAction {
+    /// Current outfit has valid body/identity pieces but `0` wearable anti-reset items: attach a
+    /// tiny resident `bbc-safe` anchor immediately.
+    AttachAnchor,
+    /// Current outfit suffered a sudden forced fallback swap after an external apply: restore the
+    /// last verified valid outfit snapshot (`Vec<Item>`).
+    RestoreLastValid(Vec<Item>),
+}
+
+#[derive(Clone, Debug, Default)]
+struct LeadWatchState {
+    model: u64,
+    last_valid: Option<Vec<Item>>,
+    last_valid_had_wearables: bool,
+    strikes: u8,
+    tripped: bool,
+    last_restore_ms: u64,
+}
+
+/// Per-protagonist (`0 = Jason`, `1 = Lucia`) fast reactive fallback watchdog with 3-strike
+/// anti-tug-of-war loop breaker.
+#[derive(Clone, Debug, Default)]
+pub struct FallbackWatchdog {
+    leads: [LeadWatchState; 2],
+    last_seen_ext_gen: u32,
+}
+
+impl FallbackWatchdog {
+    /// Resets watchdog state for `slot` (e.g. on save reload or protagonist switch).
+    pub fn reset_slot(&mut self, slot: usize) {
+        if let Some(st) = self.leads.get_mut(slot) {
+            *st = LeadWatchState::default();
+        }
+    }
+
+    /// Resets both slots and syncs the external-apply generation counter.
+    pub fn reset_all(&mut self) {
+        self.leads = [LeadWatchState::default(), LeadWatchState::default()];
+        self.last_seen_ext_gen = external_apply_gen();
+    }
+
+    /// Records a player-initiated or confirmed-valid outfit snapshot, resetting the strike counter.
+    pub fn record_valid_outfit<K, I>(
+        &mut self,
+        slot: usize,
+        model: u64,
+        items: &[Item],
+        catalog_ready: bool,
+        kind_of: K,
+        is_identity: I,
+    ) where
+        K: Fn(u32) -> Option<u32>,
+        I: Fn(u32) -> bool,
+    {
+        let Some(st) = self.leads.get_mut(slot) else { return };
+        if model == 0 || !has_core_identity_pieces(items, catalog_ready, &is_identity) {
+            return;
+        }
+        let has_wearable = anchor::has_anti_reset_item(items, &kind_of, &is_identity);
+        if st.model != model {
+            st.model = model;
+            st.strikes = 0;
+            st.tripped = false;
+        }
+        st.last_valid = Some(items.to_vec());
+        st.last_valid_had_wearables = has_wearable;
+        st.strikes = 0;
+        st.tripped = false;
+    }
+
+    /// Returns whether the 3-strike loop breaker is currently tripped for `slot`.
+    pub fn is_tripped(&self, slot: usize) -> bool {
+        self.leads.get(slot).is_some_and(|s| s.tripped)
+    }
+
+    /// Evaluates the live ped snapshot on the fast `250 ms` reactive watchdog tick.
+    ///
+    /// - `ext_gen`: current `external_apply_gen()` from the chained `0x0277_8520` observer.
+    /// - `just_exited_wardrobe_or_scene`: `true` right after leaving Safehouse Wardrobe / Intimacy.
+    pub fn evaluate<K, I>(
+        &mut self,
+        slot: usize,
+        model: u64,
+        cur_items: &[Item],
+        catalog_ready: bool,
+        ext_gen: u32,
+        just_exited_wardrobe_or_scene: bool,
+        now_ms: u64,
+        keep_anchor: bool,
+        kind_of: K,
+        is_identity: I,
+    ) -> Option<FallbackAction>
+    where
+        K: Fn(u32) -> Option<u32>,
+        I: Fn(u32) -> bool,
+    {
+        let Some(st) = self.leads.get_mut(slot) else { return None };
+        let external_triggered = ext_gen != self.last_seen_ext_gen;
+        if external_triggered {
+            self.last_seen_ext_gen = ext_gen;
+        }
+        if model == 0 || !has_core_identity_pieces(cur_items, catalog_ready, &is_identity) {
+            return None;
+        }
+        if st.model != model {
+            st.model = model;
+            st.last_valid = None;
+            st.last_valid_had_wearables = false;
+            st.strikes = 0;
+            st.tripped = false;
+        }
+
+        let has_wearable = anchor::has_anti_reset_item(cur_items, &kind_of, &is_identity);
+
+        // Case 1: 0-wearable bare outfit (prime trigger for GTA VI's jeans+tank fallback).
+        if !has_wearable {
+            if !keep_anchor || st.tripped {
+                return None;
+            }
+            if st.last_restore_ms != 0
+                && now_ms.saturating_sub(st.last_restore_ms) < FALLBACK_RESTORE_COOLDOWN_MS
+            {
+                return None;
+            }
+            if st.strikes >= MAX_FALLBACK_STRIKES {
+                st.tripped = true;
+                return None;
+            }
+            st.strikes = st.strikes.saturating_add(1);
+            st.last_restore_ms = now_ms;
+            return Some(FallbackAction::AttachAnchor);
+        }
+
+        // Case 2: External `0x0277_8520` apply (or post-Wardrobe/scene exit) suddenly replaced a
+        // previously-bare/anchored look with a completely disjoint set of clothing (GTA VI's
+        // forced stock jeans+tank fallback!).
+        if (external_triggered || just_exited_wardrobe_or_scene) && !st.tripped {
+            if let Some(prev) = st.last_valid.as_ref() {
+                let prev_wearables: Vec<u32> = prev
+                    .iter()
+                    .filter(|i| i.hash != 0 && (!is_identity(i.hash) || kind_of(i.hash).is_some_and(anchor::is_piercing_kind)))
+                    .map(|i| i.hash)
+                    .collect();
+                let cur_wearables: Vec<u32> = cur_items
+                    .iter()
+                    .filter(|i| i.hash != 0 && (!is_identity(i.hash) || kind_of(i.hash).is_some_and(anchor::is_piercing_kind)))
+                    .map(|i| i.hash)
+                    .collect();
+                // Signature of GTA VI's forced fallback swap:
+                // previous valid outfit had ONLY 1 tiny anchor (e.g. naked+anchor) OR 0 wearables,
+                // and suddenly the game threw 2+ brand-new non-matching clothing items onto the ped
+                // outside Wardrobe/shops!
+                let prev_was_minimal = prev_wearables.len() <= 1;
+                let sudden_clothed_swap = cur_wearables.len() >= 2
+                    && prev_wearables.iter().all(|h| !cur_wearables.contains(h));
+                if prev_was_minimal && sudden_clothed_swap {
+                    if st.last_restore_ms != 0
+                        && now_ms.saturating_sub(st.last_restore_ms) < FALLBACK_RESTORE_COOLDOWN_MS
+                    {
+                        return None;
+                    }
+                    if st.strikes >= MAX_FALLBACK_STRIKES {
+                        st.tripped = true;
+                        return None;
+                    }
+                    st.strikes = st.strikes.saturating_add(1);
+                    st.last_restore_ms = now_ms;
+                    return Some(FallbackAction::RestoreLastValid(prev.clone()));
+                }
+            }
+        }
+
+        // Steady valid outfit -> update snapshot and clear strikes when stable past cooldown.
+        st.last_valid = Some(cur_items.to_vec());
+        st.last_valid_had_wearables = true;
+        if st.strikes > 0
+            && now_ms.saturating_sub(st.last_restore_ms) >= FALLBACK_RESTORE_COOLDOWN_MS * 3
+        {
+            st.strikes = 0;
+        }
+        None
+    }
+}
+
+// =================================================================================================
+// Chained `0x0277_8520` (`S_APPLY_OUTFIT`) Read-Only External-Apply Observer
+// =================================================================================================
+
+static PLAYER_PED_ADDR: AtomicUsize = AtomicUsize::new(0);
+static IN_WARDROBE_OR_SHOP: AtomicBool = AtomicBool::new(false);
+static OWN_APPLY_DEPTH: AtomicU32 = AtomicU32::new(0);
+static EXTERNAL_APPLY_GEN: AtomicU32 = AtomicU32::new(0);
+static EXTERNAL_APPLY_MS: AtomicU64 = AtomicU64::new(0);
+
+/// Publishes the live player ped pointer and wardrobe/shop state for the `0x0277_8520` observer.
+#[inline]
+pub fn publish_player_context(ped_addr: usize, in_wardrobe_or_shop: bool) {
+    PLAYER_PED_ADDR.store(ped_addr, Ordering::Relaxed);
+    IN_WARDROBE_OR_SHOP.store(in_wardrobe_or_shop, Ordering::Relaxed);
+}
+
+/// Returns the monotonically increasing generation counter bumped whenever an external non-Wardrobe
+/// caller invokes `0x0277_8520` (`S_APPLY_OUTFIT`) on the player ped.
+#[inline]
+pub fn external_apply_gen() -> u32 {
+    EXTERNAL_APPLY_GEN.load(Ordering::Acquire)
+}
+
+#[allow(dead_code)]
+#[inline]
+pub fn last_external_apply_ms() -> u64 {
+    EXTERNAL_APPLY_MS.load(Ordering::Relaxed)
+}
+
+/// RAII guard marking that Appearance Menu itself is applying an outfit so the `0x0277_8520`
+/// observer does not flag our own calls as external fallback swaps.
+pub struct OwnApplyGuard;
+
+impl OwnApplyGuard {
+    #[inline]
+    pub fn enter() -> Self {
+        OWN_APPLY_DEPTH.fetch_add(1, Ordering::SeqCst);
+        Self
+    }
+}
+
+impl Drop for OwnApplyGuard {
+    #[inline]
+    fn drop(&mut self) {
+        OWN_APPLY_DEPTH.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+mod hook_rt {
+    use super::*;
+
+    /// `S_APPLY_OUTFIT` (`0x0277_8520`, GTA VI 1.0.2.1): 19-byte zero-RIP-relative prologue.
+    const RVA_APPLY_OUTFIT: u32 = 0x0277_8520;
+    const APPLY_OUTFIT_PROLOGUE: [u8; 19] = [
+        0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC,
+        0x08, 0x01, 0x00, 0x00,
+    ];
+
+    static ORIG_APPLY_OUTFIT: AtomicUsize = AtomicUsize::new(0);
+    static DETECTOR_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+    type ApplyOutfitFn = unsafe extern "C" fn(usize, usize, usize, usize) -> usize;
+
+    unsafe extern "C" fn hook_apply_outfit(
+        ped: usize,
+        outfit_req: usize,
+        a3: usize,
+        a4: usize,
+    ) -> usize {
+        if DETECTOR_ACTIVE.load(Ordering::Acquire)
+            && ped != 0
+            && ped == PLAYER_PED_ADDR.load(Ordering::Relaxed)
+            && OWN_APPLY_DEPTH.load(Ordering::Acquire) == 0
+            && !IN_WARDROBE_OR_SHOP.load(Ordering::Relaxed)
+        {
+            EXTERNAL_APPLY_GEN.fetch_add(1, Ordering::Release);
+            EXTERNAL_APPLY_MS.store(viper_rt::sys::now_ms(), Ordering::Relaxed);
+        }
+        let orig = ORIG_APPLY_OUTFIT.load(Ordering::Acquire);
+        if orig != 0 {
+            let f: ApplyOutfitFn = core::mem::transmute(orig);
+            f(ped, outfit_req, a3, a4)
+        } else {
+            0
+        }
+    }
+
+    pub fn install_detector() {
+        if DETECTOR_ACTIVE.load(Ordering::Acquire) {
+            return;
+        }
+        match unsafe {
+            crate::wardrobe_native::detour_or_chain_rva(
+                RVA_APPLY_OUTFIT,
+                &APPLY_OUTFIT_PROLOGUE,
+                hook_apply_outfit as *const () as usize,
+                &ORIG_APPLY_OUTFIT,
+            )
+        } {
+            Ok(mode) => {
+                DETECTOR_ACTIVE.store(true, Ordering::Release);
+                viper::log!(
+                    "fallback_guard: 0x0277_8520 (S_APPLY_OUTFIT) observer installed ({mode})"
+                );
+            }
+            Err(e) => {
+                viper::log!("fallback_guard: 0x0277_8520 observer skipped ({e})");
+            }
+        }
+    }
+
+    pub fn shutdown_detector() {
+        DETECTOR_ACTIVE.store(false, Ordering::SeqCst);
+    }
+}
+
+#[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
+mod hook_rt {
+    pub fn install_detector() {}
+    pub fn shutdown_detector() {}
+}
+
+pub use hook_rt::{install_detector, shutdown_detector};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec;
+
+    const BODY_UP: u32 = 0x1001;
+    const BODY_LO: u32 = 0x1002;
+    const HEAD: u32 = 0x1003;
+    const HAIR: u32 = 0x1004;
+    const STUD: u32 = 0x1C69_E1D1;
+    const JEANS: u32 = 0x2001;
+    const TANK: u32 = 0x2002;
+
+    fn kind_of(h: u32) -> Option<u32> {
+        match h {
+            STUD => Some(0xCC22_98F7), // piercinginvearlobes
+            JEANS => Some(0x1D4C_528A),
+            TANK => Some(0xB717_4333),
+            _ => Some(0xC8F7_2E9C),
+        }
+    }
+
+    fn is_identity(h: u32) -> bool {
+        matches!(h, BODY_UP | BODY_LO | HEAD | HAIR | STUD)
+    }
+
+    fn it(hash: u32) -> Item {
+        Item { hash, variant: 1 }
+    }
+
+    #[test]
+    fn t_bb10_partial_snapshot_guard_rejects_short_or_bodiless_snapshots() {
+        assert!(!has_core_identity_pieces(&[], true, is_identity));
+        assert!(!has_core_identity_pieces(&[it(BODY_UP), it(HEAD)], true, is_identity));
+        assert!(!has_core_identity_pieces(
+            &[it(JEANS), it(TANK), it(0x3001), it(0x3002)],
+            true,
+            is_identity
+        ));
+        assert!(has_core_identity_pieces(
+            &[it(BODY_UP), it(BODY_LO), it(HEAD), it(HAIR)],
+            true,
+            is_identity
+        ));
+    }
+
+    #[test]
+    fn watchdog_detects_forced_fallback_swap_and_trips_after_3_strikes() {
+        let mut wd = FallbackWatchdog::default();
+        let naked_anchored = vec![it(BODY_UP), it(BODY_LO), it(HEAD), it(HAIR), it(STUD)];
+        let fallback_outfit = vec![it(BODY_UP), it(BODY_LO), it(HEAD), it(HAIR), it(JEANS), it(TANK)];
+
+        // Establish baseline valid minimal outfit.
+        wd.record_valid_outfit(1, 0xABCD, &naked_anchored, true, kind_of, is_identity);
+
+        // External apply pushes stock jeans + tank -> strikes 1, 2, 3 restore `naked_anchored`.
+        for strike in 1..=3u64 {
+            let act = wd.evaluate(
+                1,
+                0xABCD,
+                &fallback_outfit,
+                true,
+                strike as u32,
+                false,
+                strike * 2_000,
+                true,
+                kind_of,
+                is_identity,
+            );
+            assert_eq!(act, Some(FallbackAction::RestoreLastValid(naked_anchored.clone())));
+            assert!(!wd.is_tripped(1));
+        }
+
+        // 4th consecutive fallback fight -> 3-strike loop breaker trips cleanly!
+        let act4 = wd.evaluate(
+            1,
+            0xABCD,
+            &fallback_outfit,
+            true,
+            4,
+            false,
+            10_000,
+            true,
+            kind_of,
+            is_identity,
+        );
+        assert_eq!(act4, None);
+        assert!(wd.is_tripped(1));
+    }
+
+    #[test]
+    fn watchdog_attaches_anchor_on_zero_wearable_strip() {
+        let mut wd = FallbackWatchdog::default();
+        let bare = vec![it(BODY_UP), it(BODY_LO), it(HEAD), it(HAIR)];
+        let act = wd.evaluate(0, 0x1234, &bare, true, 0, true, 5_000, true, kind_of, is_identity);
+        assert_eq!(act, Some(FallbackAction::AttachAnchor));
+    }
+}

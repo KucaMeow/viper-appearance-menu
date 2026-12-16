@@ -884,7 +884,7 @@ fn slot_has_bone_edits(vals: &[f32; NUM_FACE_CHANNELS]) -> bool {
 mod runtime {
     use super::*;
     use core::sync::atomic::{AtomicPtr, AtomicUsize};
-    use viper_rt::{hooks, sys};
+    use viper_rt::hooks;
 
     const RVA_BONE_ID_TO_IDX: u32 = 0x0007_46E0;
     const RVA_SKEL_WORLD_POS: u32 = 0x04FB_4F10;
@@ -939,6 +939,7 @@ mod runtime {
         last_ped: usize,
         last_slot: usize,
         last_gen: u32,
+        next_liveness_ms: u64,
         next_retry_ms: u64,
         missing: i32,
         partial_since_ms: u64,
@@ -949,6 +950,7 @@ mod runtime {
         last_ped: 0,
         last_slot: usize::MAX,
         last_gen: 0,
+        next_liveness_ms: 0,
         next_retry_ms: 0,
         missing: 0,
         partial_since_ms: 0,
@@ -960,17 +962,10 @@ mod runtime {
         p >= 0x1_0000 && p < 0x0000_7FFF_FFFF_FFFF && (p & 3) == 0
     }
 
+    /// Zero-syscall VEH-guarded read via `crate::safe_mem::try_read`!
     #[inline]
     fn rd<T: Copy>(addr: usize) -> Option<T> {
-        let r = sys::query(addr)?;
-        if !r.readable() {
-            return None;
-        }
-        let end = r.base.checked_add(r.size)?;
-        if addr.checked_add(core::mem::size_of::<T>())? > end {
-            return None;
-        }
-        Some(unsafe { core::ptr::read_unaligned(addr as *const T) })
+        crate::safe_mem::try_read::<T>(addr)
     }
 
     fn sqrt_f32(x: f32) -> f32 {
@@ -1323,12 +1318,19 @@ mod runtime {
             } else {
                 let live_ptr = PLAYER_LIVE.load(Ordering::Acquire);
                 let live_ref = if live_ptr.is_null() { None } else { Some(unsafe { &*live_ptr }) };
-                let skel_changed = match (live_ref, open_skel(player_ped)) {
-                    (Some(lv), Some((sk, buf, _, cnt, sl))) => !set_still_current(lv, sk, buf, cnt, sl),
-                    (None, Some(_)) => true,
-                    _ => false,
-                };
                 let edited = ps.last_gen != gen || ps.last_slot != player_slot || ps.last_ped != player_ped;
+                // Throttle steady-state skeleton liveness checks to once per 500 ms (runs immediately on edit!).
+                let check_liveness = edited || now_ms >= ps.next_liveness_ms;
+                let skel_changed = if check_liveness {
+                    ps.next_liveness_ms = now_ms.saturating_add(500);
+                    match (live_ref, open_skel(player_ped)) {
+                        (Some(lv), Some((sk, buf, _, cnt, sl))) => !set_still_current(lv, sk, buf, cnt, sl),
+                        (None, Some(_)) => true,
+                        _ => false,
+                    }
+                } else {
+                    false
+                };
                 let partial_retry = ps.missing > 0
                     && ps.partial_since_ms != 0
                     && now_ms.saturating_sub(ps.partial_since_ms) < 60_000

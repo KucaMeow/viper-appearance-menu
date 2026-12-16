@@ -1489,6 +1489,15 @@ impl Wardrobe {
             }
             return false;
         };
+        // T-BB10 partial-snapshot guard: never call `fast::apply` on an empty or mid-stream snapshot
+        // missing core protagonist identity pieces (would wipe face/body!).
+        if !crate::fallback_guard::has_core_identity_pieces(
+            current_items,
+            !self.pieces.is_empty(),
+            |h| self.is_identity_hash(h),
+        ) {
+            return false;
+        }
         let now = g.now_ms();
         let sig = Self::items_fingerprint(model.hash(), current_items);
         let retry_n = if !is_partner {
@@ -1567,11 +1576,12 @@ impl Wardrobe {
         if self.last.as_ref().is_some_and(|(j, until)| j.who == who && g.now_ms() < *until) {
             return false;
         }
-        // Never touch an empty/uninitialized ped while streaming in.
-        if current_items.len() <= 1 {
-            return false;
-        }
-        if self.pieces.is_empty() && self.load(g).is_err() {
+        // T-BB10 partial-snapshot guard: never touch an empty/partial mid-stream ped snapshot.
+        if !crate::fallback_guard::has_core_identity_pieces(
+            current_items,
+            !self.pieces.is_empty(),
+            |h| self.is_identity_hash(h),
+        ) {
             return false;
         }
         self.observe_anchor_for_model(model.hash(), current_items);
@@ -1667,9 +1677,12 @@ impl Wardrobe {
         }
 
         // Pause background outfit/hair/anchor restores while inside GTA VI's native Safehouse
-        // Wardrobe (including `bbc-mods` / `vi_body` Body Studio & Naked previews) so we NEVER
-        // fire `PED_APPLY_OUTFIT_REQUEST` underneath the Wardrobe camera or fight `vi_body`!
-        let in_native_wardrobe = crate::wardrobe_native::is_in_wardrobe();
+        // Wardrobe or clothing shops (`height::is_shop_menu_active()` catches `SHOP_MENU` even when
+        // real `bbc-mods` / `vi_body` owns it!) so we NEVER fire `PED_APPLY_OUTFIT_REQUEST`
+        // underneath the Wardrobe camera or fight `vi_body`!
+        let in_native_wardrobe =
+            crate::wardrobe_native::is_in_wardrobe() || crate::height::is_shop_menu_active();
+        crate::fallback_guard::publish_player_context(me.entity().address(), in_native_wardrobe);
         if in_native_wardrobe {
             self.was_in_native_wardrobe = true;
             self.persist_steady = [None, None];
@@ -1841,6 +1854,114 @@ impl Wardrobe {
                 }
                 break;
             }
+        }
+    }
+
+    /// Fast `250 ms` reactive fallback-outfit & anchor watchdog.
+    ///
+    /// Reacts on the very next `250 ms` tick when `0x0277_8520` (`S_APPLY_OUTFIT`) fires from an
+    /// external non-Wardrobe caller or immediately upon exiting Safehouse Wardrobe / Intimacy /
+    /// scripted cameras — eliminating the old `1500 ms + 4500 ms` blind window while keeping
+    /// steady-state overhead near zero.
+    pub fn fallback_watchdog_tick(&mut self, g: &Game<'_>) {
+        let Ok(me) = g.player() else {
+            self.fallback_watchdog.reset_all();
+            crate::fallback_guard::publish_player_context(0, false);
+            return;
+        };
+        if !me.is_alive() {
+            crate::fallback_guard::publish_player_context(0, false);
+            return;
+        }
+        let addr = me.entity().address();
+        let in_wardrobe_or_shop =
+            crate::wardrobe_native::is_in_wardrobe() || crate::height::is_shop_menu_active();
+        crate::fallback_guard::publish_player_context(addr, in_wardrobe_or_shop);
+
+        if in_wardrobe_or_shop
+            || self.menu_open
+            || self.busy.is_some()
+            || self.npc_swapping
+            || self.preview.is_some()
+            || self.other.is_some()
+            || g.cutscene_active()
+            || g.cameras_rendering()
+            || viper::stats::is_saving(g)
+        {
+            self.watchdog_was_in_transition = true;
+            return;
+        }
+
+        let now = g.now_ms();
+        let ext_gen = crate::fallback_guard::external_apply_gen();
+        let ext_changed = ext_gen != self.watchdog_last_ext_gen;
+        let just_exited = self.watchdog_was_in_transition;
+        if !ext_changed && !just_exited && now.saturating_sub(self.watchdog_last_poll_ms) < 1_500 {
+            return;
+        }
+        self.watchdog_was_in_transition = false;
+        self.watchdog_last_ext_gen = ext_gen;
+        self.watchdog_last_poll_ms = now;
+
+        let Ok(who) = me.entity().handle() else { return };
+        let Ok(model) = me.model() else { return };
+        let Some(slot) = self.active_lead_slot(model) else { return };
+        if self.last.as_ref().is_some_and(|(j, until)| j.who == who && now < *until) {
+            return;
+        }
+        let Some(current_items) = Self::snapshot_outfit_items(g, &me) else { return };
+        let catalog_ready = !self.pieces.is_empty();
+        let keep_anchor = self.sliders.keep_anchor_accessory;
+        let mut wd = core::mem::take(&mut self.fallback_watchdog);
+        let action = wd.evaluate(
+            slot,
+            model.hash(),
+            &current_items,
+            catalog_ready,
+            ext_gen,
+            just_exited,
+            now,
+            keep_anchor,
+            |h| self.piece_kind_of(h),
+            |h| self.is_identity_hash(h),
+        );
+        self.fallback_watchdog = wd;
+        match action {
+            Some(crate::fallback_guard::FallbackAction::AttachAnchor) => {
+                let mut target = current_items.clone();
+                if let Some(anchor) = self.ensure_anchor_on_target(g, who, &current_items, &mut target) {
+                    viper::log!(
+                        "fallback_guard: fast 250ms anchor {:08X}:{:08X} attached (model={:016X}, ext={ext_changed}, exit={just_exited})",
+                        anchor.hash,
+                        anchor.variant,
+                        model.hash(),
+                    );
+                    let _ = self.change_from_restore_silent(
+                        g,
+                        who,
+                        &current_items,
+                        target,
+                        String::from("Kept anti-reset anchor accessory"),
+                        None,
+                    );
+                }
+            }
+            Some(crate::fallback_guard::FallbackAction::RestoreLastValid(mut saved)) => {
+                let _ = self.ensure_anchor_on_target(g, who, &current_items, &mut saved);
+                viper::log!(
+                    "fallback_guard: blocked sudden fallback outfit swap on slot={slot} (restoring {} items, ext={ext_changed}, exit={just_exited})",
+                    saved.len(),
+                );
+                let _ = self.change_from_restore_silent(
+                    g,
+                    who,
+                    &current_items,
+                    saved,
+                    String::from("Restored outfit after forced fallback"),
+                    None,
+                );
+            }
+            None => {}
         }
     }
 }

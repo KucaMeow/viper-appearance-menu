@@ -9,6 +9,7 @@ use alloc::rc::Rc;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::f32::consts::PI;
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use viper::{Camera, Error, Flow, Game, Key, Ped, Result, ScriptHandle, Vec3};
 use viper_rt::command::{self as raw, Args};
@@ -32,7 +33,8 @@ const FREEZE_CODE: [u8; 16] =
 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
 const PAD_DEVICE_TRIGGERS: usize = 0x48;
 
-const TICK_MS: u64 = 33;
+/// Run Studio Camera tick every frame (`g.every(0)`) with QPC microsecond `dt` + exponential damping.
+const TICK_MS: u64 = 0;
 const FOV: f32 = 45.0;
 /// Radians per second at full Right Stick X / Ins-Del deflection (~138 deg/s).
 const ORBIT_SPEED: f32 = 2.4;
@@ -51,8 +53,73 @@ const MAX_HEIGHT: f32 = 0.85;
 const SHOWN_MS: u64 = 700;
 const STICK_DEAD_ZONE: f32 = 0.20;
 const TRIGGER_DEAD_ZONE: f32 = 0.08;
-/// How fast the camera goes to a new place: the part of the way each tick.
-const FOLLOW: f32 = 0.25;
+/// Exponential damping rates (1/sec): fast `16.0` for direct orbit/zoom, silky `10.0` for preset transitions.
+const DAMP_ORBIT_ZOOM: f32 = 16.0;
+const DAMP_PRESET: f32 = 10.0;
+
+/// Fast `no_std` exponential decay `exp(-x)` for `x >= 0` (accurate to `< 1e-5` across `[0, 12]`).
+#[inline]
+pub fn exp_neg(x: f32) -> f32 {
+    if !x.is_finite() || x <= 0.0 {
+        return 1.0;
+    }
+    if x >= 12.0 {
+        return 0.0;
+    }
+    // Range reduction: e^(-x) = (e^(-x/8))^8 using 4th-order Taylor on `t = x/8 <= 1.5` (wait: use /16 so t <= 0.75!).
+    let t = x * 0.0625;
+    let t2 = t * t;
+    let e = 1.0 - t + 0.5 * t2 - (1.0 / 6.0) * t2 * t + (1.0 / 24.0) * t2 * t2
+        - (1.0 / 120.0) * t2 * t2 * t;
+    let e2 = e * e;
+    let e4 = e2 * e2;
+    let e8 = e4 * e4;
+    (e8 * e8).clamp(0.0, 1.0)
+}
+
+/// Frame-rate-independent exponential smoothing factor `alpha = 1 - exp(-k * dt)`.
+#[inline]
+pub fn exp_alpha(k: f32, dt: f32) -> f32 {
+    (1.0 - exp_neg(k * dt.clamp(0.001, 0.05))).clamp(0.0, 1.0)
+}
+
+/// Smooth cubic response curve for analog sticks (preserves endpoints `±1.0` and `0.0`).
+#[inline]
+pub fn cubic_stick(v: f32) -> f32 {
+    let c = v.clamp(-1.0, 1.0);
+    0.35 * c + 0.65 * c * c * c
+}
+
+/// Lock-free mouse orbit/pan/zoom delta accumulators fed by Studio UI WndProc when dragging
+/// outside the left panel (in milliradians / millimeters / permille so atomics stay integer-safe).
+static MOUSE_ORBIT_MRAD: AtomicU32 = AtomicU32::new(0);
+static MOUSE_HEIGHT_MM: AtomicU32 = AtomicU32::new(0);
+static MOUSE_ZOOM_PM: AtomicU32 = AtomicU32::new(0);
+
+#[inline]
+fn atomic_add_f32_scaled(cell: &AtomicU32, delta: f32, scale: f32) {
+    if !delta.is_finite() || delta == 0.0 {
+        return;
+    }
+    let d = (delta * scale) as i32;
+    if d != 0 {
+        cell.fetch_add(d as u32, Ordering::Relaxed);
+    }
+}
+
+/// Feeds incremental mouse camera control (orbit radians, height meters, zoom fraction) from WndProc.
+pub fn push_mouse_delta(orbit_rad: f32, height_m: f32, zoom_frac: f32) {
+    atomic_add_f32_scaled(&MOUSE_ORBIT_MRAD, orbit_rad, 1000.0);
+    atomic_add_f32_scaled(&MOUSE_HEIGHT_MM, height_m, 1000.0);
+    atomic_add_f32_scaled(&MOUSE_ZOOM_PM, zoom_frac, 1000.0);
+}
+
+fn take_mouse_delta() -> (f32, f32, f32) {
+    let o = MOUSE_ORBIT_MRAD.swap(0, Ordering::Relaxed) as i32 as f32 * 0.001;
+    let h = MOUSE_HEIGHT_MM.swap(0, Ordering::Relaxed) as i32 as f32 * 0.001;
+    let z = MOUSE_ZOOM_PM.swap(0, Ordering::Relaxed) as i32 as f32 * 0.001;
+    (o, h, z)
+}
 
 /// What the camera looks at: height over the middle of the body, distance, and whether from behind.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -166,35 +233,58 @@ impl Rig {
         self.orbit = if focus.2 { PI } else { 0.0 };
     }
 
-    /// Advances orbit, vertical height offset, and zoom by `dt` seconds and returns smoothed
-    /// `[height, distance, orbit]`.
+    /// Advances orbit, vertical height offset, and zoom by `dt` seconds using frame-rate-independent
+    /// exponential damping (`k = 16.0` for active user orbit/zoom, `k = 10.0` for preset framing)
+    /// and returns smoothed `[height, distance, orbit]`.
     fn step(&mut self, focus: Focus, input: CameraInput, dt: f32) -> [f32; 3] {
-        let dt = dt.clamp(0.0, 0.2);
+        self.step_with_mouse(focus, input, (0.0, 0.0, 0.0), dt)
+    }
+
+    fn step_with_mouse(
+        &mut self,
+        focus: Focus,
+        input: CameraInput,
+        mouse: (f32, f32, f32),
+        dt: f32,
+    ) -> [f32; 3] {
+        let dt = dt.clamp(0.001, 0.05);
         let zoom_base = if self.zoom <= 0.0 { 1.0 } else { self.zoom };
-        self.zoom = (zoom_base * (1.0 + input.zoom.clamp(-1.0, 1.0) * ZOOM_SPEED * dt)).clamp(MIN_ZOOM, MAX_ZOOM);
+        let zoom_mul = (1.0 + input.zoom.clamp(-1.0, 1.0) * ZOOM_SPEED * dt + mouse.2).clamp(0.5, 1.5);
+        self.zoom = (zoom_base * zoom_mul).clamp(MIN_ZOOM, MAX_ZOOM);
 
         let goal_distance = (focus.1 * self.zoom).clamp(MIN_DISTANCE, MAX_DISTANCE);
-        // Keep `zoom` consistent with the distance clamp so reversing zoom has no dead zone.
         if focus.1 > 0.0 {
             self.zoom = (goal_distance / focus.1).clamp(MIN_ZOOM, MAX_ZOOM);
         }
 
-        // Scale vertical pan speed smoothly with distance so close-up framing is precise.
         let height_speed = HEIGHT_SPEED * (goal_distance / 1.5).clamp(0.45, 1.35);
         let min_off = MIN_HEIGHT - focus.0;
         let max_off = MAX_HEIGHT - focus.0;
-        self.height_offset = (self.height_offset + input.height.clamp(-1.0, 1.0) * height_speed * dt).clamp(min_off, max_off);
+        self.height_offset = (self.height_offset
+            + input.height.clamp(-1.0, 1.0) * height_speed * dt
+            + mouse.1)
+            .clamp(min_off, max_off);
         let goal_height = (focus.0 + self.height_offset).clamp(MIN_HEIGHT, MAX_HEIGHT);
 
-        self.orbit = wrap(self.orbit + input.orbit.clamp(-1.0, 1.0) * ORBIT_SPEED * dt);
+        self.orbit = wrap(self.orbit + input.orbit.clamp(-1.0, 1.0) * ORBIT_SPEED * dt + mouse.0);
+
+        let active_input = input.orbit.abs() > 1e-3
+            || input.height.abs() > 1e-3
+            || input.zoom.abs() > 1e-3
+            || mouse.0.abs() > 1e-4
+            || mouse.1.abs() > 1e-4
+            || mouse.2.abs() > 1e-4;
+        let a_preset = exp_alpha(DAMP_PRESET, dt);
+        let a_fast = exp_alpha(DAMP_ORBIT_ZOOM, dt);
+        let a = if active_input { a_fast } else { a_preset };
 
         let goal = [goal_height, goal_distance, self.orbit];
         let at = match self.at {
             None => goal,
-            Some(a) => [
-                a[0] + (goal[0] - a[0]) * FOLLOW,
-                a[1] + (goal[1] - a[1]) * FOLLOW,
-                wrap(a[2] + wrap(goal[2] - a[2]) * FOLLOW),
+            Some(cur) => [
+                cur[0] + (goal[0] - cur[0]) * a,
+                cur[1] + (goal[1] - cur[1]) * a,
+                wrap(cur[2] + wrap(goal[2] - cur[2]) * a_fast),
             ],
         };
         self.at = Some(at);
@@ -226,7 +316,8 @@ struct State {
     held: Vec<ScriptHandle>,
     /// When the camera was last put on screen.
     shown: u64,
-    last: u64,
+    /// Last monotonic QPC timestamp (microseconds) for silky 60-240 Hz `dt`.
+    last_us: u64,
     running: bool,
 }
 
@@ -254,7 +345,7 @@ impl Shared {
             return;
         }
         s.running = true;
-        s.last = g.now_ms();
+        s.last_us = viper_rt::sys::now_us();
         let me = self.0.clone();
         g.every(TICK_MS, move |g| {
             let Ok(mut s) = me.try_borrow_mut() else { return Ok(Flow::Continue) };
@@ -285,6 +376,7 @@ impl Shared {
         s.focus = None;
         s.rig.at = None;
         s.front = None;
+        render_hook::set_inactive();
         s.let_go(g);
         let Some(old) = s.cam.take() else { return };
         if let Err(e) = g.stop_rendering_cameras(250) {
@@ -356,8 +448,8 @@ fn combine_input(table: &KeyTable, pad: PadAxes) -> CameraInput {
     let kb_zoom = if shift { 0.0 } else { key(Key::Home, Key::End) };
     let kb_height = (key(Key::Numpad3, Key::Numpad9) + if shift { key(Key::End, Key::Home) } else { 0.0 }).clamp(-1.0, 1.0);
 
-    let pad_orbit = apply_deadzone(pad.rx, STICK_DEAD_ZONE);
-    let pad_height = apply_deadzone(pad.ry, STICK_DEAD_ZONE);
+    let pad_orbit = cubic_stick(apply_deadzone(pad.rx, STICK_DEAD_ZONE));
+    let pad_height = cubic_stick(apply_deadzone(pad.ry, STICK_DEAD_ZONE));
     let pad_lt = apply_trigger_deadzone(pad.lt, TRIGGER_DEAD_ZONE);
     let pad_rt = apply_trigger_deadzone(pad.rt, TRIGGER_DEAD_ZONE);
     // LT/L2 zooms out (+), RT/R2 zooms in (-).
@@ -486,8 +578,13 @@ impl State {
 
     fn tick(&mut self, g: &Game<'_>) -> Result<()> {
         let now = g.now_ms();
-        let dt = (now.saturating_sub(self.last) as f32 / 1000.0).min(0.2);
-        self.last = now;
+        let now_us = viper_rt::sys::now_us();
+        let dt = if self.last_us != 0 && now_us > self.last_us {
+            ((now_us - self.last_us) as f32 * 1e-6).clamp(0.001, 0.05)
+        } else {
+            1.0 / 60.0
+        };
+        self.last_us = now_us;
         let Some(focus) = self.focus else { return Ok(()) };
         let me = self.subject(g)?;
         let (pos, heading) = (me.position()?, me.heading()?);
@@ -497,8 +594,13 @@ impl State {
         let table = keys::read_game_keyboard();
         let pad = read_pad_axes(keyboard_busy(&table));
         let input = combine_input(&table, pad);
-        let at = self.rig.step(focus, input, dt);
+        let mouse = take_mouse_delta();
+        let at = self.rig.step_with_mouse(focus, input, mouse, dt);
         let (from, target) = camera_pose(pos, front, at);
+
+        // Publish smoothed pose + exact focus distance to per-render-frame `S_CAM_FINAL_SET` hook
+        // so display frames interpolate at 60–240 Hz with razor-sharp DOF focus lock!
+        render_hook::publish(from, target, at[1], FOV);
 
         let cam = match self.cam {
             Some(c) => c,
@@ -532,6 +634,244 @@ impl State {
         }
         Ok(())
     }
+}
+
+// =================================================================================================
+// Per-Render-Frame Studio Camera & DOF Focus Lock (`0x05DB_2BD0` `S_CAM_FINAL_SET`)
+// Adapted from `Modmee/modmee-character-editor` (`creator.inc:4205-4485`, GPL-3.0-or-later).
+// Active ONLY while Studio Camera is open; cleanly skips if another mod already owns `0x05DB_2BD0`.
+// =================================================================================================
+
+#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+mod render_hook {
+    use super::*;
+    use core::ffi::c_void;
+    use viper_rt::hooks;
+
+    const RVA_CAM_FINAL_SET: u32 = 0x05DB_2BD0;
+    const PROLOGUE_CAM_FINAL_SET: &[u8] = &[
+        0x48, 0x89, 0xCA, 0x48, 0x8D, 0x0D, 0x66, 0xA3, 0x27, 0x04, 0xE9, 0xD1, 0xCC, 0x5F, 0xFF,
+    ];
+    const CV_FINAL_RVA: usize = 0x0A02_CF40;
+    const CV_COPY_RVA: usize = 0x053A_F8B0;
+
+    static HOOK_INSTALLED: AtomicBool = AtomicBool::new(false);
+    static ACTIVE: AtomicBool = AtomicBool::new(false);
+    static GAME_BASE: AtomicUsize = AtomicUsize::new(0);
+    static SEQ: AtomicU32 = AtomicU32::new(0);
+    static FROM_X: AtomicU32 = AtomicU32::new(0);
+    static FROM_Y: AtomicU32 = AtomicU32::new(0);
+    static FROM_Z: AtomicU32 = AtomicU32::new(0);
+    static TGT_X: AtomicU32 = AtomicU32::new(0);
+    static TGT_Y: AtomicU32 = AtomicU32::new(0);
+    static TGT_Z: AtomicU32 = AtomicU32::new(0);
+    static DIST_BITS: AtomicU32 = AtomicU32::new(0);
+    static FOV_BITS: AtomicU32 = AtomicU32::new(0);
+    static LAST_RENDER_US: AtomicU64 = AtomicU64::new(0);
+
+    static mut SMOOTH_FROM: [f32; 3] = [0.0; 3];
+    static mut SMOOTH_TGT: [f32; 3] = [0.0; 3];
+    static mut SMOOTH_DIST: f32 = 1.5;
+    static mut SMOOTH_INIT: bool = false;
+
+    #[inline]
+    fn sqrt_f32(x: f32) -> f32 {
+        if x <= 0.0 || !x.is_finite() {
+            return 0.0;
+        }
+        let mut g = x * 0.5 + 0.5;
+        for _ in 0..7 {
+            g = 0.5 * (g + x / g);
+        }
+        g
+    }
+
+    pub fn publish(from: Vec3, target: Vec3, dist: f32, fov: f32) {
+        SEQ.fetch_add(1, Ordering::AcqRel);
+        FROM_X.store(from.x.to_bits(), Ordering::Relaxed);
+        FROM_Y.store(from.y.to_bits(), Ordering::Relaxed);
+        FROM_Z.store(from.z.to_bits(), Ordering::Relaxed);
+        TGT_X.store(target.x.to_bits(), Ordering::Relaxed);
+        TGT_Y.store(target.y.to_bits(), Ordering::Relaxed);
+        TGT_Z.store(target.z.to_bits(), Ordering::Relaxed);
+        DIST_BITS.store(dist.to_bits(), Ordering::Relaxed);
+        FOV_BITS.store(fov.to_bits(), Ordering::Relaxed);
+        SEQ.fetch_add(1, Ordering::Release);
+        ACTIVE.store(true, Ordering::Release);
+    }
+
+    pub fn set_inactive() {
+        ACTIVE.store(false, Ordering::Release);
+        unsafe { SMOOTH_INIT = false };
+    }
+
+    unsafe extern "win64" fn hook_cam_final_set(src_frame: usize) {
+        let base = GAME_BASE.load(Ordering::Relaxed);
+        if base == 0 {
+            return;
+        }
+        let final_frame = base + CV_FINAL_RVA;
+        let copy_fn: unsafe extern "win64" fn(usize, usize) =
+            core::mem::transmute(base + CV_COPY_RVA);
+        copy_fn(final_frame, src_frame);
+
+        if !ACTIVE.load(Ordering::Acquire) {
+            return;
+        }
+        // Seqlock read of published Studio Camera target pose.
+        let s0 = SEQ.load(Ordering::Acquire);
+        if (s0 & 1) != 0 {
+            return;
+        }
+        let wf = [
+            f32::from_bits(FROM_X.load(Ordering::Relaxed)),
+            f32::from_bits(FROM_Y.load(Ordering::Relaxed)),
+            f32::from_bits(FROM_Z.load(Ordering::Relaxed)),
+        ];
+        let wt = [
+            f32::from_bits(TGT_X.load(Ordering::Relaxed)),
+            f32::from_bits(TGT_Y.load(Ordering::Relaxed)),
+            f32::from_bits(TGT_Z.load(Ordering::Relaxed)),
+        ];
+        let wd = f32::from_bits(DIST_BITS.load(Ordering::Relaxed));
+        let fov = f32::from_bits(FOV_BITS.load(Ordering::Relaxed));
+        if SEQ.load(Ordering::Acquire) != s0 {
+            return;
+        }
+        if !(wf[0] + wf[1] + wf[2] + wt[0] + wt[1] + wt[2] + wd + fov).is_finite()
+            || wd <= 0.1
+            || !(5.0..=90.0).contains(&fov)
+        {
+            return;
+        }
+
+        // Per-display-frame exponential smoothing (60-240 Hz!) for zero micro-stutter.
+        let now_us = viper_rt::sys::now_us();
+        let prev_us = LAST_RENDER_US.swap(now_us, Ordering::Relaxed);
+        let gap_us = now_us.saturating_sub(prev_us);
+        let init = SMOOTH_INIT;
+        let jump_sq = if init {
+            let dx = wt[0] - SMOOTH_TGT[0];
+            let dy = wt[1] - SMOOTH_TGT[1];
+            let dz = wt[2] - SMOOTH_TGT[2];
+            dx * dx + dy * dy + dz * dz
+        } else {
+            f32::INFINITY
+        };
+        let snap = !init || gap_us > 400_000 || jump_sq > 1.5;
+        let dt = (gap_us as f32 * 1e-6).clamp(0.001, 0.05);
+        let a = if snap { 1.0 } else { exp_alpha(28.0, dt) };
+        for i in 0..3 {
+            SMOOTH_FROM[i] = if snap { wf[i] } else { SMOOTH_FROM[i] + (wf[i] - SMOOTH_FROM[i]) * a };
+            SMOOTH_TGT[i] = if snap { wt[i] } else { SMOOTH_TGT[i] + (wt[i] - SMOOTH_TGT[i]) * a };
+        }
+        SMOOTH_DIST = if snap { wd } else { SMOOTH_DIST + (wd - SMOOTH_DIST) * a };
+        SMOOTH_INIT = true;
+
+        let f_raw = [
+            SMOOTH_TGT[0] - SMOOTH_FROM[0],
+            SMOOTH_TGT[1] - SMOOTH_FROM[1],
+            SMOOTH_TGT[2] - SMOOTH_FROM[2],
+        ];
+        let fl = sqrt_f32(f_raw[0] * f_raw[0] + f_raw[1] * f_raw[1] + f_raw[2] * f_raw[2]);
+        if !(fl > 1e-4) {
+            return;
+        }
+        let fwd = [f_raw[0] / fl, f_raw[1] / fl, f_raw[2] / fl];
+        let mut right = [fwd[1], -fwd[0], 0.0];
+        let rl = sqrt_f32(right[0] * right[0] + right[1] * right[1]);
+        if !(rl > 1e-4) {
+            return;
+        }
+        right[0] /= rl;
+        right[1] /= rl;
+        let up = [
+            right[1] * fwd[2] - right[2] * fwd[1],
+            right[2] * fwd[0] - right[0] * fwd[2],
+            right[0] * fwd[1] - right[1] * fwd[0],
+        ];
+
+        let m = final_frame as *mut f32;
+        let w = (m.add(15) as *const u32).read_unaligned();
+        let ox = 32.0 * ((w & 0xFFFF) as i16 as f32);
+        let oy = 32.0 * ((w >> 16) as i16 as f32);
+        for i in 0..3 {
+            m.add(i).write_unaligned(right[i]);
+            m.add(4 + i).write_unaligned(fwd[i]);
+            m.add(8 + i).write_unaligned(up[i]);
+        }
+        m.add(12).write_unaligned(SMOOTH_FROM[0] - ox);
+        m.add(13).write_unaligned(SMOOTH_FROM[1] - oy);
+        m.add(14).write_unaligned(SMOOTH_FROM[2]);
+        m.add(20).write_unaligned(fov);
+        m.add(21).write_unaligned(0.05);
+
+        // Lock DOF focus plane cleanly onto the character & disable motion blur so close-up face
+        // sculpting is razor-sharp with zero camera focus hunting!
+        for i in 16..20 {
+            m.add(i).write_unaligned(0.5);
+        }
+        m.add(23).write_unaligned(1.0);
+        m.add(24).write_unaligned(1.5);
+        m.add(25).write_unaligned(1.0);
+        m.add(26).write_unaligned(90.0);
+        m.add(27).write_unaligned(1.0);
+        m.add(28).write_unaligned(3.5); // steady studio aperture
+        m.add(29).write_unaligned(SMOOTH_DIST.max(0.25)); // exact focus plane on subject
+        m.add(30).write_unaligned(1.0);
+        m.add(31).write_unaligned(100.0);
+        m.add(32).write_unaligned(300.0);
+        for i in 33..=40 {
+            m.add(i).write_unaligned(0.0);
+        }
+    }
+
+    pub fn install() {
+        let base = hooks::game_base();
+        let size = hooks::game_size();
+        if base == 0 || size == 0 {
+            return;
+        }
+        GAME_BASE.store(base, Ordering::Release);
+        let res = unsafe {
+            hooks::detour_prologue(
+                base,
+                size,
+                RVA_CAM_FINAL_SET,
+                PROLOGUE_CAM_FINAL_SET,
+                hook_cam_final_set as *const c_void,
+                None,
+            )
+        };
+        if res.is_ok() {
+            HOOK_INSTALLED.store(true, Ordering::Release);
+            viper::log!("camera: S_CAM_FINAL_SET (0x05DB2BD0) per-frame Studio Camera + DOF focus lock ready");
+        } else {
+            viper::log!("camera: S_CAM_FINAL_SET skipped cleanly ({res:?}); using script camera at display rate");
+        }
+    }
+
+    pub fn shutdown() {
+        set_inactive();
+        HOOK_INSTALLED.store(false, Ordering::Release);
+    }
+}
+
+#[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
+mod render_hook {
+    use super::*;
+    pub fn publish(_from: Vec3, _target: Vec3, _dist: f32, _fov: f32) {}
+    pub fn set_inactive() {}
+    pub fn install() {}
+    pub fn shutdown() {}
+}
+
+pub fn install() {
+    render_hook::install();
+}
+
+pub fn shutdown() {
+    render_hook::shutdown();
 }
 
 #[cfg(test)]
@@ -677,5 +1017,30 @@ mod tests {
         let (from_high, target_high) = camera_pose(pos, 0.0, [0.7, 1.5, 0.0]);
         assert!(target_high.z > target_front.z + 0.49);
         assert!(from_high.z > from_front.z + 0.49);
+    }
+
+    #[test]
+    fn exponential_damping_is_framerate_independent() {
+        // Two 16.67 ms steps (60 Hz) must match four 8.33 ms steps (120 Hz) and one 33.33 ms step (30 Hz)!
+        let step_n = |n: usize, total: f32| -> f32 {
+            let dt = total / n as f32;
+            let a = exp_alpha(DAMP_ORBIT_ZOOM, dt);
+            let mut v = 0.0f32;
+            for _ in 0..n {
+                v += (1.0 - v) * a;
+            }
+            v
+        };
+        let v30 = step_n(1, 1.0 / 30.0);
+        let v60 = step_n(2, 1.0 / 30.0);
+        let v120 = step_n(4, 1.0 / 30.0);
+        let v240 = step_n(8, 1.0 / 30.0);
+        assert!((v30 - v60).abs() < 1e-4, "30Hz={v30} vs 60Hz={v60}");
+        assert!((v60 - v120).abs() < 1e-4, "60Hz={v60} vs 120Hz={v120}");
+        assert!((v120 - v240).abs() < 1e-4, "120Hz={v120} vs 240Hz={v240}");
+        // Cubic stick curve preserves endpoints and softens light deflections.
+        assert!((cubic_stick(1.0) - 1.0).abs() < 1e-6);
+        assert!((cubic_stick(-1.0) + 1.0).abs() < 1e-6);
+        assert!(cubic_stick(0.5) < 0.35 && cubic_stick(0.5) > 0.20);
     }
 }

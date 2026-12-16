@@ -18,10 +18,12 @@ mod current;
 mod details;
 mod face_mesh;
 mod face_sculpt;
+mod fallback_guard;
 mod guard;
 mod hair_hit;
 mod height;
 mod holster;
+mod safe_mem;
 mod trace;
 mod custom;
 mod fast;
@@ -36,6 +38,8 @@ mod profile;
 mod screen;
 mod sets;
 mod sliders;
+mod studio_mouse;
+mod studio_ui;
 mod wardrobe_native;
 mod window;
 mod words;
@@ -49,7 +53,7 @@ use core::cell::RefCell;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use viper::appearance::{Item, Outfit};
-use viper::menu::{Event, Input, Menu, MenuHandler, Page, Row, RowKind};
+use viper::menu::{Event, Input, Menu, MenuHandler, Page, Row};
 use viper::{Args, Error, Flow, Game, Key, Mod, Model, Result, ScriptHandle};
 
 use profile::{PresetMode, ProfileStore, TargetCharacter};
@@ -58,6 +62,9 @@ use profile::{PresetMode, ProfileStore, TargetCharacter};
 viper::register!(register);
 
 fn register(m: &mut Mod) {
+    // Arm our zero-syscall leaf-asm VEH memory guard FIRST so every pointer walk in face_mesh,
+    // face_sculpt, hair_hit, and fallback_guard runs with zero ReadProcessMemory/VirtualQuery cost.
+    safe_mem::install();
     // Before any save is loaded: saves may name custom pieces.
     guard::start();
     // Native BBC Mods plugin host (`mods\bbc\*.dll`): loads real `bbc_mods.dll`, `vi_body.dll`,
@@ -113,6 +120,9 @@ fn register(m: &mut Mod) {
     wardrobe_native::install(sliders_store.native_wardrobe);
     height::install();
     hair_hit::install();
+    camera::install();
+    fallback_guard::install_detector();
+    studio_mouse::install();
     let wardrobe = Wardrobe {
         mine_only: m.setting_bool("only_my_character").unwrap_or(true),
         replace: m.setting_bool("replace_same_place").unwrap_or(true),
@@ -225,6 +235,13 @@ fn register(m: &mut Mod) {
             }
             Ok(Flow::Continue)
         });
+        let w_wd = w_pin.clone();
+        g.every(250, move |g| {
+            if let Ok(mut w) = w_wd.try_borrow_mut() {
+                w.fallback_watchdog_tick(g);
+            }
+            Ok(Flow::Continue)
+        });
         let w = w_pin.clone();
         g.every(1500, move |g| {
             if let Ok(mut w) = w.try_borrow_mut() {
@@ -241,6 +258,10 @@ fn register(m: &mut Mod) {
     let w = wardrobe.clone();
     m.on_unload(move |g| {
         let mut w = w.borrow_mut();
+        w.flush_sliders_now(g);
+        studio_mouse::shutdown();
+        camera::shutdown();
+        fallback_guard::shutdown_detector();
         face_mesh::shutdown();
         face_sculpt::shutdown();
         hair_hit::shutdown();
@@ -254,6 +275,7 @@ fn register(m: &mut Mod) {
         w.camera.off(g);
         w.show_originals(g);
         mesh::undo(&w.mesh);
+        safe_mem::uninstall();
         Ok(())
     });
     {
@@ -338,29 +360,64 @@ impl MenuHandler for SharedMenu {
 
     fn event(&mut self, g: &Game<'_>, menu: &mut Menu, event: Event) -> Result<()> {
         let mut w = self.0.borrow_mut();
-        let was_clothes = w.opened_on_phone && menu.page().is_some_and(|p| clothes_page(p.id, w.group));
-        let left_clothes = matches!(&event, Event::Left { page } if clothes_page(*page, w.group));
+        let was_studio = menu
+            .page()
+            .is_some_and(|p| studio_slider_page(p.id) || (w.opened_on_phone && clothes_page(p.id, w.group)));
+        let left_studio = matches!(
+            &event,
+            Event::Left { page } if studio_slider_page(*page) || (w.opened_on_phone && clothes_page(*page, w.group))
+        );
+        // Moving/selecting via controller/keyboard hides the floating mouse dot until mouse moves.
+        if matches!(&event, Event::Moved { .. } | Event::Side { .. }) {
+            studio_mouse::hide_cursor();
+        }
         let result = w.event(g, menu, event);
-        if w.opened_on_phone && w.shop.is_none() {
-            let mut shown = false;
-            if let Some(p) = menu.page_mut().filter(|p| clothes_page(p.id, w.group) && w.use_shop_screen()) {
-                w.screen.show(g, clothes_view(p));
-                if !w.screen.failed() {
+        if w.shop.is_some() {
+            studio_mouse::set_active(true);
+            return result;
+        }
+        let want_studio = menu.page().is_some_and(|p| {
+            w.use_shop_screen()
+                && (studio_slider_page(p.id) || (w.opened_on_phone && clothes_page(p.id, w.group)))
+        });
+        let mut shown = false;
+        if want_studio {
+            let pid = menu.page().map_or(0, |p| p.id);
+            let view = if studio_slider_page(pid) {
+                let Some(p) = menu.page() else { return result };
+                let (top, v) = w.studio_slider_view(g, p);
+                w.studio_top = top;
+                v
+            } else {
+                let Some(p) = menu.page() else { return result };
+                let (top, v) = clothes_view_with_top(p);
+                w.studio_top = top;
+                v
+            };
+            w.screen.show(g, view);
+            if !w.screen.failed() {
+                if let Some(p) = menu.page_mut() {
                     claim_clothes_page(p);
-                    if w.camera_on {
-                        let focus = if matches!(p.id, HEAD_SCALE_EDIT | FACE_SCULPT | FACE_SCULPT_CAT | FACE_SCULPT_EDIT) {
-                            camera::Focus(0.64, 0.95, false)
-                        } else {
-                            camera::WHOLE
-                        };
-                        w.camera.look(g, focus);
-                    }
-                    shown = true;
                 }
+                studio_mouse::set_active(true);
+                if w.camera_on {
+                    let focus = if matches!(pid, HEAD_SCALE_EDIT | FACE_SCULPT | FACE_SCULPT_CAT) {
+                        camera::Focus(0.64, 0.95, false)
+                    } else {
+                        camera::WHOLE
+                    };
+                    w.camera.look(g, focus);
+                }
+                shown = true;
             }
-            if !shown && (was_clothes || left_clothes) {
-                let returning_to_main = menu.page().is_some_and(|p| p.id == MAIN);
-                w.screen.hide(g);
+        }
+        if !shown && (was_studio || left_studio) {
+            let returning_to_main = menu.page().is_some_and(|p| p.id == MAIN);
+            w.screen.hide(g);
+            studio_mouse::set_active(false);
+            w.studio_drag.clear();
+            w.studio_scrub.reset();
+            if w.opened_on_phone {
                 w.camera.off(g);
                 if returning_to_main && height::is_cellphone_active() {
                     // Entering a `drawn_by_mod()` wardrobe page invokes `root.viper_hide`, which ends
@@ -381,17 +438,30 @@ impl MenuHandler for SharedMenu {
                 } else if let Some(p) = menu.page_mut().filter(|p| clothes_page(p.id, w.group)) {
                     restore_phone_page(p);
                 }
+            } else {
+                w.rest_camera(g);
+                if let Some(p) = menu.page_mut().filter(|p| studio_slider_page(p.id)) {
+                    restore_phone_page(p);
+                }
             }
         }
         result
     }
 
+    fn tick(&mut self, g: &Game<'_>, menu: &mut Menu) {
+        let mut w = self.0.borrow_mut();
+        w.flush_sliders_if_due(g);
+        w.tick_studio_interaction(g, menu);
+    }
+
     fn closed(&mut self, g: &Game<'_>) {
         let mut w = self.0.borrow_mut();
+        w.flush_sliders_now(g);
         w.menu_open = false;
-        if w.opened_on_phone {
-            w.screen.hide(g);
-        }
+        studio_mouse::set_active(false);
+        w.studio_drag.clear();
+        w.studio_scrub.reset();
+        w.screen.hide(g);
         w.opened_on_phone = false;
         w.leave_shop(g);
         w.camera.off(g);
@@ -561,6 +631,16 @@ fn title(t: &str) -> String {
     out
 }
 
+/// Pages rendered directly as interactive wide Studio Slider screens (`screen/Screen.hx`)
+/// with graphical slider bars (`kind = "s"`), 60 FPS mouse drag/wheel/right-click-reset, and
+/// progressive controller/keyboard scrubbing.
+fn studio_slider_page(id: u32) -> bool {
+    matches!(
+        id,
+        SLIDER_CAT | HEIGHT_EDIT | HEAD_SCALE_EDIT | JIGGLE_EDIT | ALIGN_EDIT | FACE_SCULPT_CAT
+    )
+}
+
 // Phone OS mirrors ordinary menu pages on the handset. Once the player enters Clothes or
 // Body editor from Phone OS, every clothing & body subpage stays on the wardrobe screen
 // (`drawn_by_mod`) so the legacy VIper overlay menu never pops up alongside or instead of it.
@@ -579,7 +659,6 @@ fn clothes_page(id: u32, group: Group) -> bool {
             | BODY_SLIDERS
             | SLIDER_PRESETS
             | SLIDER_CAT
-            | SLIDER_EDIT
             | MOVED_FROM_BODY
             | HEIGHT_EDIT
             | HEAD_SCALE_EDIT
@@ -587,7 +666,6 @@ fn clothes_page(id: u32, group: Group) -> bool {
             | ALIGN_EDIT
             | FACE_SCULPT
             | FACE_SCULPT_CAT
-            | FACE_SCULPT_EDIT
     ) || ((TREE..TREE_END).contains(&id)
         && matches!(
             group,
@@ -620,38 +698,26 @@ fn claim_clothes_page(p: &mut Page) {
     *p = page.drawn_by_mod();
 }
 
-fn clothes_view(p: &Page) -> screen::View {
-    let n = p.rows.len();
-    let at = p.selected();
-    let top = at.saturating_sub(screen::ROWS / 2).min(n.saturating_sub(screen::ROWS));
-    let clean = |s: &str| s.replace(['\t', '\n', '\r'], " ");
-    let rows = p.rows.iter().skip(top).take(screen::ROWS)
-        .map(|r| {
-            let detail = if !r.detail.is_empty() {
-                clean(&r.detail)
-            } else if let RowKind::Toggle(on) = r.kind {
-                if on { String::from("ON") } else { String::from("OFF") }
-            } else {
-                String::new()
-            };
-            format!("{}\t{detail}\t0", clean(&r.label))
-        })
-        .collect::<Vec<_>>();
+fn clothes_view_with_top(p: &Page) -> (usize, screen::View) {
     let hints = if p.search.is_some() {
         "Type to search  Enter/A select  B back"
     } else {
         "Enter/A select  B back"
     };
-    screen::View {
-        title: p.title.to_uppercase(),
-        search: p.search.clone().unwrap_or_default(),
-        counter: format!("{}/{n}", if n == 0 { 0 } else { at + 1 }),
-        rows: rows.join("\n"),
-        highlighted: if n == 0 { -1 } else { (at - top) as i32 },
-        about: p.rows.get(at).map_or_else(String::new, |r| r.description.clone()),
-        hints: hints.into(),
-        ..Default::default()
-    }
+    studio_ui::build_view(
+        &p.title,
+        "",
+        p.search.as_deref().unwrap_or(""),
+        &p.rows,
+        &[],
+        p.selected(),
+        hints,
+    )
+}
+
+#[cfg(test)]
+fn clothes_view(p: &Page) -> screen::View {
+    clothes_view_with_top(p).1
 }
 
 /// A page whose title fits.
@@ -1024,8 +1090,8 @@ struct Wardrobe {
     slider_cat: sliders::SliderCategory,
     /// Channel indices shown on the open `SLIDER_CAT` page.
     slider_channels: Vec<usize>,
-    /// Channel index currently open in `SLIDER_EDIT`.
-    slider_open_idx: usize,
+    /// Dirty timestamp (ms) for 500 ms debounced `body_sliders.txt` disk writes.
+    sliders_dirty_since: Option<u64>,
     /// One-shot log guard per protagonist slot (`[Jason, Lucia]`) once live sliders apply.
     slider_apply_logged: [bool; 2],
     /// Per-character memory of tiny unobtrusive anchor accessories (anti-outfit-reset guard).
@@ -1046,8 +1112,14 @@ struct Wardrobe {
     face_cat: face_sculpt::FaceCategory,
     /// Ordered channel indices currently shown inside `FACE_SCULPT_CAT`.
     face_channels: Vec<usize>,
-    /// Channel index currently open inside `FACE_SCULPT_EDIT`.
-    face_open_idx: usize,
+    /// Active mouse slider-drag session state for the wide Studio UI.
+    studio_drag: studio_ui::SliderDrag,
+    /// Smooth progressive controller/keyboard hold-to-scrub accelerator.
+    studio_scrub: studio_mouse::ScrubAccel,
+    /// Edge-detection state for `X` / `Del` / `R` reset-to-vanilla hotkey on slider rows.
+    studio_reset_was_down: bool,
+    /// Top row index currently scrolled to on the active Studio screen.
+    studio_top: usize,
     /// Last timestamp (ms) `FsXtra` companion/cutscene protagonist copies were scanned (500 ms interval).
     face_xtra_poll_ms: u64,
     /// Cached `(ped_addr, slot)` list of non-player protagonist copies for `FsXtra` cutscene persistence.
@@ -1102,6 +1174,11 @@ struct Wardrobe {
     /// Tracks native Safehouse Wardrobe transitions so `persist_tick` pauses inside the Wardrobe
     /// and resets `hair_guard` cleanly once the player exits.
     was_in_native_wardrobe: bool,
+    /// Fast `250 ms` reactive fallback-outfit & anchor watchdog (with 3-strike loop breaker).
+    fallback_watchdog: fallback_guard::FallbackWatchdog,
+    watchdog_was_in_transition: bool,
+    watchdog_last_ext_gen: u32,
+    watchdog_last_poll_ms: u64,
 }
 
 /// A section of the lists that is open in the menu.
@@ -1167,14 +1244,12 @@ const FAV_REMOVE: u32 = 23;
 const BODY_SLIDERS: u32 = 24;
 const SLIDER_PRESETS: u32 = 25;
 const SLIDER_CAT: u32 = 26;
-const SLIDER_EDIT: u32 = 27;
 const MOVED_FROM_BODY: u32 = 28;
 const HEIGHT_EDIT: u32 = 29;
 const HEAD_SCALE_EDIT: u32 = 30;
 const JIGGLE_EDIT: u32 = 31;
 const ALIGN_EDIT: u32 = 32;
 const FACE_SCULPT: u32 = 33;
-const FACE_SCULPT_EDIT: u32 = 34;
 const FACE_SCULPT_CAT: u32 = 35;
 const TREE_END: u32 = 120;
 
@@ -4586,15 +4661,15 @@ impl Wardrobe {
         cur_items: &[Item],
         target: &mut Vec<Item>,
     ) -> Option<Item> {
-        if !self.sliders.keep_anchor_accessory || self.pieces.is_empty() {
+        if !self.sliders.keep_anchor_accessory {
             return None;
         }
         let model = g.ped_from_handle(who).and_then(|p| p.model().ok()).map(|m| m.hash()).unwrap_or(0);
         // Only enforce anti-reset anchor on protagonist models (Jason / Lucia / redirected lead).
-        let is_lead = model != 0 && self.active_lead_slot(Model::from_hash(model)).is_some();
-        if !is_lead {
+        let Some(lead_slot) = (model != 0).then(|| self.active_lead_slot(Model::from_hash(model))).flatten() else {
             return None;
-        }
+        };
+        let is_male = lead_slot == 0;
         let before: &[Item] = self.before.iter().find(|b| b.0 == who).map_or(&[], |b| b.1.as_slice());
         let refused: &[Item] = self.refused.iter().find(|r| r.0 == who).map_or(&[], |r| r.1.as_slice());
         let bbc_safe = self.bbc_safe_anchor_mode();
@@ -4608,7 +4683,10 @@ impl Wardrobe {
             target,
             |h| self.piece_kind_of(h),
             |h| self.is_identity_hash(h),
-            |safe| self.catalog_anchor_fallback(model, safe, refused),
+            |safe| {
+                self.catalog_anchor_fallback(model, safe, refused)
+                    .or_else(|| anchor::resident_fallback_anchor(is_male, safe, refused))
+            },
             refused,
         )
     }
@@ -5052,6 +5130,17 @@ impl Wardrobe {
         if !self.preset_pins[slot].is_empty() && self.other == Some(who) {
             self.pin_paused_for[slot] = Some(who);
         }
+        let catalog_ready = !self.pieces.is_empty();
+        let mut wd = core::mem::take(&mut self.fallback_watchdog);
+        wd.record_valid_outfit(
+            slot,
+            model.hash(),
+            new_items,
+            catalog_ready,
+            |h| self.piece_kind_of(h),
+            |h| self.is_identity_hash(h),
+        );
+        self.fallback_watchdog = wd;
     }
 
     /// Locates a live ped for protagonist `slot` (`0 = Jason`, `1 = Lucia`).
@@ -5658,8 +5747,31 @@ impl Wardrobe {
         self.sync_shave_block();
     }
 
-    fn write_sliders(&self, g: &Game<'_>) {
+    fn write_sliders(&mut self, g: &Game<'_>) {
+        self.sliders_dirty_since = None;
         let _ = g.write_mod_file(sliders::FILE, self.sliders.format_text().as_bytes());
+    }
+
+    /// Marks `body_sliders.txt` dirty for a 500 ms debounced disk flush so continuous mouse/stick
+    /// slider scrubbing never blocks the game thread with synchronous disk writes.
+    fn mark_sliders_dirty(&mut self, g: &Game<'_>) {
+        self.sliders_dirty_since = Some(g.now_ms());
+    }
+
+    /// Flushes debounced slider writes once 500 ms have elapsed since the last edit.
+    fn flush_sliders_if_due(&mut self, g: &Game<'_>) {
+        if let Some(since) = self.sliders_dirty_since {
+            if g.now_ms().saturating_sub(since) >= 500 {
+                self.write_sliders(g);
+            }
+        }
+    }
+
+    /// Immediately flushes any pending debounced slider write (menu close / mod unload).
+    fn flush_sliders_now(&mut self, g: &Game<'_>) {
+        if self.sliders_dirty_since.is_some() {
+            self.write_sliders(g);
+        }
     }
 
     /// Resolves which protagonist slider slot (`0 = Jason`, `1 = Lucia`) is being edited.
@@ -5814,31 +5926,14 @@ impl Wardrobe {
                 let ch = &sliders::CHANNELS[idx];
                 let (lo, hi) = ch.range(uncapped);
                 let val = lead.get(ch.id).clamp(lo, hi);
-                Row::submenu(ch.label)
-                    .detail(format!("{val:+.2}"))
-                    .description(format!("Range {lo:+.1} to {hi:+.1}. Select to adjust live in real time."))
+                Row::action(ch.label)
+                    .detail(format!("< {val:+.2} >"))
+                    .description(format!(
+                        "Range {lo:+.1} to {hi:+.1}. Left/Right or drag bar to scrub; Shift/LT fine, Ctrl/RT fast, R-Click/X reset."
+                    ))
             })
             .collect();
         page(SLIDER_CAT, cat.label(), rows)
-    }
-
-    fn slider_edit_page(&self, g: &Game<'_>, idx: usize) -> Page {
-        let ch = &sliders::CHANNELS[idx];
-        let slot = self.slider_slot(g);
-        let (lo, hi) = ch.range(self.sliders.uncapped);
-        let val = self.sliders.leads[slot].get(ch.id).clamp(lo, hi);
-        let val_text = format!("{val:+.2}");
-        let range_desc = format!("Current: {val:+.2} (range {lo:+.1}..{hi:+.1}). Applies live at 60 FPS with zero outfit rebuild.");
-        let rows = alloc::vec![
-            Row::action("Increase +0.10").detail(val_text.clone()).description(range_desc.clone()),
-            Row::action("Decrease -0.10").detail(val_text.clone()).description(range_desc.clone()),
-            Row::action("Increase +0.05 (fine)").detail(val_text.clone()).description(range_desc.clone()),
-            Row::action("Decrease -0.05 (fine)").detail(val_text.clone()).description(range_desc.clone()),
-            Row::action("Increase +0.25 (fast)").detail(val_text.clone()).description(range_desc.clone()),
-            Row::action("Decrease -0.25 (fast)").detail(val_text.clone()).description(range_desc.clone()),
-            Row::action("Reset to 0.00").detail(val_text).description("Returns this single channel to vanilla stock (0.00)."),
-        ];
-        page(SLIDER_EDIT, ch.label, rows)
     }
 
     fn body_sliders_event(&mut self, g: &Game<'_>, menu: &mut Menu, row: usize) -> Result<()> {
@@ -5892,35 +5987,6 @@ impl Wardrobe {
         Ok(())
     }
 
-    fn slider_edit_event(&mut self, g: &Game<'_>, menu: &mut Menu, row: usize) {
-        let idx = self.slider_open_idx;
-        if idx >= sliders::CHANNELS.len() {
-            return;
-        }
-        let ch = &sliders::CHANNELS[idx];
-        let slot = self.slider_slot(g);
-        let (lo, hi) = ch.range(self.sliders.uncapped);
-        let cur = self.sliders.leads[slot].get(ch.id);
-        let next = match row {
-            0 => (cur + 0.10).clamp(lo, hi),
-            1 => (cur - 0.10).clamp(lo, hi),
-            2 => (cur + 0.05).clamp(lo, hi),
-            3 => (cur - 0.05).clamp(lo, hi),
-            4 => (cur + 0.25).clamp(lo, hi),
-            5 => (cur - 0.25).clamp(lo, hi),
-            _ => 0.0,
-        };
-        self.sliders.leads[slot].active_preset.clear();
-        self.sliders.leads[slot].set(ch.id, next);
-        self.sliders.sync_atomics();
-        self.write_sliders(g);
-        let _ = self.apply_sliders_now(g, slot);
-        let updated = self.slider_edit_page(g, idx);
-        if let Some(p) = menu.page_mut() {
-            p.set_rows(updated.rows);
-        }
-    }
-
     // --- Native Ped Height Scaling (0.50x-2.00x), Independent Head Scale (25%-300%) & Breast Jiggle (0%-250%) ---
 
     #[inline]
@@ -5972,15 +6038,15 @@ impl Wardrobe {
         };
         height::set_slot_jiggle_zones(slot, eff_zones);
         let any_jiggle_custom = eff_zones.iter().any(|&v| !height::is_vanilla_jiggle(v));
-        let all_vanilla = height::is_vanilla(m)
+        let scale_vanilla = height::is_vanilla(m)
             && height::is_vanilla_head(hm)
             && !any_jiggle_custom
-            && !face_sculpt::is_slot_active(slot)
             && !height::has_align_offset(slot)
             && height::get_auto_align_mm(slot) == [0, 0, 0];
-        if all_vanilla && !force_restore_vanilla {
+        if scale_vanilla && !force_restore_vanilla {
             return 0;
         }
+        let all_vanilla = scale_vanilla && !face_sculpt::is_slot_active(slot);
         let now_ms = g.now_ms();
         let apply_hits = height::apply_scale_hits(slot);
         let lead_model = if slot == 0 { LEAD_MAN } else { LEAD_WOMAN };
@@ -6096,26 +6162,31 @@ impl Wardrobe {
         if !self.sliders.loaded {
             return;
         }
+        self.flush_sliders_if_due(g);
         let s0 = self.effective_scales(0);
         let s1 = self.effective_scales(1);
-        let active0 = !height::is_vanilla(s0.0)
+        let jiggle0 = self.sliders.leads[0].has_custom_breast_jiggle() || !height::is_vanilla_jiggle(s0.2);
+        let jiggle1 = self.sliders.leads[1].has_custom_breast_jiggle() || !height::is_vanilla_jiggle(s1.2);
+        let scale_active0 = !height::is_vanilla(s0.0)
             || !height::is_vanilla_head(s0.1)
-            || !height::is_vanilla_jiggle(s0.2)
-            || face_sculpt::is_slot_active(0)
+            || jiggle0
             || height::has_align_offset(0)
             || height::get_auto_align_mm(0) != [0, 0, 0]
             || self.align_hud;
-        let active1 = !height::is_vanilla(s1.0)
+        let scale_active1 = !height::is_vanilla(s1.0)
             || !height::is_vanilla_head(s1.1)
-            || !height::is_vanilla_jiggle(s1.2)
-            || face_sculpt::is_slot_active(1)
+            || jiggle1
             || height::has_align_offset(1)
             || height::get_auto_align_mm(1) != [0, 0, 0]
             || self.align_hud;
-        if !active0 && !active1 {
+        let face_active0 = face_sculpt::is_slot_active(0);
+        let face_active1 = face_sculpt::is_slot_active(1);
+        let any_scale = scale_active0 || scale_active1;
+        let face_any = face_active0 || face_active1;
+        if !any_scale && !face_any {
             if self.hair_targets_armed {
                 self.hair_targets_armed = false;
-                hair_hit::publish_targets(&[]);
+                hair_hit::publish_targets(&[], g.now_ms());
             }
             if self.face_runtime_armed {
                 self.face_runtime_armed = false;
@@ -6137,7 +6208,16 @@ impl Wardrobe {
         if self.sliders.auto_align_intimacy && !height::auto_align_enabled() {
             height::set_auto_align_config(true, self.sliders.align_contact_mode);
         }
-        if now_ms.saturating_sub(self.bbc_log_poll_ms) >= 250 {
+        // Strictly gate intimacy log polling (up to 2 MB file read every 250 ms) to when height or
+        // alignment is actually non-vanilla — ZERO log polling when only Face Morphs are active!
+        let height_or_align_active = !height::is_vanilla(s0.0)
+            || !height::is_vanilla(s1.0)
+            || height::has_align_offset(0)
+            || height::has_align_offset(1)
+            || height::get_auto_align_mm(0) != [0, 0, 0]
+            || height::get_auto_align_mm(1) != [0, 0, 0]
+            || self.align_hud;
+        if height_or_align_active && now_ms.saturating_sub(self.bbc_log_poll_ms) >= 250 {
             self.bbc_log_poll_ms = now_ms;
             if let Some(tail) = height::poll_bbc_log_text(&mut self.bbc_log_stamp) {
                 self.bbc_anim_hints[0] = height::parse_bbc_log_tail(&tail, true);
@@ -6152,8 +6232,10 @@ impl Wardrobe {
         if !in_wardrobe_ui {
             self.wardrobe_open_pos = None;
         }
-        for (slot, active, (desired, head_m, jig_m)) in [(0usize, active0, s0), (1usize, active1, s1)]
-        {
+        for (slot, active, (desired, head_m, jig_m)) in [
+            (0usize, scale_active0, s0),
+            (1usize, scale_active1, s1),
+        ] {
             if !active {
                 continue;
             }
@@ -6425,12 +6507,17 @@ impl Wardrobe {
             let _ = self.apply_scales_now(g, slot, desired, head_m, jig_m, false);
         }
 
-        // Publish live scaled protagonist/companion targets to `hair_hit` (0.50x..=2.00x).
-        let mut hair_targets: Vec<(usize, f32)> = Vec::new();
-        for (slot, (desired, _, _)) in [(0usize, s0), (1usize, s1)] {
-            if height::is_vanilla(desired) || height::slot_yielding_active(slot) {
+        // Publish live scaled protagonist/companion targets to `hair_hit`: pass `desired` (relative
+        // to the character's stock authored bounds, NOT `nat * desired`!) plus `head_m` so head
+        // capsules scale cleanly by `desired * head_m` with zero double-shrinking at `< 1.0x`.
+        let mut hair_targets: Vec<(usize, f32, f32)> = Vec::new();
+        for (slot, (desired, head_m, _)) in [(0usize, s0), (1usize, s1)] {
+            let need_hair = !height::is_vanilla(desired) || !height::is_vanilla_head(head_m);
+            if !need_hair || height::slot_yielding_active(slot) {
                 continue;
             }
+            let body_s = height::clamp(desired);
+            let head_s = height::clamp_head(head_m);
             let lead_model = if slot == 0 { LEAD_MAN } else { LEAD_WOMAN };
             let target_model = self.lead_redirects[slot].unwrap_or(lead_model);
             if let Ok(me) = g.player() {
@@ -6438,10 +6525,8 @@ impl Wardrobe {
                     && me.model().ok().is_some_and(|md| md == lead_model || md == target_model)
                 {
                     let addr = me.entity().address();
-                    let nat = height::natural_scale_of(addr, Some(slot));
-                    let eff = (nat * height::clamp(desired)).clamp(height::MIN_SCALE, height::MAX_SCALE);
-                    if !hair_targets.iter().any(|&(p, _)| p == addr) {
-                        hair_targets.push((addr, eff));
+                    if !hair_targets.iter().any(|&(p, _, _)| p == addr) {
+                        hair_targets.push((addr, body_s, head_s));
                     }
                 }
             }
@@ -6451,37 +6536,33 @@ impl Wardrobe {
                 }
                 if ped.model().ok().is_some_and(|md| md == lead_model || md == target_model) {
                     let addr = ped.entity().address();
-                    if !hair_targets.iter().any(|&(p, _)| p == addr) {
-                        let nat = height::natural_scale_of(addr, Some(slot));
-                        let eff = (nat * height::clamp(desired)).clamp(height::MIN_SCALE, height::MAX_SCALE);
-                        hair_targets.push((addr, eff));
+                    if !hair_targets.iter().any(|&(p, _, _)| p == addr) {
+                        hair_targets.push((addr, body_s, head_s));
                     }
                 }
             }
         }
         if !hair_targets.is_empty() {
             self.hair_targets_armed = true;
-            hair_hit::publish_targets(&hair_targets);
+            hair_hit::publish_targets(&hair_targets, now_ms);
         } else if self.hair_targets_armed {
             self.hair_targets_armed = false;
-            hair_hit::publish_targets(&[]);
+            hair_hit::publish_targets(&[], now_ms);
         }
 
         // Drive 38-slider Face Sculptor runtime: 21 skinned face bones (+ 6 FsXtra companion /
         // cutscene protagonist copies scanned every 500 ms) + 17 LOD0 `0x4042` head-mesh sliders.
-        let face_any = face_sculpt::is_slot_active(0) || face_sculpt::is_slot_active(1);
         if face_any || self.face_runtime_armed {
             self.face_runtime_armed = face_any;
-            let (player_addr, player_slot) = match g.player() {
+            let (player_addr, player_model_hash, player_slot) = match g.player() {
                 Ok(me) if me.is_alive() => {
-                    let ps = me
-                        .model()
-                        .ok()
+                    let md = me.model().ok();
+                    let ps = md
                         .and_then(|m| self.active_lead_slot(m))
                         .unwrap_or_else(|| self.slider_slot(g));
-                    (me.entity().address(), ps)
+                    (me.entity().address(), md.map_or(0, |m| m.hash()), ps)
                 }
-                _ => (0, self.slider_slot(g)),
+                _ => (0, 0, self.slider_slot(g)),
             };
             if now_ms.saturating_sub(self.face_xtra_poll_ms) >= 500 {
                 self.face_xtra_poll_ms = now_ms;
@@ -6503,15 +6584,26 @@ impl Wardrobe {
             }
             face_sculpt::tick(player_addr, player_slot, &self.face_xtra_cache, now_ms);
             if player_addr != 0 && player_slot < 2 {
-                let mut other_peds: Vec<usize> = Vec::new();
-                for ped in g.peds() {
-                    if ped.is_alive() {
-                        let a = ped.entity().address();
-                        if a != 0 && a != player_addr {
-                            other_peds.push(a);
+                // Strictly filter `other_peds` to peds matching the player's exact model hash
+                // (0..1 ped instead of ~60 random world NPCs!) — eliminates the 160 ms stutter!
+                let mut candidates: Vec<(usize, u64)> = Vec::new();
+                if player_model_hash != 0 {
+                    for ped in g.peds() {
+                        if !ped.is_alive() {
+                            continue;
+                        }
+                        if let Ok(md) = ped.model() {
+                            if md.hash() == player_model_hash {
+                                candidates.push((ped.entity().address(), md.hash()));
+                            }
                         }
                     }
                 }
+                let other_peds = face_mesh::filter_same_model_peds(
+                    player_addr,
+                    player_model_hash,
+                    candidates,
+                );
                 let mesh_want = face_sculpt::snapshot_mesh_slot(player_slot);
                 face_mesh::tick(player_slot, player_addr, mesh_want, &other_peds, now_ms);
             }
@@ -6546,24 +6638,29 @@ impl Wardrobe {
         let cur = self.sliders.leads[slot].height();
         let val_text = height::format_scale(cur);
         let desc = format!(
-            "Current height for {who}: {val_text} (range 0.50x to 2.00x). Locked across CPed::SetMatrix, ApplyScale, and crSkeleton::m_Parent for zero frame flicker alongside CBBE / bbc-mods."
+            "Body Height Scale for {who}: {val_text} (range 0.50x to 2.00x). Left/Right or drag bar to scrub; Shift/LT fine, Ctrl/RT fast, R-Click/X reset."
         );
         let yield_lbl = if self.sliders.yield_scale_in_intimacy { "ON" } else { "OFF" };
+        let hair_mode_lbl = if self.sliders.hair_rigid_lbs {
+            "Rigid LBS"
+        } else {
+            "Live Physics"
+        };
         let mut rows = alloc::vec![
-            Row::action("Increase +0.05x").detail(val_text.clone()).description(desc.clone()),
-            Row::action("Decrease -0.05x").detail(val_text.clone()).description(desc.clone()),
-            Row::action("Increase +0.02x (fine)").detail(val_text.clone()).description(desc.clone()),
-            Row::action("Decrease -0.02x (fine)").detail(val_text.clone()).description(desc.clone()),
-            Row::action("Increase +0.25x (fast)").detail(val_text.clone()).description(desc.clone()),
-            Row::action("Decrease -0.25x (fast)").detail(val_text.clone()).description(desc.clone()),
+            Row::action("Body Height Scale")
+                .detail(format!("< {val_text} >"))
+                .description(desc),
+            Row::action("Reset scale during intimacy")
+                .detail(yield_lbl)
+                .description("ON: temporarily yields Height & Head Scale to 1.00x during bbc-mods / Hot-CofVIe intimacy scenes so attached props stay aligned. OFF: keeps your custom Body & Head Scale during intimacy."),
+            Row::action("Scaled Hair Mode")
+                .detail(hair_mode_lbl)
+                .description("Live Physics (default): keeps GPU strand hair physics ON while clearing the 1.0x body collider and scaling hair collision capsules at < 1.0x & > 1.0x. Rigid LBS: pins hair rigidly to the scaled skeleton."),
             Row::action("Restore Height to Vanilla (1.00x)")
                 .detail(if height::is_vanilla(cur) { String::from("Active") } else { val_text })
                 .description(format!(
                     "Resets {who}'s height back to exact vanilla natural scale (1.00x) and removes any saved height override."
                 )),
-            Row::action("Reset scale during intimacy")
-                .detail(yield_lbl)
-                .description("ON: temporarily yields Height & Head Scale to 1.00x during bbc-mods intimacy scenes so attached props stay aligned. OFF: keeps your custom Body & Head Scale even during intimacy scenes."),
         ];
         for &(val, label) in height::CLASSIC_PRESETS {
             let mut r = Row::action(label).description(format!("Set {who}'s height to {label}."));
@@ -6578,62 +6675,85 @@ impl Wardrobe {
     fn height_edit_event(&mut self, g: &Game<'_>, menu: &mut Menu, row: usize) {
         let slot = self.slider_slot(g);
         let who = if slot == 0 { "Jason" } else { "Lucia" };
-        if row == 7 {
-            let next_on = !self.sliders.yield_scale_in_intimacy;
-            self.sliders.yield_scale_in_intimacy = next_on;
-            self.sliders.sync_atomics();
-            if !next_on {
-                for sl in 0..2 {
-                    self.height_lock_guards[sl].reset();
-                    height::set_slot_yielding(sl, false);
-                }
-            }
-            self.write_sliders(g);
-            self.sync_native_wardrobe(g);
-            say(
-                g,
-                if next_on {
-                    "Reset scale during intimacy: ON (yields to 1.00x during intimacy)"
+        match row {
+            0 => {
+                // Pressing Enter/A directly on the slider row steps +0.05x (wraps at 2.00x -> 0.50x)
+                // for plain-menu / Phone OS parity; desktop & Studio screen scrub continuously!
+                let cur = self.sliders.leads[slot].height();
+                let next = if cur >= height::MAX_SCALE - 0.005 {
+                    height::MIN_SCALE
                 } else {
-                    "Reset scale during intimacy: OFF (keeps custom scale during intimacy)"
-                },
-            );
-            let updated = self.height_edit_page(g);
-            if let Some(p) = menu.page_mut() {
-                p.set_rows(updated.rows);
+                    height::step(cur, 0.05)
+                };
+                self.set_height_value(g, slot, next, false);
             }
-            return;
-        }
-        let cur = self.sliders.leads[slot].height();
-        let next = match row {
-            0 => height::step(cur, 0.05),
-            1 => height::step(cur, -0.05),
-            2 => height::step(cur, 0.02),
-            3 => height::step(cur, -0.02),
-            4 => height::step(cur, 0.25),
-            5 => height::step(cur, -0.25),
-            6 => height::VANILLA_SCALE,
-            r if r >= 8 && r - 8 < height::CLASSIC_PRESETS.len() => height::CLASSIC_PRESETS[r - 8].0,
+            1 => {
+                let next_on = !self.sliders.yield_scale_in_intimacy;
+                self.sliders.yield_scale_in_intimacy = next_on;
+                self.sliders.sync_atomics();
+                if !next_on {
+                    for sl in 0..2 {
+                        self.height_lock_guards[sl].reset();
+                        height::set_slot_yielding(sl, false);
+                    }
+                }
+                self.write_sliders(g);
+                self.sync_native_wardrobe(g);
+                say(
+                    g,
+                    if next_on {
+                        "Reset scale during intimacy: ON (yields to 1.00x during intimacy)"
+                    } else {
+                        "Reset scale during intimacy: OFF (keeps custom scale during intimacy)"
+                    },
+                );
+            }
+            2 => {
+                let next_rigid = !self.sliders.hair_rigid_lbs;
+                self.sliders.hair_rigid_lbs = next_rigid;
+                self.sliders.sync_atomics();
+                self.write_sliders(g);
+                say(
+                    g,
+                    if next_rigid {
+                        "Scaled Hair Mode: Rigid LBS (pins strand hair to scaled skeleton)"
+                    } else {
+                        "Scaled Hair Mode: Live Physics (GPU strand physics ON + scaled capsules)"
+                    },
+                );
+            }
+            3 => {
+                self.set_height_value(g, slot, height::VANILLA_SCALE, false);
+                say(g, &format!("Restored {who}'s height to Vanilla (1.00x)"));
+            }
+            r if r >= 4 && r - 4 < height::CLASSIC_PRESETS.len() => {
+                let next = height::CLASSIC_PRESETS[r - 4].0;
+                self.set_height_value(g, slot, next, false);
+                say(g, &format!("{who} height: {:.2}x", next));
+            }
             _ => return,
-        };
-        self.native_height_preview = None;
-        self.height_lock_guards[slot].reset();
-        height::set_slot_yielding(slot, false);
-        self.sliders.leads[slot].set_height(next);
-        self.write_sliders(g);
-        let (_, head_m, jig_m) = self.effective_scales(slot);
-        let _ = self.apply_scales_now(g, slot, next, head_m, jig_m, true);
-        if height::is_vanilla(next) {
-            if !self.sliders.leads[slot].has_any_scale_override() {
-                self.height_apply_logged[slot] = false;
-            }
-            say(g, &format!("Restored {who}'s height to Vanilla (1.00x)"));
-        } else {
-            say(g, &format!("{who} height: {:.2}x", next));
         }
         let updated = self.height_edit_page(g);
         if let Some(p) = menu.page_mut() {
             p.set_rows(updated.rows);
+        }
+    }
+
+    fn set_height_value(&mut self, g: &Game<'_>, slot: usize, next: f32, debounced: bool) {
+        let clamped = height::clamp(next);
+        self.native_height_preview = None;
+        self.height_lock_guards[slot].reset();
+        height::set_slot_yielding(slot, false);
+        self.sliders.leads[slot].set_height(clamped);
+        if debounced {
+            self.mark_sliders_dirty(g);
+        } else {
+            self.write_sliders(g);
+        }
+        let (_, head_m, jig_m) = self.effective_scales(slot);
+        let _ = self.apply_scales_now(g, slot, clamped, head_m, jig_m, true);
+        if height::is_vanilla(clamped) && !self.sliders.leads[slot].has_any_scale_override() {
+            self.height_apply_logged[slot] = false;
         }
     }
 
@@ -6643,15 +6763,12 @@ impl Wardrobe {
         let cur = self.sliders.leads[slot].head_scale();
         let val_text = height::format_head_scale(cur);
         let desc = format!(
-            "Current head size for {who}: {val_text} (range 25% Pinhead to 300% Donkey Kong Mode). Scales SKEL_Head and all face/eye/hair descendants cleanly after CBBE / vi_body."
+            "Head Size Scale for {who}: {val_text} (25% Pinhead to 300% Donkey Kong Mode). Left/Right or drag bar to scrub; Shift/LT fine, Ctrl/RT fast, R-Click/X reset."
         );
         let mut rows = alloc::vec![
-            Row::action("Increase +10%").detail(val_text.clone()).description(desc.clone()),
-            Row::action("Decrease -10%").detail(val_text.clone()).description(desc.clone()),
-            Row::action("Increase +5% (fine)").detail(val_text.clone()).description(desc.clone()),
-            Row::action("Decrease -5% (fine)").detail(val_text.clone()).description(desc.clone()),
-            Row::action("Increase +25% (fast)").detail(val_text.clone()).description(desc.clone()),
-            Row::action("Decrease -25% (fast)").detail(val_text.clone()).description(desc.clone()),
+            Row::action("Head Size Scale")
+                .detail(format!("< {val_text} >"))
+                .description(desc),
             Row::action("Restore Head Size to Vanilla (100%)")
                 .detail(if height::is_vanilla_head(cur) { String::from("Active") } else { val_text })
                 .description(format!(
@@ -6671,27 +6788,21 @@ impl Wardrobe {
     fn head_scale_edit_event(&mut self, g: &Game<'_>, menu: &mut Menu, row: usize) {
         let slot = self.slider_slot(g);
         let who = if slot == 0 { "Jason" } else { "Lucia" };
-        let cur = self.sliders.leads[slot].head_scale();
         let next = match row {
-            0 => height::step_head(cur, 0.10),
-            1 => height::step_head(cur, -0.10),
-            2 => height::step_head(cur, 0.05),
-            3 => height::step_head(cur, -0.05),
-            4 => height::step_head(cur, 0.25),
-            5 => height::step_head(cur, -0.25),
-            6 => height::VANILLA_SCALE,
-            r if r >= 7 && r - 7 < height::HEAD_CLASSIC_PRESETS.len() => height::HEAD_CLASSIC_PRESETS[r - 7].0,
+            0 => {
+                let cur = self.sliders.leads[slot].head_scale();
+                if cur >= height::MAX_HEAD_SCALE - 0.005 {
+                    height::MIN_HEAD_SCALE
+                } else {
+                    height::step_head(cur, 0.10)
+                }
+            }
+            1 => height::VANILLA_SCALE,
+            r if r >= 2 && r - 2 < height::HEAD_CLASSIC_PRESETS.len() => height::HEAD_CLASSIC_PRESETS[r - 2].0,
             _ => return,
         };
-        self.native_head_preview = None;
-        self.sliders.leads[slot].set_head_scale(next);
-        self.write_sliders(g);
-        let (body_m, _, jig_m) = self.effective_scales(slot);
-        let _ = self.apply_scales_now(g, slot, body_m, next, jig_m, true);
+        self.set_head_scale_value(g, slot, next, false);
         if height::is_vanilla_head(next) {
-            if !self.sliders.leads[slot].has_any_scale_override() {
-                self.height_apply_logged[slot] = false;
-            }
             say(g, &format!("Restored {who}'s head size to Vanilla (100%)"));
         } else {
             say(g, &format!("{who} head size: {}%", height::head_to_x100(next)));
@@ -6702,6 +6813,22 @@ impl Wardrobe {
         }
     }
 
+    fn set_head_scale_value(&mut self, g: &Game<'_>, slot: usize, next: f32, debounced: bool) {
+        let clamped = height::clamp_head(next);
+        self.native_head_preview = None;
+        self.sliders.leads[slot].set_head_scale(clamped);
+        if debounced {
+            self.mark_sliders_dirty(g);
+        } else {
+            self.write_sliders(g);
+        }
+        let (body_m, _, jig_m) = self.effective_scales(slot);
+        let _ = self.apply_scales_now(g, slot, body_m, clamped, jig_m, true);
+        if height::is_vanilla_head(clamped) && !self.sliders.leads[slot].has_any_scale_override() {
+            self.height_apply_logged[slot] = false;
+        }
+    }
+
     fn jiggle_edit_page(&self, g: &Game<'_>) -> Page {
         let slot = self.slider_slot(g);
         let who = if slot == 0 { "Jason" } else { "Lucia" };
@@ -6709,34 +6836,34 @@ impl Wardrobe {
         let cur = lead.breast_jiggle();
         let mirror = lead.jiggle_mirror_all;
         let val_text = height::format_jiggle_scale(cur);
-        let desc = format!(
-            "Current jiggle physics for {who}: {val_text} (range 0% Off to 250% Maximum; 100% = Vanilla). Mirrors across ALL 5 jiggle zones (Breasts, Butt/Glutes, Thighs, Belly/Stomach, Male Genitals — 23 bones) when Mirror All Parts is On, or tune each part individually (100% CBBE / vi_body compatible)."
-        );
         let mut rows = alloc::vec![
             Row::action("Mirror to All Jiggle Parts")
-                .detail(if mirror { "On (All 5 Parts)" } else { "Off (Per-Part)" })
+                .detail(if mirror { "ON" } else { "OFF" })
                 .description(String::from(
-                    "On: Master Jiggle mirrors identically to Breasts, Butt/Glutes, Thighs, Belly/Stomach & Male Genitals. Off: customize each jiggle part individually below.",
+                    "ON: Master Jiggle mirrors identically across all 5 zones (Breasts, Butt/Glutes, Thighs, Belly/Stomach, Male Genitals — 23 bones). OFF: tune each part independently below.",
                 )),
-            Row::action("Master Jiggle +25%").detail(val_text.clone()).description(desc.clone()),
-            Row::action("Master Jiggle -25%").detail(val_text.clone()).description(desc.clone()),
+            Row::action("Master / Breasts Jiggle")
+                .detail(format!("< {val_text} >"))
+                .description(format!(
+                    "Master / Breasts jiggle physics for {who} (0% Off to 250% Maximum; 100% = Vanilla). Left/Right or drag bar to scrub; R-Click/X reset."
+                )),
+            Row::action("Butt / Glutes Jiggle")
+                .detail(format!("< {} >", height::format_jiggle_scale(lead.jiggle_zone(height::JiggleZone::Butt))))
+                .description(String::from("Butt / Glutes jiggle physics (0%..250%; detaches from Mirror All when edited).")),
+            Row::action("Thighs Jiggle")
+                .detail(format!("< {} >", height::format_jiggle_scale(lead.jiggle_zone(height::JiggleZone::Thighs))))
+                .description(String::from("Thighs jiggle physics (0%..250%; detaches from Mirror All when edited).")),
+            Row::action("Belly / Stomach Jiggle")
+                .detail(format!("< {} >", height::format_jiggle_scale(lead.jiggle_zone(height::JiggleZone::Belly))))
+                .description(String::from("Belly / Stomach jiggle physics (0%..250%; detaches from Mirror All when edited).")),
+            Row::action("Male Genitals Jiggle")
+                .detail(format!("< {} >", height::format_jiggle_scale(lead.jiggle_zone(height::JiggleZone::Genitals))))
+                .description(String::from("Male Genitals jiggle physics (0%..250%; detaches from Mirror All when edited).")),
             Row::action("Restore All Jiggle to Vanilla (100%)")
                 .detail(if !lead.has_custom_breast_jiggle() { String::from("Active") } else { val_text })
                 .description(format!(
                     "Resets all 5 jiggle zones on {who} back to Vanilla (100%)."
                 )),
-            Row::action("Butt / Glutes Jiggle (cycle +25%)")
-                .detail(height::format_jiggle_scale(lead.jiggle_zone(height::JiggleZone::Butt)))
-                .description(String::from("Cycle Butt / Glutes jiggle physics (0%..250%; detaches from Mirror All).")),
-            Row::action("Thighs Jiggle (cycle +25%)")
-                .detail(height::format_jiggle_scale(lead.jiggle_zone(height::JiggleZone::Thighs)))
-                .description(String::from("Cycle Thighs jiggle physics (0%..250%; detaches from Mirror All).")),
-            Row::action("Belly / Stomach Jiggle (cycle +25%)")
-                .detail(height::format_jiggle_scale(lead.jiggle_zone(height::JiggleZone::Belly)))
-                .description(String::from("Cycle Belly / Stomach jiggle physics (0%..250%; detaches from Mirror All).")),
-            Row::action("Genitals Jiggle (Male, cycle +25%)")
-                .detail(height::format_jiggle_scale(lead.jiggle_zone(height::JiggleZone::Genitals)))
-                .description(String::from("Cycle Male Genitals jiggle physics (0%..250%; detaches from Mirror All).")),
         ];
         for &(x100, label) in height::JIGGLE_PRESETS.iter().skip(1) {
             let val = height::jiggle_from_x100(x100);
@@ -6752,7 +6879,6 @@ impl Wardrobe {
     fn jiggle_edit_event(&mut self, g: &Game<'_>, menu: &mut Menu, row: usize) {
         let slot = self.slider_slot(g);
         let who = if slot == 0 { "Jason" } else { "Lucia" };
-        let cur = self.sliders.leads[slot].breast_jiggle();
         let cycle_zone = |cur_z: f32| -> f32 {
             let x = height::jiggle_to_x100(cur_z);
             let next_x = if x >= 250 { 0 } else { x + 25 };
@@ -6775,62 +6901,36 @@ impl Wardrobe {
                     },
                 );
             }
-            1 | 2 | 3 => {
-                let next = match row {
-                    1 => height::step_jiggle(cur, 0.25),
-                    2 => height::step_jiggle(cur, -0.25),
-                    _ => height::VANILLA_SCALE,
-                };
-                self.native_jiggle_preview = None;
-                if row == 3 {
-                    self.sliders.leads[slot].reset_breast_jiggle();
-                } else {
-                    self.sliders.leads[slot].set_breast_jiggle(next);
-                }
-                self.sliders.sync_atomics();
-                self.write_sliders(g);
-                let (body_m, head_m, _) = self.effective_scales(slot);
-                let _ = self.apply_scales_now(g, slot, body_m, head_m, next, true);
-                if height::is_vanilla_jiggle(next) {
-                    if !self.sliders.leads[slot].has_any_scale_override() {
-                        self.height_apply_logged[slot] = false;
-                    }
-                    say(g, &format!("Restored {who}'s jiggle to Vanilla (100%)"));
-                } else {
-                    say(g, &format!("{who} jiggle: {}%", height::jiggle_to_x100(next)));
-                }
+            1 => {
+                let cur = self.sliders.leads[slot].breast_jiggle();
+                let next = cycle_zone(cur);
+                self.set_jiggle_zone_value(g, slot, None, next, false);
             }
-            4..=7 => {
+            2..=5 => {
                 let zone = match row {
-                    4 => height::JiggleZone::Butt,
-                    5 => height::JiggleZone::Thighs,
-                    6 => height::JiggleZone::Belly,
+                    2 => height::JiggleZone::Butt,
+                    3 => height::JiggleZone::Thighs,
+                    4 => height::JiggleZone::Belly,
                     _ => height::JiggleZone::Genitals,
                 };
-                let cur_z = self.sliders.leads[slot].jiggle_zone(zone);
-                let next_z = cycle_zone(cur_z);
-                self.sliders.leads[slot].set_jiggle_zone(zone, next_z);
-                self.sliders.sync_atomics();
-                self.write_sliders(g);
-                let (body_m, head_m, jig_m) = self.effective_scales(slot);
-                let _ = self.apply_scales_now(g, slot, body_m, head_m, jig_m, true);
-                say(
-                    g,
-                    &format!(
-                        "{who} {} jiggle: {}",
-                        zone.label(),
-                        height::format_jiggle_scale(next_z)
-                    ),
-                );
+                let next_z = cycle_zone(self.sliders.leads[slot].jiggle_zone(zone));
+                self.set_jiggle_zone_value(g, slot, Some(zone), next_z, false);
             }
-            r if r >= 8 && r - 7 < height::JIGGLE_PRESETS.len() => {
-                let next = height::jiggle_from_x100(height::JIGGLE_PRESETS[r - 7].0);
+            6 => {
                 self.native_jiggle_preview = None;
-                self.sliders.leads[slot].set_breast_jiggle(next);
+                self.sliders.leads[slot].reset_breast_jiggle();
                 self.sliders.sync_atomics();
                 self.write_sliders(g);
                 let (body_m, head_m, _) = self.effective_scales(slot);
-                let _ = self.apply_scales_now(g, slot, body_m, head_m, next, true);
+                let _ = self.apply_scales_now(g, slot, body_m, head_m, height::VANILLA_SCALE, true);
+                if !self.sliders.leads[slot].has_any_scale_override() {
+                    self.height_apply_logged[slot] = false;
+                }
+                say(g, &format!("Restored {who}'s jiggle to Vanilla (100%)"));
+            }
+            r if r >= 7 && r - 6 < height::JIGGLE_PRESETS.len() => {
+                let next = height::jiggle_from_x100(height::JIGGLE_PRESETS[r - 6].0);
+                self.set_jiggle_zone_value(g, slot, None, next, false);
                 say(g, &format!("{who} jiggle: {}%", height::jiggle_to_x100(next)));
             }
             _ => return,
@@ -6839,6 +6939,30 @@ impl Wardrobe {
         if let Some(p) = menu.page_mut() {
             p.set_rows(updated.rows);
         }
+    }
+
+    fn set_jiggle_zone_value(
+        &mut self,
+        g: &Game<'_>,
+        slot: usize,
+        zone: Option<height::JiggleZone>,
+        next: f32,
+        debounced: bool,
+    ) {
+        let clamped = height::clamp_jiggle(next);
+        self.native_jiggle_preview = None;
+        match zone {
+            None => self.sliders.leads[slot].set_breast_jiggle(clamped),
+            Some(z) => self.sliders.leads[slot].set_jiggle_zone(z, clamped),
+        }
+        self.sliders.sync_atomics();
+        if debounced {
+            self.mark_sliders_dirty(g);
+        } else {
+            self.write_sliders(g);
+        }
+        let (body_m, head_m, jig_m) = self.effective_scales(slot);
+        let _ = self.apply_scales_now(g, slot, body_m, head_m, jig_m, true);
     }
 
     fn nudge_scene_align(&mut self, g: &Game<'_>, axis: usize, delta_mm: i32) {
@@ -6853,6 +6977,17 @@ impl Wardrobe {
         let (body_m, head_m, jig_m) = self.effective_scales(slot);
         let _ = self.apply_scales_now(g, slot, body_m, head_m, jig_m, true);
         say(g, &format!("{who} alignment: {}", height::format_align_cm(mm)));
+    }
+
+    fn set_scene_align_axis(&mut self, g: &Game<'_>, slot: usize, axis: usize, value_mm: i32) {
+        let mm = height::set_align_axis_mm(slot, axis, value_mm);
+        if mm == [0, 0, 0] {
+            self.align_anchor_pos[slot] = None;
+        } else if let Ok(p) = g.player().and_then(|me| me.position()) {
+            self.align_anchor_pos[slot] = Some([p.x, p.y, p.z]);
+        }
+        let (body_m, head_m, jig_m) = self.effective_scales(slot);
+        let _ = self.apply_scales_now(g, slot, body_m, head_m, jig_m, true);
     }
 
     fn reset_scene_align(&mut self, g: &Game<'_>) {
@@ -6943,72 +7078,16 @@ impl Wardrobe {
             .map(|&idx| {
                 let ch = &face_sculpt::CHANNELS[idx];
                 let val = face.get(idx);
-                Row::submenu(ch.label)
-                    .detail(ch.format_value(val))
-                    .description(format!("{} (range {}).", ch.description, ch.format_range()))
+                Row::action(ch.label)
+                    .detail(format!("< {} >", ch.format_value(val)))
+                    .description(format!(
+                        "{} (range {}). Left/Right or drag bar to scrub; Shift/LT fine, Ctrl/RT fast, R-Click/X reset.",
+                        ch.description,
+                        ch.format_range()
+                    ))
             })
             .collect();
         page(FACE_SCULPT_CAT, &format!("{}: {who}", self.face_cat.label()), rows)
-    }
-
-    fn face_sculpt_edit_page(&self, g: &Game<'_>, idx: usize) -> Page {
-        let slot = self.slider_slot(g);
-        let who = if slot == 0 { "Jason" } else { "Lucia" };
-        let ch = &face_sculpt::CHANNELS[idx];
-        let val = self.sliders.leads[slot].face.get(idx);
-        let val_txt = ch.format_value(val);
-        let (std_s, fast_s, fine_s) = ch.step_sizes();
-        let fmt_step = |s: f32| -> String {
-            if ch.kind.is_percent() {
-                format!("{:.0}%", s * 100.0)
-            } else {
-                format!("{:.1} mm", s * 1000.0)
-            }
-        };
-        let desc = format!("{} (range {}, 0 = Vanilla). {}", ch.description, ch.format_range(), who);
-        let rows = alloc::vec![
-            Row::action(format!("Increase +{}", fmt_step(std_s))).detail(val_txt.clone()).description(desc.clone()),
-            Row::action(format!("Decrease -{}", fmt_step(std_s))).detail(val_txt.clone()).description(desc.clone()),
-            Row::action(format!("Increase +{} (fast)", fmt_step(fast_s))).detail(val_txt.clone()).description(desc.clone()),
-            Row::action(format!("Decrease -{} (fast)", fmt_step(fast_s))).detail(val_txt.clone()).description(desc.clone()),
-            Row::action(format!("Increase +{} (fine)", fmt_step(fine_s))).detail(val_txt.clone()).description(desc.clone()),
-            Row::action(format!("Decrease -{} (fine)", fmt_step(fine_s))).detail(val_txt.clone()).description(desc.clone()),
-            Row::action("Reset to Vanilla")
-                .detail(if val.abs() < 1e-5 { String::from("Active") } else { val_txt })
-                .description(format!("Resets {} back to Vanilla for {who}.", ch.label)),
-        ];
-        page(FACE_SCULPT_EDIT, ch.label, rows)
-    }
-
-    fn face_sculpt_edit_event(&mut self, g: &Game<'_>, menu: &mut Menu, row: usize) {
-        let idx = self.face_open_idx;
-        if idx >= face_sculpt::NUM_FACE_CHANNELS {
-            return;
-        }
-        let ch = &face_sculpt::CHANNELS[idx];
-        let (std_s, fast_s, fine_s) = ch.step_sizes();
-        let slot = self.slider_slot(g);
-        let cur = self.sliders.leads[slot].face.get(idx);
-        let next = match row {
-            0 => face_sculpt::step_channel(idx, cur, std_s),
-            1 => face_sculpt::step_channel(idx, cur, -std_s),
-            2 => face_sculpt::step_channel(idx, cur, fast_s),
-            3 => face_sculpt::step_channel(idx, cur, -fast_s),
-            4 => face_sculpt::step_channel(idx, cur, fine_s),
-            5 => face_sculpt::step_channel(idx, cur, -fine_s),
-            6 => 0.0,
-            _ => return,
-        };
-        self.native_face_preview = None;
-        self.sliders.leads[slot].face.set(idx, next);
-        self.sliders.sync_atomics();
-        self.write_sliders(g);
-        let (h, head, jig) = self.effective_scales(slot);
-        let _ = self.apply_scales_now(g, slot, h, head, jig, true);
-        let updated = self.face_sculpt_edit_page(g, idx);
-        if let Some(p) = menu.page_mut() {
-            p.set_rows(updated.rows);
-        }
     }
 
     fn align_edit_page(&self, g: &Game<'_>) -> Page {
@@ -7018,14 +7097,14 @@ impl Wardrobe {
         let auto_mm = height::get_auto_align_mm(slot);
         let txt = height::format_align_cm(mm);
         let auto_on = self.sliders.auto_align_intimacy;
-        let auto_detail = if !auto_on {
-            String::from("OFF")
+        let auto_status = if !auto_on {
+            String::from("Disabled")
         } else if height::slot_yielding_active(slot) {
-            String::from("ON (Yielding to 1.00x)")
+            String::from("Yielding to 1.00x")
         } else {
             let contact = height::active_auto_contact(slot);
             if contact == height::ActiveContact::None {
-                String::from("ON (Standby)")
+                String::from("Standby")
             } else {
                 format!("{} ({})", contact.label(), height::format_align_cm(auto_mm))
             }
@@ -7033,33 +7112,32 @@ impl Wardrobe {
         let mode_lbl = self.sliders.align_contact_mode.label();
         let auto_reset_lbl = if self.sliders.auto_reset_align_on_exit { "ON" } else { "OFF" };
         let hud_lbl = if self.align_hud { "ON" } else { "OFF" };
-        let desc = format!(
-            "Manual fine-tune for {who}: {txt} (range +/-150 cm Z, +/-100 cm X/Y; stacks additively with Auto-align up to +/-{} cm!). Bindable via VIper Launcher -> Appearance Menu -> Hotkeys.",
-            height::AUTO_ALIGN_MAX_MM / 10
-        );
+        let fmt_cm = |v_mm: i32| format!("{:+.1} cm", v_mm as f32 * 0.1);
         let rows = alloc::vec![
             Row::action("Auto-align scaled peds in intimacy")
-                .detail(auto_detail)
-                .description("ON: detects live Pelvis<->Pelvis, Oral (Head<->Pelvis), and Hand<->Pelvis contact in vanilla space and smoothly aligns scaled characters (up to +/-120 cm). Stacks with manual X/Y/Z fine-tune below!"),
+                .detail(if auto_on { "ON" } else { "OFF" })
+                .description(format!(
+                    "Status: {auto_status}. Detects live Pelvis<->Pelvis, Oral (Head<->Pelvis), and Hand<->Pelvis contact in vanilla space and smoothly aligns scaled characters (up to +/-{} cm).",
+                    height::AUTO_ALIGN_MAX_MM / 10
+                )),
             Row::action("Auto-align contact mode")
                 .detail(mode_lbl)
                 .description("Cycles contact anchor detection: Auto (Pelvis / Oral / Hand), Pelvis<->Pelvis, Oral (Mouth<->Pelvis), or Hand<->Pelvis."),
             Row::action("Auto-reset manual alignment on scene end")
                 .detail(auto_reset_lbl)
-                .description("ON (default): automatically clears manual X/Y/Z alignment back to 0 cm when walking > 1.25 m away after a scene, entering a vehicle, or opening the Wardrobe so you never stay stuck clipping into the ground."),
+                .description("ON (default): automatically clears manual X/Y/Z alignment back to 0 cm when walking > 1.25 m away after a scene, entering a vehicle, or opening the Wardrobe."),
             Row::action("Targeting & diagnostic HUD")
                 .detail(hud_lbl)
-                .description("Shows a live on-screen readout of active auto-align target, partner distance, bone gap (dx/dy/dz mm), applied auto-align offset vs max limit (with [CLAMPED!] indicator), and manual offset."),
-            Row::action("Height Up +2 cm (Z+)").detail(txt.clone()).description(desc.clone()),
-            Row::action("Height Down -2 cm (Z-)").detail(txt.clone()).description(desc.clone()),
-            Row::action("Height Up +5 cm (fast)").detail(txt.clone()).description(desc.clone()),
-            Row::action("Height Down -5 cm (fast)").detail(txt.clone()).description(desc.clone()),
-            Row::action("Height Up +15 cm (large)").detail(txt.clone()).description(desc.clone()),
-            Row::action("Height Down -15 cm (large)").detail(txt.clone()).description(desc.clone()),
-            Row::action("Forward +2 cm (Y+)").detail(txt.clone()).description(desc.clone()),
-            Row::action("Back -2 cm (Y-)").detail(txt.clone()).description(desc.clone()),
-            Row::action("Right +2 cm (X+)").detail(txt.clone()).description(desc.clone()),
-            Row::action("Left -2 cm (X-)").detail(txt.clone()).description(desc.clone()),
+                .description("Shows a live on-screen readout of active auto-align target, partner distance, bone gap (dx/dy/dz mm), applied auto-align offset vs max limit, and manual offset."),
+            Row::action("Height Offset (Z)")
+                .detail(format!("< {} >", fmt_cm(mm[2])))
+                .description(format!("Manual vertical offset for {who} (-150 cm to +150 cm). Stacks additively with Auto-align.")),
+            Row::action("Forward / Back Offset (Y)")
+                .detail(format!("< {} >", fmt_cm(mm[1])))
+                .description(format!("Manual forward/back offset for {who} (-100 cm to +100 cm). Stacks additively with Auto-align.")),
+            Row::action("Left / Right Offset (X)")
+                .detail(format!("< {} >", fmt_cm(mm[0])))
+                .description(format!("Manual left/right offset for {who} (-100 cm to +100 cm). Stacks additively with Auto-align.")),
             Row::action("Reset Manual Alignment to 0 cm")
                 .detail(if mm == [0, 0, 0] { String::from("Active") } else { txt })
                 .description(format!("Clears all manual X/Y/Z alignment offsets for {who}.")),
@@ -7073,17 +7151,6 @@ impl Wardrobe {
                 self.sliders.auto_align_intimacy = !self.sliders.auto_align_intimacy;
                 self.sliders.sync_atomics();
                 self.write_sliders(g);
-                let slot = self.slider_slot(g);
-                let desired = self.effective_scales(slot).0;
-                viper::log!(
-                    "height: auto_align diag (enabled={}, yield_in_intimacy={}, mode={}, slot={}, scale={desired:.2}x, in_wardrobe_flag={}, shop_menu_ui={})",
-                    self.sliders.auto_align_intimacy,
-                    self.sliders.yield_scale_in_intimacy,
-                    self.sliders.align_contact_mode.label(),
-                    slot,
-                    wardrobe_native::is_in_wardrobe(),
-                    height::is_shop_menu_active(),
-                );
                 say(
                     g,
                     if self.sliders.auto_align_intimacy {
@@ -7097,17 +7164,6 @@ impl Wardrobe {
                 self.sliders.align_contact_mode = self.sliders.align_contact_mode.next();
                 self.sliders.sync_atomics();
                 self.write_sliders(g);
-                let slot = self.slider_slot(g);
-                let desired = self.effective_scales(slot).0;
-                viper::log!(
-                    "height: auto_align diag (enabled={}, yield_in_intimacy={}, mode={}, slot={}, scale={desired:.2}x, in_wardrobe_flag={}, shop_menu_ui={})",
-                    self.sliders.auto_align_intimacy,
-                    self.sliders.yield_scale_in_intimacy,
-                    self.sliders.align_contact_mode.label(),
-                    slot,
-                    wardrobe_native::is_in_wardrobe(),
-                    height::is_shop_menu_active(),
-                );
                 say(g, &format!("Auto-align contact mode: {}", self.sliders.align_contact_mode.label()));
             }
             2 => {
@@ -7135,21 +7191,495 @@ impl Wardrobe {
                 );
             }
             4 => self.nudge_scene_align(g, 2, 20),
-            5 => self.nudge_scene_align(g, 2, -20),
-            6 => self.nudge_scene_align(g, 2, 50),
-            7 => self.nudge_scene_align(g, 2, -50),
-            8 => self.nudge_scene_align(g, 2, 150),
-            9 => self.nudge_scene_align(g, 2, -150),
-            10 => self.nudge_scene_align(g, 1, 20),
-            11 => self.nudge_scene_align(g, 1, -20),
-            12 => self.nudge_scene_align(g, 0, 20),
-            13 => self.nudge_scene_align(g, 0, -20),
-            14 => self.reset_scene_align(g),
+            5 => self.nudge_scene_align(g, 1, 20),
+            6 => self.nudge_scene_align(g, 0, 20),
+            7 => self.reset_scene_align(g),
             _ => return,
         }
         let updated = self.align_edit_page(g);
         if let Some(p) = menu.page_mut() {
             p.set_rows(updated.rows);
+        }
+    }
+
+    // --- Unified Interactive Wide Studio Slider Engine ---------------------------------------
+
+    /// Returns per-row `Option<SliderSpec>` metadata for any of the 6 Studio Slider pages.
+    fn studio_slider_specs(&self, g: &Game<'_>, page_id: u32) -> Vec<Option<studio_ui::SliderSpec>> {
+        let slot = self.slider_slot(g);
+        let lead = &self.sliders.leads[slot];
+        match page_id {
+            FACE_SCULPT_CAT => self
+                .face_channels
+                .iter()
+                .map(|&idx| {
+                    let ch = &face_sculpt::CHANNELS[idx];
+                    let val = lead.face.get(idx);
+                    let (std_s, _, _) = ch.step_sizes();
+                    Some(studio_ui::SliderSpec {
+                        label: String::from(ch.label),
+                        value_text: ch.format_value(val),
+                        cur: val,
+                        min: ch.lo,
+                        max: ch.hi,
+                        vanilla: 0.0,
+                        step: std_s,
+                    })
+                })
+                .collect(),
+            SLIDER_CAT => {
+                let uncapped = self.sliders.uncapped;
+                self.slider_channels
+                    .iter()
+                    .map(|&idx| {
+                        let ch = &sliders::CHANNELS[idx];
+                        let (lo, hi) = ch.range(uncapped);
+                        let val = lead.get(ch.id).clamp(lo, hi);
+                        Some(studio_ui::SliderSpec {
+                            label: String::from(ch.label),
+                            value_text: format!("{val:+.2}"),
+                            cur: val,
+                            min: lo,
+                            max: hi,
+                            vanilla: 0.0,
+                            step: 0.05,
+                        })
+                    })
+                    .collect()
+            }
+            HEIGHT_EDIT => {
+                let cur = lead.height();
+                alloc::vec![Some(studio_ui::SliderSpec {
+                    label: String::from("Body Height Scale"),
+                    value_text: height::format_scale(cur),
+                    cur,
+                    min: height::MIN_SCALE,
+                    max: height::MAX_SCALE,
+                    vanilla: height::VANILLA_SCALE,
+                    step: 0.02,
+                })]
+            }
+            HEAD_SCALE_EDIT => {
+                let cur = lead.head_scale();
+                alloc::vec![Some(studio_ui::SliderSpec {
+                    label: String::from("Head Size Scale"),
+                    value_text: height::format_head_scale(cur),
+                    cur,
+                    min: height::MIN_HEAD_SCALE,
+                    max: height::MAX_HEAD_SCALE,
+                    vanilla: height::VANILLA_SCALE,
+                    step: 0.05,
+                })]
+            }
+            JIGGLE_EDIT => {
+                let mk = |label: &str, val: f32| {
+                    Some(studio_ui::SliderSpec {
+                        label: String::from(label),
+                        value_text: height::format_jiggle_scale(val),
+                        cur: val,
+                        min: height::MIN_JIGGLE_SCALE,
+                        max: height::MAX_JIGGLE_SCALE,
+                        vanilla: height::VANILLA_SCALE,
+                        step: 0.10,
+                    })
+                };
+                alloc::vec![
+                    None, // Row 0: Mirror to All toggle
+                    mk("Master / Breasts Jiggle", lead.breast_jiggle()),
+                    mk("Butt / Glutes Jiggle", lead.jiggle_zone(height::JiggleZone::Butt)),
+                    mk("Thighs Jiggle", lead.jiggle_zone(height::JiggleZone::Thighs)),
+                    mk("Belly / Stomach Jiggle", lead.jiggle_zone(height::JiggleZone::Belly)),
+                    mk("Male Genitals Jiggle", lead.jiggle_zone(height::JiggleZone::Genitals)),
+                ]
+            }
+            ALIGN_EDIT => {
+                let mm = height::get_align_mm(slot);
+                let mk_cm = |label: &str, v_mm: i32, limit_mm: i32| {
+                    Some(studio_ui::SliderSpec {
+                        label: String::from(label),
+                        value_text: format!("{:+.1} cm", v_mm as f32 * 0.1),
+                        cur: v_mm as f32,
+                        min: -(limit_mm as f32),
+                        max: limit_mm as f32,
+                        vanilla: 0.0,
+                        step: 10.0, // 1 cm per standard step
+                    })
+                };
+                alloc::vec![
+                    None,
+                    None,
+                    None,
+                    None,
+                    mk_cm("Height Offset (Z)", mm[2], 1500),
+                    mk_cm("Forward / Back Offset (Y)", mm[1], 1000),
+                    mk_cm("Left / Right Offset (X)", mm[0], 1000),
+                ]
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn studio_slider_view(&self, g: &Game<'_>, p: &Page) -> (usize, screen::View) {
+        let slot = self.slider_slot(g);
+        let who = if slot == 0 { "Jason" } else { "Lucia" };
+        let sub = match p.id {
+            FACE_SCULPT_CAT => format!("Face Sculptor  ›  {who}"),
+            SLIDER_CAT => format!("Body Sliders  ›  {who}"),
+            HEIGHT_EDIT => format!("Body Scale  ›  {who}"),
+            HEAD_SCALE_EDIT => format!("Head Size  ›  {who}"),
+            JIGGLE_EDIT => format!("5-Zone Jiggle  ›  {who}"),
+            ALIGN_EDIT => format!("Intimacy & Scene Alignment  ›  {who}"),
+            _ => String::from(who),
+        };
+        let specs = self.studio_slider_specs(g, p.id);
+        let hints = "L/R or Drag: Scrub  Shift/LT: Fine  Ctrl/RT: Fast  R-Click/X: Reset  RMB-Drag: Orbit  B: Back";
+        studio_ui::build_view(
+            &p.title,
+            &sub,
+            p.search.as_deref().unwrap_or(""),
+            &p.rows,
+            &specs,
+            p.selected(),
+            hints,
+        )
+    }
+
+    fn refresh_studio_page(&mut self, g: &Game<'_>, menu: &mut Menu, page_id: u32) {
+        let updated = match page_id {
+            FACE_SCULPT_CAT => self.face_sculpt_cat_page(g),
+            SLIDER_CAT => self.slider_cat_page(g, self.slider_cat),
+            HEIGHT_EDIT => self.height_edit_page(g),
+            HEAD_SCALE_EDIT => self.head_scale_edit_page(g),
+            JIGGLE_EDIT => self.jiggle_edit_page(g),
+            ALIGN_EDIT => self.align_edit_page(g),
+            _ => return,
+        };
+        if let Some(p) = menu.page_mut() {
+            if p.id == page_id {
+                p.set_rows(updated.rows);
+                if self.screen.is_shown() {
+                    let (top, view) = self.studio_slider_view(g, p);
+                    self.studio_top = top;
+                    self.screen.show(g, view);
+                }
+            }
+        }
+    }
+
+    /// Sets the continuous float value of slider `(page_id, row)` immediately in real time.
+    fn apply_studio_slider_value(
+        &mut self,
+        g: &Game<'_>,
+        menu: &mut Menu,
+        page_id: u32,
+        row: usize,
+        new_val: f32,
+        debounced: bool,
+    ) -> bool {
+        let slot = self.slider_slot(g);
+        match page_id {
+            FACE_SCULPT_CAT => {
+                let Some(&idx) = self.face_channels.get(row) else { return false };
+                let ch = &face_sculpt::CHANNELS[idx];
+                let clamped = new_val.clamp(ch.lo, ch.hi);
+                self.native_face_preview = None;
+                self.sliders.leads[slot].face.set(idx, clamped);
+                self.sliders.sync_atomics();
+                if debounced {
+                    self.mark_sliders_dirty(g);
+                } else {
+                    self.write_sliders(g);
+                }
+            }
+            SLIDER_CAT => {
+                let Some(&idx) = self.slider_channels.get(row) else { return false };
+                let ch = &sliders::CHANNELS[idx];
+                let (lo, hi) = ch.range(self.sliders.uncapped);
+                let clamped = new_val.clamp(lo, hi);
+                self.sliders.leads[slot].active_preset.clear();
+                self.sliders.leads[slot].set(ch.id, clamped);
+                self.sliders.sync_atomics();
+                if debounced {
+                    self.mark_sliders_dirty(g);
+                } else {
+                    self.write_sliders(g);
+                }
+                let _ = self.apply_sliders_now(g, slot);
+            }
+            HEIGHT_EDIT if row == 0 => {
+                self.set_height_value(g, slot, new_val, debounced);
+            }
+            HEAD_SCALE_EDIT if row == 0 => {
+                self.set_head_scale_value(g, slot, new_val, debounced);
+            }
+            JIGGLE_EDIT if (1..=5).contains(&row) => {
+                let zone = match row {
+                    1 => None,
+                    2 => Some(height::JiggleZone::Butt),
+                    3 => Some(height::JiggleZone::Thighs),
+                    4 => Some(height::JiggleZone::Belly),
+                    _ => Some(height::JiggleZone::Genitals),
+                };
+                self.set_jiggle_zone_value(g, slot, zone, new_val, debounced);
+            }
+            ALIGN_EDIT if (4..=6).contains(&row) => {
+                let axis = match row {
+                    4 => 2,
+                    5 => 1,
+                    _ => 0,
+                };
+                let mm = if new_val >= 0.0 {
+                    (new_val + 0.5) as i32
+                } else {
+                    (new_val - 0.5) as i32
+                };
+                self.set_scene_align_axis(g, slot, axis, mm);
+            }
+            _ => return false,
+        }
+        self.refresh_studio_page(g, menu, page_id);
+        true
+    }
+
+    fn step_studio_slider(
+        &mut self,
+        g: &Game<'_>,
+        menu: &mut Menu,
+        page_id: u32,
+        row: usize,
+        step_mult: f32,
+        debounced: bool,
+    ) -> bool {
+        let specs = self.studio_slider_specs(g, page_id);
+        let Some(Some(spec)) = specs.get(row) else { return false };
+        let next = (spec.cur + spec.step * step_mult).clamp(spec.min, spec.max);
+        self.apply_studio_slider_value(g, menu, page_id, row, next, debounced)
+    }
+
+    fn reset_studio_slider(&mut self, g: &Game<'_>, menu: &mut Menu, page_id: u32, row: usize) -> bool {
+        let specs = self.studio_slider_specs(g, page_id);
+        let Some(Some(spec)) = specs.get(row) else { return false };
+        let vanilla = spec.vanilla;
+        self.apply_studio_slider_value(g, menu, page_id, row, vanilla, false)
+    }
+
+    /// Per-frame (`SharedMenu::tick`) handler for 60 FPS mouse interaction, progressive hold-to-scrub
+    /// controller/keyboard scrubbing, and `X`/`Del`/`R` instant reset to Vanilla.
+    fn tick_studio_interaction(&mut self, g: &Game<'_>, menu: &mut Menu) {
+        let Some(page_id) = menu.page().map(|p| p.id) else {
+            studio_mouse::set_active(false);
+            self.studio_drag.clear();
+            self.studio_scrub.reset();
+            return;
+        };
+        let is_slider_pg = studio_slider_page(page_id);
+        let is_shop = page_id == SHOP && self.shop.is_some();
+        if !self.screen.is_shown() && !is_slider_pg {
+            return;
+        }
+
+        let now_ms = g.now_ms();
+        let pad = viper_rt::pad::read_game_pad(now_ms);
+        let shift_down = viper_rt::win32::async_key_down(0x10);
+        let ctrl_down = viper_rt::win32::async_key_down(0x11);
+        let lt_down = pad.left_trigger > 80;
+        let rt_down = pad.right_trigger > 80;
+        let fine = shift_down || lt_down;
+        let fast = ctrl_down || rt_down;
+
+        // 1. Progressive controller D-Pad / keyboard Arrow hold-to-scrub & X/Del/R reset on slider pages.
+        if is_slider_pg {
+            let left_held = (pad.buttons & viper_rt::pad::BTN_DPAD_LEFT != 0)
+                || viper_rt::win32::async_key_down(0x25);
+            let right_held = (pad.buttons & viper_rt::pad::BTN_DPAD_RIGHT != 0)
+                || viper_rt::win32::async_key_down(0x27);
+            let dir: i8 = match (left_held, right_held) {
+                (true, false) => -1,
+                (false, true) => 1,
+                _ => 0,
+            };
+            let scrub = self.studio_scrub.tick(dir, now_ms, fine, fast);
+            if scrub.abs() > 1e-4 {
+                studio_mouse::hide_cursor();
+                let sel = menu.page().map_or(0, |p| p.selected());
+                let _ = self.step_studio_slider(g, menu, page_id, sel, scrub, true);
+            }
+
+            let reset_down = (pad.buttons & viper_rt::pad::BTN_X != 0)
+                || viper_rt::win32::async_key_down(0x2E) // VK_DELETE
+                || viper_rt::win32::async_key_down(0x52); // VK_R
+            if reset_down && !self.studio_reset_was_down {
+                let sel = menu.page().map_or(0, |p| p.selected());
+                let _ = self.reset_studio_slider(g, menu, page_id, sel);
+            }
+            self.studio_reset_was_down = reset_down;
+        } else {
+            self.studio_scrub.reset();
+            self.studio_reset_was_down = false;
+        }
+
+        // 2. 60 FPS mouse cursor overlay + hover + continuous slider drag + wheel + right-click reset.
+        if !self.screen.is_shown() {
+            return;
+        }
+        let mf = studio_mouse::poll_frame();
+        self.screen
+            .set_cursor(g, f64::from(mf.sx), f64::from(mf.sy), mf.active);
+        if !mf.active {
+            if !mf.l_down {
+                self.studio_drag.clear();
+            }
+            return;
+        }
+
+        let (total_rows, top_idx) = if is_shop {
+            let n = self.shop.as_ref().map_or(0, |s| s.shown.len());
+            let at = self.shop.as_ref().map_or(0, |s| s.at);
+            (n, studio_ui::scroll_top(at, n))
+        } else {
+            let n = menu.page().map_or(0, |p| p.rows.len());
+            (n, self.studio_top)
+        };
+        let visible_rows = total_rows.saturating_sub(top_idx).min(screen::ROWS);
+
+        // Active slider drag continues smoothly even if cursor drifts slightly off-row vertically.
+        if let Some(drag_row) = self.studio_drag.row {
+            if mf.l_down && is_slider_pg {
+                let specs = self.studio_slider_specs(g, page_id);
+                if let Some(Some(spec)) = specs.get(drag_row) {
+                    let norm = self.studio_drag.update(mf.sx, spec.norm01(), mf.shift);
+                    let val = studio_ui::slider_from_norm(norm, spec.min, spec.max);
+                    if (val - spec.cur).abs() > 1e-5 {
+                        let _ = self.apply_studio_slider_value(g, menu, page_id, drag_row, val, true);
+                    }
+                }
+                return;
+            } else {
+                self.studio_drag.clear();
+            }
+        }
+
+        let hit_vis = studio_mouse::PanelLayout::hit_row(mf.sx, mf.sy, visible_rows);
+        let hit_global = hit_vis.map(|v| top_idx + v);
+
+        // Hover highlights row cleanly on mouse movement.
+        if mf.moved {
+            if let Some(row_idx) = hit_global {
+                let cur_sel = menu.page().map_or(usize::MAX, |p| p.selected());
+                if cur_sel != row_idx {
+                    if let Some(p) = menu.page_mut() {
+                        p.select(row_idx);
+                    }
+                    if is_shop {
+                        let _ = self.event(g, menu, Event::Moved { page: SHOP, row: row_idx });
+                    } else if is_slider_pg {
+                        if let Some(p) = menu.page() {
+                            let (top, view) = self.studio_slider_view(g, p);
+                            self.studio_top = top;
+                            self.screen.show(g, view);
+                        }
+                    } else if let Some(p) = menu.page() {
+                        let (top, view) = clothes_view_with_top(p);
+                        self.studio_top = top;
+                        self.screen.show(g, view);
+                    }
+                }
+            }
+        }
+
+        // Left-click: start continuous drag on slider track, or activate non-slider row.
+        if mf.l_clicked {
+            if let Some(row_idx) = hit_global {
+                if let Some(p) = menu.page_mut() {
+                    p.select(row_idx);
+                }
+                if is_slider_pg {
+                    let specs = self.studio_slider_specs(g, page_id);
+                    if let Some(Some(spec)) = specs.get(row_idx) {
+                        if studio_mouse::PanelLayout::on_slider_track(mf.sx) {
+                            let norm = self.studio_drag.begin(row_idx, mf.sx, spec.norm01(), mf.shift);
+                            let val = studio_ui::slider_from_norm(norm, spec.min, spec.max);
+                            let _ = self.apply_studio_slider_value(g, menu, page_id, row_idx, val, true);
+                        } else {
+                            // Clicking label area still allows drag-from-here in fine mode or highlight.
+                            let _ = self.studio_drag.begin(row_idx, mf.sx, spec.norm01(), true);
+                        }
+                        return;
+                    }
+                }
+                let _ = self.event(g, menu, Event::Selected { page: page_id, row: row_idx });
+                if is_slider_pg {
+                    self.refresh_studio_page(g, menu, page_id);
+                } else if !is_shop {
+                    if let Some(p) = menu.page() {
+                        let (top, view) = clothes_view_with_top(p);
+                        self.studio_top = top;
+                        self.screen.show(g, view);
+                    }
+                }
+                return;
+            }
+        }
+
+        // Right-click on slider row: instant Reset to Vanilla 0.
+        if mf.r_clicked && is_slider_pg {
+            if let Some(row_idx) = hit_global {
+                if let Some(p) = menu.page_mut() {
+                    p.select(row_idx);
+                }
+                let _ = self.reset_studio_slider(g, menu, page_id, row_idx);
+                return;
+            }
+        }
+
+        // Mouse wheel over panel: nudge hovered slider if cursor is on slider track, else scroll list.
+        if mf.wheel_steps != 0 {
+            if is_slider_pg {
+                if let Some(row_idx) = hit_global {
+                    if studio_mouse::PanelLayout::on_slider_track(mf.sx) {
+                        let mult = if mf.shift {
+                            0.20
+                        } else if mf.ctrl {
+                            3.00
+                        } else {
+                            1.00
+                        };
+                        if self.step_studio_slider(
+                            g,
+                            menu,
+                            page_id,
+                            row_idx,
+                            (mf.wheel_steps as f32) * mult,
+                            true,
+                        ) {
+                            return;
+                        }
+                    }
+                }
+            }
+            if total_rows > 0 {
+                let cur_sel = menu.page().map_or(0, |p| p.selected()) as isize;
+                let next_sel = (cur_sel - mf.wheel_steps as isize)
+                    .clamp(0, (total_rows - 1) as isize) as usize;
+                if next_sel as isize != cur_sel {
+                    if let Some(p) = menu.page_mut() {
+                        p.select(next_sel);
+                    }
+                    if is_shop {
+                        let _ = self.event(g, menu, Event::Moved { page: SHOP, row: next_sel });
+                    } else if is_slider_pg {
+                        if let Some(p) = menu.page() {
+                            let (top, view) = self.studio_slider_view(g, p);
+                            self.studio_top = top;
+                            self.screen.show(g, view);
+                        }
+                    } else if let Some(p) = menu.page() {
+                        let (top, view) = clothes_view_with_top(p);
+                        self.studio_top = top;
+                        self.screen.show(g, view);
+                    }
+                }
+            }
         }
     }
 
@@ -8476,24 +9006,33 @@ impl MenuHandler for Wardrobe {
             Event::Selected { page: BODY_SLIDERS, row } => self.body_sliders_event(g, menu, row)?,
             Event::Selected { page: SLIDER_PRESETS, row } => self.slider_presets_event(g, menu, row)?,
             Event::Selected { page: SLIDER_CAT, row } => {
-                if let Some(&idx) = self.slider_channels.get(row) {
-                    self.slider_open_idx = idx;
-                    menu.push(self.slider_edit_page(g, idx));
-                }
+                // Plain-menu / Phone OS parity: Enter/A steps forward cleanly on the slider row.
+                let _ = self.step_studio_slider(g, menu, SLIDER_CAT, row, 1.0, false);
             }
-            Event::Selected { page: SLIDER_EDIT, row } => self.slider_edit_event(g, menu, row),
             Event::Selected { page: HEIGHT_EDIT, row } => self.height_edit_event(g, menu, row),
             Event::Selected { page: HEAD_SCALE_EDIT, row } => self.head_scale_edit_event(g, menu, row),
             Event::Selected { page: JIGGLE_EDIT, row } => self.jiggle_edit_event(g, menu, row),
             Event::Selected { page: ALIGN_EDIT, row } => self.align_edit_event(g, menu, row),
             Event::Selected { page: FACE_SCULPT, row } => self.face_sculpt_event(g, menu, row),
             Event::Selected { page: FACE_SCULPT_CAT, row } => {
-                if let Some(&idx) = self.face_channels.get(row) {
-                    self.face_open_idx = idx;
-                    menu.push(self.face_sculpt_edit_page(g, idx));
-                }
+                let _ = self.step_studio_slider(g, menu, FACE_SCULPT_CAT, row, 1.0, false);
             }
-            Event::Selected { page: FACE_SCULPT_EDIT, row } => self.face_sculpt_edit_event(g, menu, row),
+            Event::Side { page, right } if studio_slider_page(page) => {
+                let now_ms = g.now_ms();
+                let pad = viper_rt::pad::read_game_pad(now_ms);
+                let fine = viper_rt::win32::async_key_down(0x10) || pad.left_trigger > 80;
+                let fast = viper_rt::win32::async_key_down(0x11) || pad.right_trigger > 80;
+                let mag = if fine {
+                    0.20
+                } else if fast {
+                    3.00
+                } else {
+                    1.00
+                };
+                let step_mult = if right { mag } else { -mag };
+                let sel = menu.page().map_or(0, |p| p.selected());
+                let _ = self.step_studio_slider(g, menu, page, sel, step_mult, true);
+            }
             Event::Selected { page: at, row } if (CUSTOM..CUSTOM_END).contains(&at) => {
                 self.custom_event(g, menu, (at - CUSTOM) as usize, row)?;
             }
@@ -8547,21 +9086,26 @@ impl MenuHandler for Wardrobe {
             | Event::Search { page: SHOP, .. }
             | Event::Moved { page: SHOP, .. }
             | Event::Side { page: SHOP, .. } => self.shop_event(g, menu, event),
-            Event::Left { page: FACE_SCULPT_EDIT } => {
-                if menu.page().is_some_and(|p| p.id == FACE_SCULPT_CAT) {
-                    let updated = self.face_sculpt_cat_page(g);
-                    if let Some(p) = menu.page_mut() {
-                        p.set_rows(updated.rows);
-                    }
-                }
-            }
             Event::Left { page: FACE_SCULPT_CAT } => {
+                self.flush_sliders_now(g);
                 if menu.page().is_some_and(|p| p.id == FACE_SCULPT) {
                     let updated = self.face_sculpt_page(g);
                     if let Some(p) = menu.page_mut() {
                         p.set_rows(updated.rows);
                     }
                 }
+            }
+            Event::Left { page: SLIDER_CAT } => {
+                self.flush_sliders_now(g);
+                if menu.page().is_some_and(|p| p.id == BODY_SLIDERS) {
+                    let updated = self.body_sliders_page(g);
+                    if let Some(p) = menu.page_mut() {
+                        p.set_rows(updated.rows);
+                    }
+                }
+            }
+            Event::Left { page } if studio_slider_page(page) => {
+                self.flush_sliders_now(g);
             }
             Event::Left { page: SHOP } => {
                 self.leave_shop(g);
@@ -8750,7 +9294,12 @@ mod tests {
         assert!(clothes_page(HEAD_SCALE_EDIT, Group::All));
         assert!(clothes_page(FACE_SCULPT, Group::All));
         assert!(clothes_page(FACE_SCULPT_CAT, Group::All));
-        assert!(clothes_page(FACE_SCULPT_EDIT, Group::All));
+        assert!(studio_slider_page(FACE_SCULPT_CAT));
+        assert!(studio_slider_page(SLIDER_CAT));
+        assert!(studio_slider_page(HEIGHT_EDIT));
+        assert!(studio_slider_page(HEAD_SCALE_EDIT));
+        assert!(studio_slider_page(JIGGLE_EDIT));
+        assert!(studio_slider_page(ALIGN_EDIT));
         assert!(clothes_page(ALIGN_EDIT, Group::All));
         assert!(clothes_page(WORN, Group::All));
         assert!(clothes_page(SETS, Group::All));
@@ -8763,7 +9312,7 @@ mod tests {
         let sv = clothes_view(&search_page);
         assert_eq!(sv.search, "su");
         assert!(sv.hints.contains("Type to search"));
-        assert!(sv.rows.lines().nth(1).unwrap().starts_with("Uncapped\tON\t"));
+        assert_eq!(sv.rows.lines().nth(1).unwrap(), "Uncapped\t\ton");
     }
 
     fn piece(hash: u32, kind_hash: u32, body: bool, slot: Slot) -> Piece {

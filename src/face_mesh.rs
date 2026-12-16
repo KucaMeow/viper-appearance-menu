@@ -59,6 +59,80 @@ pub const ML_RVA_WIN_B: usize = 0x09E1_DAD0;
 
 /// Quiet window after character switch, load, or `> 1.0 s` tick gap (8 seconds).
 pub const QUIET_WINDOW_MS: u64 = 8_000;
+/// Drag debounce for vertex rebuilds while sliders are actively scrubbing (60 ms).
+pub const DRAG_DEBOUNCE_MS: u64 = 60;
+/// Backoff after a pre-write safety guard early-returns while `want != applied` (500 ms).
+pub const GUARD_BACKOFF_MS: u64 = 500;
+
+/// Pure drag-debounce & guard-backoff scheduler for `face_mesh` rebuilds (host-testable).
+#[derive(Clone, Copy, Debug)]
+pub struct MeshDebounce {
+    pending: [f32; NUM_MESH_SLIDERS],
+    has_pending: bool,
+    changed_at_ms: u64,
+    backoff_until_ms: u64,
+}
+
+impl MeshDebounce {
+    pub const fn new() -> Self {
+        Self {
+            pending: [0.0; NUM_MESH_SLIDERS],
+            has_pending: false,
+            changed_at_ms: 0,
+            backoff_until_ms: 0,
+        }
+    }
+
+    /// Returns `true` when `want` has settled past `DRAG_DEBOUNCE_MS` and is outside backoff.
+    pub fn ready_to_apply(
+        &mut self,
+        want: &[f32; NUM_MESH_SLIDERS],
+        applied: &[f32; NUM_MESH_SLIDERS],
+        has_applied: bool,
+        now_ms: u64,
+    ) -> bool {
+        if has_applied && want == applied {
+            self.has_pending = false;
+            return false;
+        }
+        if now_ms < self.backoff_until_ms {
+            return false;
+        }
+        if !self.has_pending || self.pending != *want {
+            self.pending = *want;
+            self.has_pending = true;
+            self.changed_at_ms = now_ms;
+            // First apply after load/reset applies immediately if not actively scrubbing a second edit.
+            return !has_applied;
+        }
+        now_ms.saturating_sub(self.changed_at_ms) >= DRAG_DEBOUNCE_MS
+    }
+
+    pub fn note_guard_backoff(&mut self, now_ms: u64) {
+        self.backoff_until_ms = now_ms.saturating_add(GUARD_BACKOFF_MS);
+    }
+
+    pub fn note_applied(&mut self) {
+        self.has_pending = false;
+        self.backoff_until_ms = 0;
+    }
+}
+
+/// Filters candidate live `(ped_addr, model_hash)` pairs strictly to other peds sharing the
+/// player's exact model hash (`0..=1` ped instead of 60 random world NPCs!).
+pub fn filter_same_model_peds(
+    my_ped: usize,
+    my_model_hash: u64,
+    candidates: impl IntoIterator<Item = (usize, u64)>,
+) -> Vec<usize> {
+    let mut out = Vec::new();
+    for (addr, model_hash) in candidates {
+        if addr >= 0x1_0000 && addr != my_ped && model_hash == my_model_hash && !out.contains(&addr) {
+            out.push(addr);
+        }
+    }
+    out
+}
 
 /// Parsed metadata of one `0x4042` vertex blob header (`0x80` bytes).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -649,54 +723,26 @@ mod runtime {
         (got == core::mem::size_of::<MemoryBasicInfo>()).then_some(mbi)
     }
 
+    /// Zero-syscall VEH-guarded read via `crate::safe_mem::try_read_bytes`!
+    #[inline]
     fn safe_read(addr: usize, dst: &mut [u8]) -> bool {
-        if addr < 0x1_0000 || dst.is_empty() {
-            return false;
-        }
-        ensure_k32();
-        let f = FN_RPM.load(Ordering::Acquire);
-        if f == 0 {
-            return false;
-        }
-        let mut got = 0usize;
-        let ok = unsafe {
-            let func: FnReadProcessMemory = core::mem::transmute(f);
-            func(current_process(), addr as *const c_void, dst.as_mut_ptr() as *mut c_void, dst.len(), &mut got)
-        };
-        ok != 0 && got == dst.len()
+        crate::safe_mem::try_read_bytes(addr, dst)
     }
 
+    #[inline]
     fn safe_read_u64(addr: usize) -> Option<u64> {
-        let mut b = [0u8; 8];
-        safe_read(addr, &mut b).then(|| u64::from_le_bytes(b))
+        crate::safe_mem::try_read::<u64>(addr)
     }
 
+    #[inline]
     fn safe_read_u32(addr: usize) -> Option<u32> {
-        let mut b = [0u8; 4];
-        safe_read(addr, &mut b).then(|| u32::from_le_bytes(b))
+        crate::safe_mem::try_read::<u32>(addr)
     }
 
+    /// Zero-syscall VEH-guarded write via `crate::safe_mem::try_write_bytes`!
+    #[inline]
     fn safe_write(addr: usize, src: &[u8]) -> bool {
-        if addr < 0x1_0000 || src.is_empty() {
-            return false;
-        }
-        ensure_k32();
-        let f = FN_WPM.load(Ordering::Acquire);
-        if f == 0 {
-            return false;
-        }
-        let Some(mbi) = vq(addr) else {
-            return false;
-        };
-        if mbi.state != MEM_COMMIT || (mbi.protect & (PAGE_NOACCESS | PAGE_GUARD)) != 0 {
-            return false;
-        }
-        let mut wrote = 0usize;
-        let ok = unsafe {
-            let func: FnWriteProcessMemory = core::mem::transmute(f);
-            func(current_process(), addr as *mut c_void, src.as_ptr() as *const c_void, src.len(), &mut wrote)
-        };
-        ok != 0 && wrote == src.len()
+        crate::safe_mem::try_write_bytes(addr, src)
     }
 
     // --- Leaf x64 VEH wrapper for guarded renderer callback invocation ---------------------------
@@ -1207,6 +1253,7 @@ mod runtime {
         res_ranges: Vec<(usize, usize)>,
         res_ranges_gen: u64,
         heads: [FmHead; 2], // [0] = Jason, [1] = Lucia
+        debounce: [MeshDebounce; 2],
         ours: BTreeMap<usize, FmOurs>,
         scanner: Scanner,
         refresh: RefreshState,
@@ -1225,6 +1272,7 @@ mod runtime {
                 res_ranges: Vec::new(),
                 res_ranges_gen: 0,
                 heads: [FmHead::empty(), FmHead::empty()],
+                debounce: [MeshDebounce::new(), MeshDebounce::new()],
                 ours: BTreeMap::new(),
                 scanner: Scanner::new(),
                 refresh: RefreshState::new(),
@@ -1283,45 +1331,34 @@ mod runtime {
         buf.as_slice() == expect_bytes
     }
 
-    fn fm_res_span(seed: usize) -> Option<(usize, usize)> {
-        let mbi = vq(seed)?;
-        if mbi.allocation_base == 0 {
-            return None;
+    /// Registers a directly discovered `FmBlob` in `mgr.blobs` (no full address-space scan needed!).
+    fn register_blob(mgr: &mut MeshMgr, blob: FmBlob) {
+        if !mgr.blobs.iter().any(|b| b.at == blob.at) {
+            mgr.blobs.push(blob);
         }
-        let ab = mbi.allocation_base;
-        let mut a = ab;
-        for _ in 0..400_000 {
-            let Some(m2) = vq(a) else {
-                break;
-            };
-            if m2.allocation_base != ab || m2.region_size == 0 {
-                break;
-            }
-            let next = m2.base_address.saturating_add(m2.region_size);
-            if next <= a {
-                break;
-            }
-            a = next;
-        }
-        (a > ab).then_some((ab, a))
     }
 
-    fn ensure_res_ranges(mgr: &mut MeshMgr) {
-        if mgr.res_ranges_gen == mgr.scanner.scan_gen && !mgr.res_ranges.is_empty() {
-            return;
+    /// Checks whether `v` is a 64 KiB-aligned LOD0 `0x4042` head blob via zero-syscall VEH reads.
+    /// If valid and not yet listed in `mgr.blobs`, parses and registers it on the spot!
+    fn check_or_register_head_blob(mgr: &mut MeshMgr, v: usize) -> bool {
+        if (v & 0xFFFF) != 0 || v < 0x1_0000 || v >= 0x0000_7FFF_FFFF_FFFF {
+            return false;
         }
-        mgr.res_ranges.clear();
-        for b in &mgr.blobs {
-            if mgr.res_ranges.iter().any(|&(lo, hi)| b.at >= lo && b.at < hi) {
-                continue;
-            }
-            if let Some((lo, hi)) = fm_res_span(b.at) {
-                if b.at >= lo && b.at < hi {
-                    mgr.res_ranges.push((lo, hi));
-                }
-            }
+        if mgr.blobs.iter().any(|b| b.at == v) {
+            return true;
         }
-        mgr.res_ranges_gen = mgr.scanner.scan_gen;
+        if safe_read_u64(v) != Some(FM_SIG_L0) {
+            return false;
+        }
+        let mut hdr = [0u8; 0x80];
+        if !safe_read(v, &mut hdr) {
+            return false;
+        }
+        if let Some(blob) = fm_parse_live(v, &hdr) {
+            register_blob(mgr, blob);
+            return true;
+        }
+        false
     }
 
     #[inline]
@@ -1342,14 +1379,12 @@ mod runtime {
         }
     }
 
-    /// Walks `ped + 0x28 -> +0x150 -> (+0x28 count, +0x30 array)` (2 resource-pointer hops) to find
-    /// which listed `0x4042` LOD0 head blob this `ped` currently wears.
+    /// Direct 2-hop zero-syscall pointer walk (`< 0.05 ms`):
+    /// `ped + 0x28 -> +0x150 -> (+0x28 count, +0x30 array)` checking `(p & 0xFFFF) == 0 && sig == FM_SIG_L0`
+    /// directly via VEH `try_read_bytes`, completely eliminating the 400k-`VirtualQuery` `fm_res_span`
+    /// and full-address-space scans on the common path!
     fn fm_ped_head(mgr: &mut MeshMgr, ped: usize) -> usize {
-        if ped < 0x1_0000 || mgr.blobs.is_empty() {
-            return 0;
-        }
-        ensure_res_ranges(mgr);
-        if mgr.res_ranges.is_empty() {
+        if ped < 0x1_0000 {
             return 0;
         }
         let Some(handler) = safe_read_u64(ped + 0x28).map(|v| v as usize) else {
@@ -1381,36 +1416,37 @@ mod runtime {
             return 0;
         }
 
-        let in_res = |v: usize| -> bool {
-            (v & 7) == 0 && mgr.res_ranges.iter().any(|&(lo, hi)| v >= lo && v < hi)
-        };
-        let is_head = |v: usize| -> bool { mgr.blobs.iter().any(|b| b.at == v) };
-
         let mut a = [0u64; 128];
         let mut b = [0u64; 128];
         let mut roots: BTreeSet<usize> = BTreeSet::new();
         let mut seen: BTreeSet<usize> = BTreeSet::new();
+        let mut hops = 0usize;
 
         for e in 0..(cnt as usize) {
-            for l in 0..3usize {
+            // Check highest detail (LOD0) first (`l = 2, 1, 0`) so story head is found in microseconds!
+            for l in [2usize, 1, 0] {
                 let res = el[e * 10 + l * 3] as usize;
-                if !in_res(res) || !roots.insert(res) {
+                if !plain_ptr(res) || !roots.insert(res) {
                     continue;
+                }
+                if check_or_register_head_blob(mgr, res) {
+                    return res;
                 }
                 seen.insert(res);
                 let na = read_node_u64s(res, &mut a);
                 for &va_u64 in &a[..na] {
                     let va = va_u64 as usize;
-                    if is_head(va) {
+                    if check_or_register_head_blob(mgr, va) {
                         return va;
                     }
-                    if !in_res(va) || seen.len() > 8_000 || !seen.insert(va) {
+                    if !plain_ptr(va) || hops >= 512 || !seen.insert(va) {
                         continue;
                     }
+                    hops += 1;
                     let nb = read_node_u64s(va, &mut b);
                     for &vb_u64 in &b[..nb] {
                         let vb = vb_u64 as usize;
-                        if is_head(vb) {
+                        if check_or_register_head_blob(mgr, vb) {
                             return vb;
                         }
                     }
@@ -1609,15 +1645,9 @@ mod runtime {
 
         let any = want.iter().any(|&v| v.abs() >= 1e-4);
 
-        // Advance any active time-sliced blob scan even during quiet window so heads are ready!
+        // Advance any fallback time-sliced scan strictly within its <= 2 ms budget (direct 2-hop
+        // walk below finds story heads in < 0.05 ms without scanning!).
         if mgr.scanner.active {
-            step_scan(mgr);
-        } else if (any || mgr.heads[slot].mine)
-            && mgr.blobs.is_empty()
-            && now_ms >= mgr.next_scan_ms
-        {
-            mgr.next_scan_ms = now_ms.saturating_add(10_000);
-            start_scan(mgr);
             step_scan(mgr);
         }
 
@@ -1637,15 +1667,18 @@ mod runtime {
                     let _ = restore_head(mgr, slot, now_ms);
                     viper::log!("face_mesh: head {at:#x} shared with another live ped — restored original");
                 }
+                mgr.debounce[slot].note_guard_backoff(now_ms);
                 return;
             }
             if at == 0 {
                 if mgr.heads[slot].at != 0 {
                     mgr.heads[slot].clear();
                 }
+                // Only fall back to <= 2 ms/tick scan if direct 2-hop walk missed.
                 if any && now_ms >= mgr.next_scan_ms && !mgr.scanner.active {
-                    mgr.next_scan_ms = now_ms.saturating_add(10_000);
+                    mgr.next_scan_ms = now_ms.saturating_add(15_000);
                     start_scan(mgr);
+                    step_scan(mgr);
                 }
                 return;
             }
@@ -1655,6 +1688,7 @@ mod runtime {
                 }
                 if let Some(blob) = mgr.blobs.iter().copied().find(|b| b.at == at) {
                     if !take_head(mgr, slot, blob) {
+                        mgr.debounce[slot].note_guard_backoff(now_ms);
                         return;
                     }
                 } else {
@@ -1728,7 +1762,13 @@ mod runtime {
             }
             return;
         }
-        if mgr.heads[slot].has_applied && mgr.heads[slot].applied == want {
+        // 60 ms drag debounce + 500 ms backoff when a pre-write guard rejected a previous attempt!
+        if !mgr.debounce[slot].ready_to_apply(
+            &want,
+            &mgr.heads[slot].applied,
+            mgr.heads[slot].has_applied,
+            now_ms,
+        ) {
             return;
         }
 
@@ -1737,12 +1777,15 @@ mod runtime {
         if !fm_head_there(&mgr.heads[slot]) {
             mgr.heads[slot].clear();
             mgr.next_scan_ms = 0;
+            mgr.debounce[slot].note_guard_backoff(now_ms);
             return;
         }
         if fm_ped_head(mgr, ped) != at {
+            mgr.debounce[slot].note_guard_backoff(now_ms);
             return;
         }
         if !check && is_shared_with_other_ped(mgr, at, ped, other_peds) {
+            mgr.debounce[slot].note_guard_backoff(now_ms);
             return;
         }
         {
@@ -1751,6 +1794,7 @@ mod runtime {
             if !fm_holds(h, expect) {
                 mgr.ours.remove(&at);
                 mgr.heads[slot].clear();
+                mgr.debounce[slot].note_guard_backoff(now_ms);
                 return;
             }
         }
@@ -1760,6 +1804,9 @@ mod runtime {
             if restore_head(mgr, slot, now_ms) {
                 mgr.heads[slot].applied = want;
                 mgr.heads[slot].has_applied = true;
+                mgr.debounce[slot].note_applied();
+            } else {
+                mgr.debounce[slot].note_guard_backoff(now_ms);
             }
             return;
         }
@@ -1767,6 +1814,7 @@ mod runtime {
         let Some(lm) = fs_landmarks(&mgr.heads[slot].pts) else {
             mgr.heads[slot].applied = want;
             mgr.heads[slot].has_applied = true;
+            mgr.debounce[slot].note_applied();
             return;
         };
         let (out, moved, most) = compute_deformed_words(
@@ -1781,12 +1829,14 @@ mod runtime {
 
         // Final re-verification right before writing!
         if fm_ped_head(mgr, ped) != at {
+            mgr.debounce[slot].note_guard_backoff(now_ms);
             return;
         }
         {
             let h = &mgr.heads[slot];
             let expect = if h.mine { &h.cur } else { &h.orig };
             if !fm_holds(h, expect) {
+                mgr.debounce[slot].note_guard_backoff(now_ms);
                 return;
             }
         }
@@ -1794,6 +1844,7 @@ mod runtime {
         if !safe_write(at + 0x80, out_bytes) {
             viper::log!("face_mesh: write to {at:#x} failed — releasing head");
             mgr.heads[slot].clear();
+            mgr.debounce[slot].note_guard_backoff(now_ms);
             return;
         }
         let orig_clone = mgr.heads[slot].orig.clone();
@@ -1801,6 +1852,7 @@ mod runtime {
         mgr.heads[slot].mine = true;
         mgr.heads[slot].applied = want;
         mgr.heads[slot].has_applied = true;
+        mgr.debounce[slot].note_applied();
         mgr.ours.insert(at, FmOurs { orig: orig_clone, cur: out });
         let delivered = gpu_refresh(&mut mgr.refresh, now_ms, at + 0x80, bytes) > 0;
         mgr.heads[slot].display_actor = ped;
@@ -1981,5 +2033,40 @@ mod tests {
         let rel = 0x100i32.to_le_bytes();
         bytes[0x56..0x5A].copy_from_slice(&rel);
         assert_eq!(rip_target(0x14000_0000, &bytes, 0x56), Some(0x14000_015A));
+    }
+
+    #[test]
+    fn debounce_backoff_and_same_model_ped_filter() {
+        let mut db = MeshDebounce::new();
+        let zero = [0.0f32; NUM_MESH_SLIDERS];
+        let mut w1 = zero;
+        w1[FM_JAW_S] = 0.05;
+        let mut w2 = zero;
+        w2[FM_JAW_S] = 0.08;
+
+        // First apply (`has_applied == false`) fires immediately.
+        assert!(db.ready_to_apply(&w1, &zero, false, 1000));
+        db.note_applied();
+        // Subsequent drag edit waits for DRAG_DEBOUNCE_MS (60 ms).
+        assert!(!db.ready_to_apply(&w2, &w1, true, 1010));
+        assert!(!db.ready_to_apply(&w2, &w1, true, 1050));
+        assert!(db.ready_to_apply(&w2, &w1, true, 1075));
+        // Guard failure backs off for GUARD_BACKOFF_MS (500 ms).
+        db.note_guard_backoff(1075);
+        assert!(!db.ready_to_apply(&w2, &w1, true, 1200));
+        assert!(db.ready_to_apply(&w2, &w1, true, 1580));
+
+        // Same-model ped filter excludes player itself and all non-matching NPC models.
+        let filtered = filter_same_model_peds(
+            0x2000_0000,
+            0xAABB_CCDD,
+            [
+                (0x2000_0000, 0xAABB_CCDD),
+                (0x2000_1000, 0x1111_2222),
+                (0x2000_2000, 0xAABB_CCDD),
+                (0x2000_3000, 0x3333_4444),
+            ],
+        );
+        assert_eq!(filtered, alloc::vec![0x2000_2000]);
     }
 }

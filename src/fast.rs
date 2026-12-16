@@ -121,6 +121,7 @@ pub fn is_loaded(o: Outfit) -> bool {
 
 /// Dresses the ped in a loaded outfit; it changes over the next frames.
 pub fn apply(o: Outfit, ped: ScriptHandle) -> bool {
+    let _own = crate::fallback_guard::OwnApplyGuard::enter();
     let id = request_id(o);
     let mut a = Args::new();
     a.handle(ped).u64(id[0]).u64(id[1]).bool(false);

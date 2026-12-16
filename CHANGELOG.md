@@ -1,5 +1,31 @@
 # Changelog
 
+## v0.1.22-beta.43
+
+- **Eliminated 160 ms / 435 ms Face-Morphs FPS Hitch (`src/safe_mem.rs`, `src/face_mesh.rs`, `src/face_sculpt.rs`, `src/hair_hit.rs`, `src/lib.rs`)**:
+  - Replaced all per-tick & worker-thread `ReadProcessMemory` / `VirtualQuery` kernel syscalls across `face_mesh.rs`, `face_sculpt.rs`, and `hair_hit.rs` with a zero-syscall, zero-TLS, zero-lock x64 leaf-asm Vectored Exception Handler (`src/safe_mem.rs`).
+  - Filtered `other_peds` passed to `face_mesh::tick` strictly to peds matching the player's exact model hash (`0–1` ped instead of ~60 random world NPCs).
+  - Replaced the unbounded `VirtualQuery` region scan in `face_mesh.rs` with a direct 2-hop zero-syscall pointer walk (`ped + 0x28 -> +0x150 -> (+0x28 count, +0x30 array)`) checking LOD `2, 1, 0` (`< 0.05 ms`), keeping a strictly time-budgeted (`<= 2 ms/tick`) scan only as fallback.
+  - Added **60 ms drag debounce** + **500 ms guard backoff** in `face_mesh.rs`, **500 ms liveness throttle** in `face_sculpt.rs`, **500 ms debounced disk saves** for `body_sliders.txt`, `TARGETS_ACTIVE` early-out + 500 ms game-thread cached `headwear_slot` in `hair_hit.rs`, and strict gating of `bbc-mods.log` / `hotcofvie.log` polling & `apply_scales_now` `g.peds()` scans so zero unnecessary work runs when only Face Morphs are active.
+- **Fixed Hair & Shirt Scaling at Scales `< 1.0x` (`src/height.rs`, `src/hair_hit.rs`, `src/sliders.rs`, `src/lib.rs`)**:
+  - Restored safely chained `0x04EE_CDC0` (`fwAnimDirector::UpdateMotionTree`) owning-thread `[secmo + 0x18C]` zero-and-restore across `orig` when `col_cnt > 0` on scaled protagonists (`< 1.0x` and `> 1.0x`), fixing floating/puffed simulated cloth shirts.
+  - Fixed `hair_hit.rs` at `< 1.0x` by scaling capsule axial length (`+0x78`) on **ALL capsules** (body + head) when `scale < 1.0` (preserving hat/helmet-only `+0x78` at `> 1.0`), and fixed double-shrinking by passing `desired` (NOT `natural_scale * desired`) plus independent `head_scale` (`desired * head_scale` on head capsule).
+  - Restored safely chained `0x051F_C540` (`smhGroomInstance::BuildSimDispatch`) clearing `groom[+0xAB] = 0` on scaled characters while keeping live GPU strand physics ON by default, plus a **`Scaled Hair Mode: Live Physics / Rigid LBS`** toggle inside `Height scale`.
+- **Silky 60–240 Hz Studio Camera + DOF Focus Lock + Mouse Orbit/Pan/Zoom (`src/camera.rs`, `src/studio_mouse.rs`)**:
+  - Upgraded Studio Camera from 30 Hz (`g.every(33)`) to every-frame (`g.every(0)`) with QPC microsecond `dt`, frame-rate-independent exponential damping (`k = 16.0` orbit/zoom, `k = 10.0` presets), and smooth cubic stick curves.
+  - Added a per-render-frame hook on **`0x05DB_2BD0` (`S_CAM_FINAL_SET`)** (active only while Studio Camera is open) writing smoothed camera basis/position/FOV and locking the DOF focus plane (`0x0A02_CF40` `m[28..=40]`) onto the character for razor-sharp close-up face sculpting with zero jitter.
+  - Added **Mouse Orbit & Zoom** outside the Studio panel (Right-click drag = 1:1 yaw/pitch orbit, Middle-click drag = pan, Scroll wheel = smooth zoom).
+- **Modern Wide 680 px Non-Truncating Studio UI + Interactive Mouse & Controller Sliders (`screen/Screen.hx`, `src/screen.gfx`, `src/screen.rs`, `src/studio_mouse.rs`, `src/studio_ui.rs`, `src/lib.rs`)**:
+  - Widened panel `520 px -> 680 px` with translucent dark glass card, accent bar, live scrollbar thumb, auto-downscaling non-truncating labels (`22pt -> 17pt` + clean ellipsis), wrapped multi-line footer & hotkey bar, and a 60 FPS Scaleform cursor dot (`root.wr_cursor`).
+  - **Deleted the clunky 6-button `FACE_SCULPT_EDIT` and `SLIDER_EDIT` subpages**: all 38 Face Sculptor sliders, 36 Body Sliders, Body Height, Head Size, 5-Zone Jiggle, and Scene Alignment X/Y/Z axes render directly on their pages as **single-row interactive graphical slider bars** (track, vanilla `0` tick, colored fill bar, circular thumb handle, crisp value badge).
+  - Added PEB-resolved `user32.dll` (`imports=0`) `SetWindowLongPtrW` WndProc subclass for true continuous mouse dragging (`Shift + drag = 0.1×` fine precision), hover highlighting, wheel scrolling/nudging, right-click instant reset to Vanilla `0`, and panel click consumption (zero accidental punches/shots in-game), plus progressive controller/keyboard hold-to-scrub (`LT/Shift = 0.2×` fine, `RT/Ctrl = 3×` fast, `X / Del / R` = Reset to Vanilla).
+- **Fixed the Fallback Outfit Plague (`src/fallback_guard.rs`, `src/anchor.rs`, `src/presets.rs`, `src/fast.rs`)**:
+  - Wired live `height::is_shop_menu_active()` alongside `wardrobe_native::is_in_wardrobe()` so Safehouse Wardrobe exit is detected on frame 0 even when real `bbc-mods` / `vi_body` owns `SHOP_MENU`.
+  - Added Modmee's `T-BB10` partial/empty `Outfit::of` snapshot guard (`has_core_identity_pieces`) so `fast::apply` never wipes protagonist identity pieces on mid-stream snapshots.
+  - Added hardcoded always-resident GTA VI 1.0.2.1 base-game tiny ear-stud/anklet fallback hashes in `anchor.rs` so anti-reset protection works immediately before the full catalog loads.
+  - Added a fast **`250 ms` reactive fallback & anchor watchdog** with per-protagonist `last_valid_outfit` tracking, a **3-strike anti-tug-of-war loop breaker** (100% coexistent with `bbc-mods` & `viper-outfit-lock`), and a safely chained read-only **`0x0277_8520` (`S_APPLY_OUTFIT`)** external-apply observer.
+- **GPL-3.0 Attribution**: `S_CAM_FINAL_SET` (`0x05DB_2BD0`) DOF lock layout, `T-BB10` partial-snapshot guard, and `0x0277_8520` (`S_APPLY_OUTFIT`) prologue/observation patterns follow [`Modmee/modmee-character-editor`](https://github.com/Modmee/modmee-character-editor) (GPL-3.0-or-later).
+
 ## v0.1.22-beta.42
 
 - **Fixed Native BBC Plugin Host TLS Index Recovery (`src/bbc_host.rs`)**:

@@ -185,6 +185,47 @@ impl AnchorMemory {
     }
 }
 
+/// GTA VI's standard base variant hash (`USUAL_VARIANT` in `catalog.rs`).
+pub const USUAL_VARIANT: u32 = 0x44E2_1C90;
+
+/// Verified always-resident base-game tiny anchor accessories from GTA VI 1.0.2.1 (`pieces.json`)
+/// so anti-reset anchor protection works immediately at frame 0 — even before the full wardrobe
+/// catalog (`self.pieces`) finishes indexing.
+///
+/// Each entry is `(piece_hash, variant_hash, bbc_safe)`:
+/// - `0x1C69_E1D1` / `0xD8BA_063D`: `piercinginvearlobesstud_mr1_000_regular_base_full` (`0xCC22_98F7`, bbc-safe)
+/// - `0x59BC_045A`: `bodypiercingsmulti_mr1_000_combo_ws00_full` (`0x8009_30D2`, bbc-safe)
+/// - `0x71FA_0D78`: `ankletsprison_fr1_000_large_ws00_full` (`0xC612_EE21`, bbc-safe)
+/// - `0x8F02_3C5E`: `piercingsmulti_fr1_010_combo_c_ws00_full` (standalone stud piercing)
+const RESIDENT_ANCHORS_MALE: [(u32, u32, bool); 3] = [
+    (0x1C69_E1D1, USUAL_VARIANT, true),
+    (0xD8BA_063D, USUAL_VARIANT, true),
+    (0x59BC_045A, USUAL_VARIANT, true),
+];
+
+const RESIDENT_ANCHORS_FEMALE: [(u32, u32, bool); 3] = [
+    (0x1C69_E1D1, USUAL_VARIANT, true),
+    (0x71FA_0D78, USUAL_VARIANT, true),
+    (0x8F02_3C5E, USUAL_VARIANT, false),
+];
+
+/// Returns an always-resident base-game tiny anchor accessory for `is_male`, skipping any item in
+/// `refused` and respecting `bbc_safe_only`.
+pub fn resident_fallback_anchor(is_male: bool, bbc_safe_only: bool, refused: &[Item]) -> Option<Item> {
+    let pool = if is_male {
+        &RESIDENT_ANCHORS_MALE[..]
+    } else {
+        &RESIDENT_ANCHORS_FEMALE[..]
+    };
+    pool.iter().find_map(|&(hash, variant, bbc_safe)| {
+        if bbc_safe_only && !bbc_safe {
+            return None;
+        }
+        let item = Item { hash, variant };
+        (!refused.contains(&item)).then_some(item)
+    })
+}
+
 /// Ensures `target` holds at least 1 wearable anti-reset item when `enabled` is `true` and `target`
 /// would otherwise have 0 wearable clothing/piercing items.
 ///
@@ -349,5 +390,25 @@ mod tests {
             &[],
         );
         assert_eq!(added_cat, Some(ear_stud));
+    }
+
+    #[test]
+    fn resident_fallback_anchor_works_before_catalog_loads_and_respects_refused() {
+        let m1 = resident_fallback_anchor(true, true, &[]).expect("male resident stud");
+        assert_eq!(m1.hash, 0x1C69_E1D1);
+        let m2 = resident_fallback_anchor(true, true, &[m1]).expect("male second stud");
+        assert_eq!(m2.hash, 0xD8BA_063D);
+
+        let f1 = resident_fallback_anchor(false, true, &[]).expect("female resident bbc-safe anchor");
+        assert_eq!(f1.hash, 0x1C69_E1D1);
+        let f2 = resident_fallback_anchor(false, true, &[f1]).expect("female second bbc-safe anchor");
+        assert_eq!(f2.hash, 0x71FA_0D78);
+        // When both bbc-safe anchors are refused, bbc_safe_only must NOT fall back to non-bbc-safe piercing.
+        assert_eq!(resident_fallback_anchor(false, true, &[f1, f2]), None);
+        // Standalone allows the female stud piercing.
+        assert_eq!(
+            resident_fallback_anchor(false, false, &[f1, f2]).map(|i| i.hash),
+            Some(0x8F02_3C5E)
+        );
     }
 }

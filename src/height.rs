@@ -722,6 +722,35 @@ static NATURAL_SCALE_BITS: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0
 
 const MAX_TRACKED_PEDS: usize = 4;
 static HOOK_ENABLED: AtomicBool = AtomicBool::new(false);
+/// Scaled Hair Mode: `false` (default) = Live GPU strand physics with unscaled body colliders
+/// cleared (`groom[+0xAB] = 0`); `true` = Rigid LBS skinning (`smh_pose` only).
+static HAIR_RIGID_LBS: AtomicBool = AtomicBool::new(false);
+
+pub fn hair_rigid_lbs() -> bool {
+    HAIR_RIGID_LBS.load(Ordering::Acquire)
+}
+
+pub fn set_hair_rigid_lbs(rigid: bool) {
+    HAIR_RIGID_LBS.store(rigid, Ordering::Release);
+}
+
+/// Returns `true` when a tracked protagonist is scaled (`< 1.0` OR `> 1.0`), head-scaled, or
+/// alignment-shifted away from vanilla 1.00x (and not yielding to 1.00x).
+pub fn should_use_skinned_hair_cloth(
+    mult_x100: u16,
+    head_x100: u16,
+    yielding: bool,
+    shift_mm: [i32; 3],
+) -> bool {
+    if yielding {
+        return false;
+    }
+    mult_x100 != VANILLA_X100
+        || head_x100 != VANILLA_X100
+        || shift_mm[0] != 0
+        || shift_mm[1] != 0
+        || shift_mm[2] != 0
+}
 /// User toggle: `true` = yield height/head scale to `1.00x` during VISF synced intimacy scenes;
 /// `false` = keep custom scale active even during intimacy!
 static YIELD_IN_INTIMACY: AtomicBool = AtomicBool::new(true);
@@ -1837,6 +1866,15 @@ pub fn nudge_align_mm(slot: usize, axis: usize, delta_mm: i32) -> [i32; 3] {
     get_align_mm(slot)
 }
 
+/// Sets one manual scene/intimacy alignment axis (`0=X`, `1=Y`, `2=Z`) directly in millimetres.
+pub fn set_align_axis_mm(slot: usize, axis: usize, value_mm: i32) -> [i32; 3] {
+    if slot < 2 && axis < 3 {
+        let limit = if axis == 2 { 1500 } else { 1000 };
+        SLOT_ALIGN_MM[slot][axis].store(value_mm.clamp(-limit, limit), Ordering::Release);
+    }
+    get_align_mm(slot)
+}
+
 /// Resets manual scene/intimacy alignment offset for `slot` back to `(0, 0, 0)` and clears any
 /// stale contact hysteresis so the next intimacy session re-acquires auto-alignment cleanly.
 pub fn reset_align(slot: usize) {
@@ -2331,6 +2369,95 @@ mod runtime {
     /// Verified GTA VI 1.0.2.1 `smhGroomInstance::ComputeSkinnedBBox(out_bbox, asset, skel, out_sec, out_scale, has_extra)` (`0x144EDE150`).
     const RVA_SMH_COMPUTE_BBOX: u32 = 0x04ED_E150;
     const PART_CLASS_BODY_HAIR: u32 = 0xA228_CC57;
+
+    /// Verified GTA VI 1.0.2.1 `smhGroomInstance::BuildSimDispatch(groom, out_dispatch)` (`0x1451FC540`).
+    const RVA_SMH_BUILD_SIM_DISPATCH: u32 = 0x051F_C540;
+    const PROLOGUE_SMH_BUILD_SIM_DISPATCH: &[u8] = &[
+        0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x60,
+    ];
+
+    /// Verified GTA VI 1.0.2.1 `fwAnimDirector::UpdateMotionTree(anim_dir, dt, arg2)` (`0x144EECDC0`)
+    /// & `CAnimDirectorComponentSecMo` component-type global (`0x14AB83D80`).
+    const RVA_ANIM_DIR_UPDATE_MOTION: u32 = 0x04EE_CDC0;
+    const PROLOGUE_ANIM_DIR_UPDATE_MOTION: &[u8] = &[
+        0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x78,
+    ];
+    const RVA_SECMO_COMP_TYPE: usize = 0x0AB8_3D80;
+
+    static ORIG_SMH_BUILD_SIM_DISPATCH: AtomicUsize = AtomicUsize::new(0);
+    static ORIG_ANIM_DIR_UPDATE_MOTION: AtomicUsize = AtomicUsize::new(0);
+    static SECMO_PROBE_LOGGED: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+    static GROOM_NEEDS_RESET: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+    static SMH_SIM_SKINNED_LOGGED: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+
+    const MAX_GROOMS_PER_SLOT: usize = 32;
+    static ACTIVE_GROOMS: [[AtomicUsize; MAX_GROOMS_PER_SLOT]; 2] = [
+        [const { AtomicUsize::new(0) }; MAX_GROOMS_PER_SLOT],
+        [const { AtomicUsize::new(0) }; MAX_GROOMS_PER_SLOT],
+    ];
+
+    fn track_slot_groom(slot: usize, groom: usize) {
+        if slot >= 2 || groom == 0 {
+            return;
+        }
+        let table = &ACTIVE_GROOMS[slot];
+        for entry in table {
+            if entry.load(Ordering::Acquire) == groom {
+                return;
+            }
+        }
+        for entry in table {
+            let cur = entry.load(Ordering::Acquire);
+            if cur == groom {
+                return;
+            }
+            if cur == 0
+                && entry
+                    .compare_exchange(0, groom, Ordering::AcqRel, Ordering::Acquire)
+                    .is_ok()
+            {
+                return;
+            }
+        }
+    }
+
+    fn find_slot_for_groom(groom: usize) -> Option<usize> {
+        if groom == 0 {
+            return None;
+        }
+        for slot in 0..2 {
+            for entry in &ACTIVE_GROOMS[slot] {
+                if entry.load(Ordering::Acquire) == groom {
+                    return Some(slot);
+                }
+            }
+        }
+        None
+    }
+
+    fn slot_needs_skinned_hair_cloth(slot: usize) -> bool {
+        if slot >= 2 {
+            return false;
+        }
+        let shift_mm = [
+            SLOT_LAST_SHIFT_MM[slot][0].load(Ordering::Acquire),
+            SLOT_LAST_SHIFT_MM[slot][1].load(Ordering::Acquire),
+            SLOT_LAST_SHIFT_MM[slot][2].load(Ordering::Acquire),
+        ];
+        let yielding = slot_yielding_active(slot);
+        let mut mult_x100 = VANILLA_X100;
+        let mut head_x100 = VANILLA_X100;
+        for i in 0..MAX_TRACKED_PEDS {
+            if TRACKED_ADDR[i].load(Ordering::Acquire) != 0
+                && TRACKED_SLOT[i].load(Ordering::Acquire) as usize == slot
+            {
+                mult_x100 = TRACKED_MULT_X100[i].load(Ordering::Acquire) as u16;
+                head_x100 = TRACKED_HEAD_X100[i].load(Ordering::Acquire) as u16;
+                break;
+            }
+        }
+        should_use_skinned_hair_cloth(mult_x100, head_x100, yielding, shift_mm)
+    }
 
     /// Verified GTA VI 1.0.2.1 `GetEntitySkeleton(ent) -> crSkeleton*` (`0x144E258A0`).
     const RVA_GET_ENTITY_SKELETON: u32 = 0x04E2_58A0;
@@ -3025,6 +3152,7 @@ mod runtime {
         let Some((entry_i, _ped, slot, mult_x100, head_x100, _jig)) = match_tracked_for_skel(skel) else {
             return;
         };
+        track_slot_groom(slot, groom);
         let shift_mm = [
             SLOT_LAST_SHIFT_MM[slot][0].load(Ordering::Acquire),
             SLOT_LAST_SHIFT_MM[slot][1].load(Ordering::Acquire),
@@ -3136,6 +3264,114 @@ mod runtime {
                 "height: smhGroomInstance::UpdateBBox synced on {who} (shift_mm={shift_mm:?}, head_z={hz:.3}, box_z=[{:.3}..{:.3}], body_hair={is_body_hair})",
                 mn[2], mx[2]
             );
+        }
+    }
+
+    /// Chained post-hook on `smhGroomInstance::BuildSimDispatch(groom, out_dispatch)` (`0x1451FC540`):
+    /// clears unscaled 1.0x vanilla-height body OBB/capsule colliders (`groom[+0xAB] = 0`) on scaled
+    /// characters (`< 1.0` AND `> 1.0`) while keeping live GPU strand physics ON by default (or
+    /// switching to rigid LBS skinning when user selects `Scaled Hair Mode: Rigid LBS`).
+    unsafe extern "win64" fn hook_smh_build_sim_dispatch(groom: usize, out_dispatch: *mut u8) {
+        let orig = ORIG_SMH_BUILD_SIM_DISPATCH.load(Ordering::Acquire);
+        if orig != 0 {
+            let f: unsafe extern "win64" fn(usize, *mut u8) = core::mem::transmute(orig);
+            f(groom, out_dispatch);
+        }
+        if !HOOK_ENABLED.load(Ordering::Acquire) || !valid_ptr(groom) || !valid_ptr(out_dispatch as usize) {
+            return;
+        }
+        let Some(slot) = find_slot_for_groom(groom) else {
+            return;
+        };
+        if slot_needs_skinned_hair_cloth(slot) {
+            let rigid = HAIR_RIGID_LBS.load(Ordering::Acquire);
+            if rigid {
+                let e8 = out_dispatch.add(0xE8).read();
+                let ea = out_dispatch.add(0xEA).read();
+                out_dispatch.add(0xE8).write(e8 & !0x02);
+                out_dispatch.add(0xEA).write(ea & !0x40);
+                GROOM_NEEDS_RESET[slot].store(true, Ordering::Release);
+            } else if GROOM_NEEDS_RESET[slot].swap(false, Ordering::AcqRel) {
+                let ea = out_dispatch.add(0xEA).read();
+                out_dispatch.add(0xEA).write(ea & !0x40);
+            }
+            let p_ab = (groom as *mut u8).add(0xAB);
+            if p_ab.read() != 0 {
+                p_ab.write(0);
+            }
+            if !SMH_SIM_SKINNED_LOGGED[slot].swap(true, Ordering::AcqRel) {
+                let who = if slot == 0 { "Jason" } else { "Lucia" };
+                let mode = if rigid { "rigid LBS" } else { "live strand physics (colliders cleared)" };
+                viper::log!(
+                    "height: smhGroomInstance::BuildSimDispatch on {who} -> {mode} (groom={groom:#x})"
+                );
+            }
+        } else if GROOM_NEEDS_RESET[slot].swap(false, Ordering::AcqRel) {
+            let ea = out_dispatch.add(0xEA).read();
+            out_dispatch.add(0xEA).write(ea & !0x40);
+        }
+    }
+
+    /// Owning-thread hook on `fwAnimDirector::UpdateMotionTree` (`0x144EECDC0`):
+    /// temporarily zeros ONLY `[secmo + 0x18C]` (cloth sim blend weight -> `0.0` pure scaled LBS
+    /// skinning) across `orig(anim_dir, dt, arg2)` whenever `col_cnt > 0` on a scaled protagonist
+    /// (`< 1.0` OR `> 1.0`), restoring `orig_18c` immediately after. Never touches `[secmo + 0x1F0]`
+    /// or `[secmo + 0x184/+0x188]`!
+    unsafe extern "win64" fn hook_anim_dir_update_motion(anim_dir: usize, dt: f32, arg2: usize) {
+        let orig = ORIG_ANIM_DIR_UPDATE_MOTION.load(Ordering::Acquire);
+        if orig == 0 {
+            return;
+        }
+        let mut saved_weight: Option<(usize, f32)> = None;
+        if HOOK_ENABLED.load(Ordering::Acquire) && valid_ptr(anim_dir) {
+            if let Some(ent) = rd::<usize>(anim_dir).filter(|&p| valid_ptr(p)) {
+                if let Some((slot, mult_x100)) = lookup_tracked_ped(ent) {
+                    if slot_needs_skinned_hair_cloth(slot) {
+                        let base = hooks::game_base();
+                        if base != 0 {
+                            if let Some(comp_type) =
+                                rd::<u8>(base + RVA_SECMO_COMP_TYPE).filter(|&t| t < 22)
+                            {
+                                let slot_base = (comp_type as usize) * 6;
+                                let mut comp_slot = 0x1Eu8;
+                                for k in 0..6 {
+                                    let s = rd::<u8>(anim_dir + 0x18 + slot_base + k).unwrap_or(0x1E);
+                                    if s < 0x1E {
+                                        comp_slot = s;
+                                        break;
+                                    }
+                                }
+                                if comp_slot < 0x1E {
+                                    if let Some(secmo) =
+                                        rd::<usize>(anim_dir + 0xA0 + (comp_slot as usize) * 8)
+                                            .filter(|&p| valid_ptr(p))
+                                    {
+                                        let col_cnt = rd::<u32>(secmo + 0xC4).unwrap_or(0);
+                                        let p_18c = (secmo + 0x18C) as *mut f32;
+                                        let orig_18c = p_18c.read_unaligned();
+                                        if col_cnt > 0 && orig_18c.is_finite() {
+                                            if !SECMO_PROBE_LOGGED[slot].swap(true, Ordering::AcqRel) {
+                                                let who = if slot == 0 { "Jason" } else { "Lucia" };
+                                                viper::log!(
+                                                    "height: secmo cloth weight zeroed across UpdateMotionTree on {who} (scale={:.2}x, col_cnt={col_cnt}, weight={orig_18c:.3}->0.000)",
+                                                    from_x100(mult_x100),
+                                                );
+                                            }
+                                            p_18c.write_unaligned(0.0f32);
+                                            saved_weight = Some((secmo, orig_18c));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let f: unsafe extern "win64" fn(usize, f32, usize) = core::mem::transmute(orig);
+        f(anim_dir, dt, arg2);
+        if let Some((secmo, orig_18c)) = saved_weight {
+            ((secmo + 0x18C) as *mut f32).write_unaligned(orig_18c);
         }
     }
 
@@ -3327,9 +3563,25 @@ mod runtime {
                 &ORIG_SMH_UPDATE_BBOX,
             )
         };
+        let m_sim = unsafe {
+            crate::wardrobe_native::detour_or_chain_rva(
+                RVA_SMH_BUILD_SIM_DISPATCH,
+                PROLOGUE_SMH_BUILD_SIM_DISPATCH,
+                hook_smh_build_sim_dispatch as *const () as usize,
+                &ORIG_SMH_BUILD_SIM_DISPATCH,
+            )
+        };
+        let m_cloth = unsafe {
+            crate::wardrobe_native::detour_or_chain_rva(
+                RVA_ANIM_DIR_UPDATE_MOTION,
+                PROLOGUE_ANIM_DIR_UPDATE_MOTION,
+                hook_anim_dir_update_motion as *const () as usize,
+                &ORIG_ANIM_DIR_UPDATE_MOTION,
+            )
+        };
         viper::log!(
-            "height: hooks ready (ApplyScale={:?}, SetMatrix={:?}, PoseUpdate={:?}, SkelUpdate={:?}, SmhBBox={:?})",
-            m_apply, m_mat, m_pose, m_upd, m_smh
+            "height: hooks ready (ApplyScale={:?}, SetMatrix={:?}, PoseUpdate={:?}, SkelUpdate={:?}, SmhBBox={:?}, SmhSim={:?}, Cloth={:?})",
+            m_apply, m_mat, m_pose, m_upd, m_smh, m_sim, m_cloth
         );
     }
 
