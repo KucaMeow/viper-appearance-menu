@@ -734,6 +734,222 @@ pub fn set_hair_rigid_lbs(rigid: bool) {
     HAIR_RIGID_LBS.store(rigid, Ordering::Release);
 }
 
+/// Pure 3-role `crFrame` signed root-Z shift tracker (adapted from Modmee `jiggle.inc`'s proven
+/// GTA VI `1.0.2.1` `posejob`/`copyjob` architecture, generalized to signed negative & positive
+/// foot-grounding shifts so `< 1.0x` and `> 1.0x` characters keep hair, eyelashes, eyebrows,
+/// facial hair, AND cloth locked to the exact grounded skeleton height with zero physics drift!).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FrameShiftEntry {
+    pub frame: usize,
+    pub z_bits: u32,
+    pub shift: f32,
+}
+
+#[derive(Clone, Debug)]
+pub struct FrameShiftTracker {
+    pub owner: usize,
+    pub map: usize,
+    pub state_frame: usize,
+    pub input_frame: usize,
+    pub state_bytes: usize,
+    pub work_frames: [usize; 16],
+    pub work_next: usize,
+    pub entries: [FrameShiftEntry; 16],
+    pub entry_next: usize,
+}
+
+impl FrameShiftTracker {
+    pub const fn new() -> Self {
+        Self {
+            owner: 0,
+            map: 0,
+            state_frame: 0,
+            input_frame: 0,
+            state_bytes: 0,
+            work_frames: [0; 16],
+            work_next: 0,
+            entries: [FrameShiftEntry { frame: 0, z_bits: 0, shift: 0.0 }; 16],
+            entry_next: 0,
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.owner = 0;
+        self.map = 0;
+        self.state_frame = 0;
+        self.input_frame = 0;
+        self.state_bytes = 0;
+        self.work_frames = [0; 16];
+        self.work_next = 0;
+        self.entries = [FrameShiftEntry { frame: 0, z_bits: 0, shift: 0.0 }; 16];
+        self.entry_next = 0;
+    }
+
+    #[inline]
+    pub fn is_work(&self, frame: usize) -> bool {
+        frame != 0 && self.work_frames.contains(&frame)
+    }
+
+    pub fn note_work(&mut self, frame: usize) {
+        if frame == 0 || self.is_work(frame) {
+            return;
+        }
+        self.work_frames[self.work_next % 16] = frame;
+        self.work_next = (self.work_next + 1) % 16;
+    }
+
+    pub fn note_pose_job(&mut self, owner: usize, map: usize, work_frame: usize) {
+        if self.owner != 0 && (self.owner != owner || self.map != map) {
+            self.state_frame = 0;
+            self.input_frame = 0;
+            self.state_bytes = 0;
+            self.work_frames = [0; 16];
+            self.work_next = 0;
+            self.entries = [FrameShiftEntry { frame: 0, z_bits: 0, shift: 0.0 }; 16];
+            self.entry_next = 0;
+        }
+        self.owner = owner;
+        self.map = map;
+        self.note_work(work_frame);
+    }
+
+    #[inline]
+    pub fn get_shift(&self, frame: usize, cur_z: f32) -> f32 {
+        if frame == 0 || !cur_z.is_finite() {
+            return 0.0;
+        }
+        let bits = cur_z.to_bits();
+        for e in &self.entries {
+            if e.frame == frame {
+                return if e.z_bits == bits { e.shift } else { 0.0 };
+            }
+        }
+        0.0
+    }
+
+    pub fn set_shift(&mut self, frame: usize, z_written: f32, shift: f32) {
+        if frame == 0 {
+            return;
+        }
+        let bits = z_written.to_bits();
+        for e in &mut self.entries {
+            if e.frame == frame {
+                e.z_bits = bits;
+                e.shift = shift;
+                return;
+            }
+        }
+        if self.entries[self.entry_next].frame != 0
+            && self.entries[self.entry_next].frame == self.state_frame
+        {
+            self.entry_next = (self.entry_next + 1) % 16;
+        }
+        self.entries[self.entry_next] = FrameShiftEntry { frame, z_bits: bits, shift };
+        self.entry_next = (self.entry_next + 1) % 16;
+    }
+
+    /// Reconciles `PoseAndUpdateFused(skel, frame_data, map)`:
+    /// - Returns `(obj_delta_z, Some(new_frame_z))` so `obj[]` NEVER double-shifts when `frame_data`
+    ///   was already shifted, while updating `frame_data` so lashes/brows/face match the grounded pose!
+    pub fn on_pose_update(
+        &mut self,
+        frame: usize,
+        cur_z: f32,
+        desired_shift_z: f32,
+    ) -> (f32, Option<f32>) {
+        if frame == 0 || !cur_z.is_finite() || !desired_shift_z.is_finite() {
+            return (desired_shift_z, None);
+        }
+        self.note_work(frame);
+        let pre = self.get_shift(frame, cur_z);
+        let base_z = cur_z - pre;
+        let obj_delta_z = desired_shift_z - pre;
+        if desired_shift_z.abs() > 1e-4 && desired_shift_z.abs() <= 1.20 {
+            let new_z = base_z + desired_shift_z;
+            self.set_shift(frame, new_z, desired_shift_z);
+            let write = (new_z - cur_z).abs() > 1e-6;
+            (obj_delta_z, write.then_some(new_z))
+        } else if pre.abs() > 1e-4 {
+            self.set_shift(frame, base_z, 0.0);
+            (obj_delta_z, Some(base_z))
+        } else {
+            (0.0, None)
+        }
+    }
+
+    /// Handles one `0x048A_DB00` animation frame copy (`from -> to`, size `lim`):
+    /// - Role 3 (`state -> work` input): strips any previously recorded shift so movement physics
+    ///   NEVER sink or drift!
+    /// - Role 1/2 (output copies to hair/lashes/brows/cloth & stored state): applies exact signed
+    ///   `desired_shift_z` once (inheriting without double-shifting if `from` already held it!).
+    pub fn on_copy_job(
+        &mut self,
+        to: usize,
+        from: usize,
+        lim: usize,
+        vt: f32,
+        vf: f32,
+        desired_shift_z: f32,
+    ) -> Option<f32> {
+        if to == 0 || from == 0 || to == from || lim < 16 || !vt.is_finite() || !vf.is_finite() {
+            return None;
+        }
+        let same_bits = vt.to_bits() == vf.to_bits();
+        let known = self.is_work(to);
+        let full = self.state_frame != 0 && lim == self.state_bytes;
+        let rotating = full && from == self.state_frame && !known && same_bits;
+        let role: u8 = if to == self.state_frame {
+            2
+        } else if known || rotating {
+            self.state_bytes = lim;
+            self.input_frame = to;
+            self.state_frame = from;
+            3
+        } else {
+            1
+        };
+
+        if role == 3 {
+            let had = if same_bits { self.get_shift(from, vf) } else { 0.0 };
+            if had.abs() > 1e-4 {
+                let clean = vt - had;
+                self.set_shift(to, clean, 0.0);
+                return Some(clean);
+            }
+            self.set_shift(to, vt, 0.0);
+            return None;
+        }
+
+        if !self.is_work(from) && !(full && from == self.input_frame) {
+            return None;
+        }
+
+        let had = if same_bits { self.get_shift(from, vf) } else { 0.0 };
+        if had.abs() > 1e-4 {
+            // Destination inherited an already-shifted source copy -> record without double-shifting!
+            self.set_shift(to, vt, had);
+            None
+        } else if desired_shift_z.abs() > 1e-4 && desired_shift_z.abs() <= 1.20 {
+            let shifted = vt + desired_shift_z;
+            self.set_shift(to, shifted, desired_shift_z);
+            Some(shifted)
+        } else {
+            self.set_shift(to, vt, 0.0);
+            None
+        }
+    }
+}
+
+/// Decides whether `smhGroomInstance::BuildSimDispatch` should zero `groom[+0xAB]` body colliders:
+/// - In `Live Physics` mode when `hair_hit` (`0x04EE_4640`/`0x04EE_49C0`) IS active: keep `groom[+0xAB]`
+///   intact (`false`) so our scaled `< 1.0x` / `> 1.0x` body capsules collide properly with hair!
+/// - In `Rigid LBS` mode OR when `hair_hit` is inactive: clear `groom[+0xAB]` (`true`) so unscaled
+///   1.0x stock colliders never hold hair floating off the body.
+#[inline]
+pub fn should_clear_groom_colliders(rigid_lbs: bool, hair_hit_active: bool) -> bool {
+    rigid_lbs || !hair_hit_active
+}
+
 /// Returns `true` when a tracked protagonist is scaled (`< 1.0` OR `> 1.0`), head-scaled, or
 /// alignment-shifted away from vanilla 1.00x (and not yielding to 1.00x).
 pub fn should_use_skinned_hair_cloth(
@@ -2384,11 +2600,68 @@ mod runtime {
     ];
     const RVA_SECMO_COMP_TYPE: usize = 0x0AB8_3D80;
 
+    /// Verified GTA VI 1.0.2.1 animation pose job (`0x048AB3F0`) & frame copy job (`0x048ADB00`)
+    /// (adapted from Modmee `jiggle.inc:1207-1212`, GPL-3.0-or-later) used to propagate signed
+    /// foot-grounding Z shifts (`< 1.0x` and `> 1.0x`) into hair/lash/brow/cloth `crFrame` copies!
+    const RVA_POSE_JOB: u32 = 0x048A_B3F0;
+    const PROLOGUE_POSE_JOB: &[u8] = &[
+        0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x8B, 0x41, 0x40,
+    ];
+    const RVA_COPY_JOB: u32 = 0x048A_DB00;
+    const PROLOGUE_COPY_JOB: &[u8] = &[
+        0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC,
+        0x38,
+    ];
+
     static ORIG_SMH_BUILD_SIM_DISPATCH: AtomicUsize = AtomicUsize::new(0);
     static ORIG_ANIM_DIR_UPDATE_MOTION: AtomicUsize = AtomicUsize::new(0);
+    static ORIG_POSE_JOB: AtomicUsize = AtomicUsize::new(0);
+    static ORIG_COPY_JOB: AtomicUsize = AtomicUsize::new(0);
     static SECMO_PROBE_LOGGED: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+    static SECMO_SAVED_PTR: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
+    static SECMO_SAVED_W_BITS: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
     static GROOM_NEEDS_RESET: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+    static GROOM_LAST_SCALE_KEY: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
     static SMH_SIM_SKINNED_LOGGED: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+    static COPY_JOB_SYNC_LOGGED: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+    static FRAME_TRACKERS: [viper_rt::sys::Mutex<FrameShiftTracker>; 2] = [
+        viper_rt::sys::Mutex::new(FrameShiftTracker::new()),
+        viper_rt::sys::Mutex::new(FrameShiftTracker::new()),
+    ];
+    static FRAME_OWNER_CACHE: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
+    static SLOT_GROUND_Z_BITS: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
+
+    /// Resolves bone-0 (root) Z translation pointer inside a `crFrame` (`frame`, `map`, byte `lim`).
+    #[inline]
+    fn frame_root_z_ptr(frame: usize, map: usize, lim: usize) -> Option<usize> {
+        if !valid_ptr(frame) || !valid_ptr(map) || (frame & 3) != 0 {
+            return None;
+        }
+        let ix = crate::safe_mem::try_read::<u16>(map)?;
+        if ix == 0xFFFF {
+            return None;
+        }
+        let off = ((ix & 0x7FFF) as usize) * 4;
+        if lim != 0 && off + 12 > lim {
+            return None;
+        }
+        let ptr = frame.checked_add(off + 8)?;
+        valid_ptr(ptr).then_some(ptr)
+    }
+
+    #[inline]
+    fn slot_scale_key(slot: usize) -> u32 {
+        for i in 0..MAX_TRACKED_PEDS {
+            if TRACKED_ADDR[i].load(Ordering::Acquire) != 0
+                && TRACKED_SLOT[i].load(Ordering::Acquire) as usize == slot
+            {
+                let mx = TRACKED_MULT_X100[i].load(Ordering::Acquire) & 0xFFFF;
+                let hx = TRACKED_HEAD_X100[i].load(Ordering::Acquire) & 0xFFFF;
+                return (mx << 16) | hx;
+            }
+        }
+        ((VANILLA_X100 as u32) << 16) | (VANILLA_X100 as u32)
+    }
 
     const MAX_GROOMS_PER_SLOT: usize = 32;
     static ACTIVE_GROOMS: [[AtomicUsize; MAX_GROOMS_PER_SLOT]; 2] = [
@@ -2752,7 +3025,7 @@ mod runtime {
     /// 2. Applies independent **Head Size Scale (`25%`–`300%`)** onto `SKEL_Head` and all `part0`/`part1+`
     ///    descendants (face, eyes, jaw, teeth, hair, hats), composing cleanly over `face_sculpt::fs_pose`.
     /// 3. Applies **5-Zone Jiggle Physics (`0%`–`250%`)** cleanly onto 23 verified soft-tissue bones.
-    fn apply_skel_postpass(skel: usize) {
+    fn apply_skel_postpass(skel: usize, frame_ctx: Option<(usize, usize)>) {
         if !HOOK_ENABLED.load(Ordering::Acquire) || !valid_ptr(skel) {
             return;
         }
@@ -2766,8 +3039,22 @@ mod runtime {
         let align_mm = combined_align_mm(slot);
         let want_align = align_mm[0] != 0 || align_mm[1] != 0 || align_mm[2] != 0;
         if !want_height && !want_head && !want_jiggle && !want_align {
+            SLOT_GROUND_Z_BITS[slot].store(0, Ordering::Release);
             for ax in 0..3 {
                 SLOT_LAST_SHIFT_MM[slot][ax].store(0, Ordering::Release);
+            }
+            // If `frame_data` still carried our previous shift when returning to vanilla 1.00x,
+            // strip it cleanly so lashes/hair/cloth snap straight back to vanilla!
+            if let Some((frame_data, map)) = frame_ctx {
+                if let Some(zptr) = frame_root_z_ptr(frame_data, map, 0) {
+                    if let Some(cur_z) = crate::safe_mem::try_read::<f32>(zptr) {
+                        let (_, write_z) =
+                            FRAME_TRACKERS[slot].lock().on_pose_update(frame_data, cur_z, 0.0);
+                        if let Some(nz) = write_z {
+                            wr_f32(zptr, nz);
+                        }
+                    }
+                }
             }
             return;
         }
@@ -3007,12 +3294,32 @@ mod runtime {
         SLOT_LAST_SHIFT_MM[slot][0].store((shift_x * 1000.0) as i32, Ordering::Release);
         SLOT_LAST_SHIFT_MM[slot][1].store((shift_y * 1000.0) as i32, Ordering::Release);
         SLOT_LAST_SHIFT_MM[slot][2].store((shift_z * 1000.0) as i32, Ordering::Release);
-        if shift_x.abs() > 1e-4 || shift_y.abs() > 1e-4 || shift_z.abs() > 1e-4 {
+        SLOT_GROUND_Z_BITS[slot].store(shift_z.to_bits(), Ordering::Release);
+
+        // Sync signed foot-grounding `shift_z` with the live `crFrame` (`frame_data`, `map`) so
+        // eyelashes, eyebrows, facial hair, strand hair, AND cloth copies read the EXACT same
+        // grounded Z as `obj[]` (never floating +10..45 cm above `< 1.0x` bodies, and never
+        // double-shifting when `PoseAndUpdateFused` re-poses an already-shifted frame!).
+        let mut obj_shift_z = shift_z;
+        if let Some((frame_data, map)) = frame_ctx {
+            if let Some(zptr) = frame_root_z_ptr(frame_data, map, 0) {
+                if let Some(cur_z) = crate::safe_mem::try_read::<f32>(zptr) {
+                    let (dz, write_z) =
+                        FRAME_TRACKERS[slot].lock().on_pose_update(frame_data, cur_z, shift_z);
+                    obj_shift_z = dz;
+                    if let Some(nz) = write_z {
+                        wr_f32(zptr, nz);
+                    }
+                }
+            }
+        }
+
+        if shift_x.abs() > 1e-4 || shift_y.abs() > 1e-4 || obj_shift_z.abs() > 1e-4 {
             for sl in 0..n {
                 let dst = obj_base + sl * 0x30 + 0x10;
                 if let Some(t) = rd::<[f32; 4]>(dst) {
                     if t[0].is_finite() && t[1].is_finite() && t[2].is_finite() {
-                        wr(dst, [t[0] + shift_x, t[1] + shift_y, t[2] + shift_z, t[3]]);
+                        wr(dst, [t[0] + shift_x, t[1] + shift_y, t[2] + obj_shift_z, t[3]]);
                     }
                 }
             }
@@ -3095,7 +3402,7 @@ mod runtime {
             // Head Size Scale, 5-Zone Jiggle Physics, and Foot-Grounding!).
             crate::face_sculpt::fs_pose(skel, ORIG_SKEL_UPDATE.load(Ordering::Acquire));
         }
-        apply_skel_postpass(skel);
+        apply_skel_postpass(skel, Some((frame_data, map)));
     }
 
     unsafe extern "win64" fn hook_skel_update(skel: usize) {
@@ -3104,7 +3411,107 @@ mod runtime {
             let f: unsafe extern "win64" fn(usize) = core::mem::transmute(orig);
             f(skel);
         }
-        apply_skel_postpass(skel);
+        apply_skel_postpass(skel, None);
+    }
+
+    /// Chained post-hook on GTA VI's pose job (`0x048AB3F0`): records `(owner, map, work_frame)`
+    /// for each tracked scaled protagonist so `hook_copy_job` (`0x048ADB00`) can identify their
+    /// hair/lash/brow/cloth output frame copies cleanly.
+    unsafe extern "win64" fn hook_pose_job(job: usize) {
+        let orig = ORIG_POSE_JOB.load(Ordering::Acquire);
+        if orig != 0 {
+            let f: unsafe extern "win64" fn(usize) = core::mem::transmute(orig);
+            f(job);
+        }
+        if !HOOK_ENABLED.load(Ordering::Acquire) || !valid_ptr(job) {
+            return;
+        }
+        let Some(skel) = crate::safe_mem::try_read::<usize>(job + 0x30).filter(|&p| valid_ptr(p)) else {
+            return;
+        };
+        let Some((_, _, slot, _, _, _)) = match_tracked_for_skel(skel) else {
+            return;
+        };
+        let Some(work_f) = crate::safe_mem::try_read::<usize>(job + 0x28).filter(|&p| valid_ptr(p)) else {
+            return;
+        };
+        let Some(map) = crate::safe_mem::try_read::<usize>(job + 0x38).filter(|&p| valid_ptr(p)) else {
+            return;
+        };
+        let Some(owner) = crate::safe_mem::try_read::<usize>(job + 0x40).filter(|&p| valid_ptr(p)) else {
+            return;
+        };
+        FRAME_OWNER_CACHE[slot].store(owner, Ordering::Release);
+        FRAME_TRACKERS[slot].lock().note_pose_job(owner, map, work_f);
+    }
+
+    /// Chained post-hook on GTA VI's animation frame copy job (`0x048ADB00`):
+    /// propagates signed foot-grounding `shift_z` (`< 1.0x` negative AND `> 1.0x` positive) into
+    /// hair, facial hair, eyelashes, eyebrows, and cloth output copies while stripping it from
+    /// `state -> work` input copies so locomotion/capsule physics never sink or drift!
+    unsafe extern "win64" fn hook_copy_job(job: usize) {
+        let orig = ORIG_COPY_JOB.load(Ordering::Acquire);
+        if orig != 0 {
+            let f: unsafe extern "win64" fn(usize) = core::mem::transmute(orig);
+            f(job);
+        }
+        if !HOOK_ENABLED.load(Ordering::Acquire) || !valid_ptr(job) {
+            return;
+        }
+        let Some(owner) = crate::safe_mem::try_read::<usize>(job + 0x58).filter(|&p| valid_ptr(p)) else {
+            return;
+        };
+        let slot = if FRAME_OWNER_CACHE[0].load(Ordering::Acquire) == owner {
+            0usize
+        } else if FRAME_OWNER_CACHE[1].load(Ordering::Acquire) == owner {
+            1usize
+        } else {
+            return;
+        };
+        if crate::safe_mem::try_read::<u8>(job + 0x40).unwrap_or(0) == 0 {
+            return;
+        }
+        let Some(to) = crate::safe_mem::try_read::<usize>(job + 0x28).filter(|&p| valid_ptr(p)) else {
+            return;
+        };
+        let Some(from) = crate::safe_mem::try_read::<usize>(job + 0x30).filter(|&p| valid_ptr(p)) else {
+            return;
+        };
+        let lim = crate::safe_mem::try_read::<u32>(job + 0x50).unwrap_or(0) as usize;
+        if lim < 16 || to == from {
+            return;
+        }
+        let desired_z = f32::from_bits(SLOT_GROUND_Z_BITS[slot].load(Ordering::Acquire));
+        let map = {
+            let tr = FRAME_TRACKERS[slot].lock();
+            if tr.owner != owner {
+                return;
+            }
+            tr.map
+        };
+        let (Some(zt_ptr), Some(zf_ptr)) =
+            (frame_root_z_ptr(to, map, lim), frame_root_z_ptr(from, map, lim))
+        else {
+            return;
+        };
+        let (Some(vt), Some(vf)) = (
+            crate::safe_mem::try_read::<f32>(zt_ptr),
+            crate::safe_mem::try_read::<f32>(zf_ptr),
+        ) else {
+            return;
+        };
+        let write_z = FRAME_TRACKERS[slot]
+            .lock()
+            .on_copy_job(to, from, lim, vt, vf, desired_z);
+        if let Some(nz) = write_z {
+            wr_f32(zt_ptr, nz);
+            if desired_z.abs() > 1e-4 && !COPY_JOB_SYNC_LOGGED[slot].swap(true, Ordering::AcqRel) {
+                let who = if slot == 0 { "Jason" } else { "Lucia" };
+                viper::log!(
+                    "height: crFrame copyjob (0x048ADB00) synced hair/lash/cloth Z on {who} (shift_z={desired_z:+.3}m)"
+                );
+            }
+        }
     }
 
     /// Resolves a tracked entry from `skel`, falling back to matching `*(skel + 0x08) == ped + 0x40`
@@ -3268,9 +3675,12 @@ mod runtime {
     }
 
     /// Chained post-hook on `smhGroomInstance::BuildSimDispatch(groom, out_dispatch)` (`0x1451FC540`):
-    /// clears unscaled 1.0x vanilla-height body OBB/capsule colliders (`groom[+0xAB] = 0`) on scaled
-    /// characters (`< 1.0` AND `> 1.0`) while keeping live GPU strand physics ON by default (or
-    /// switching to rigid LBS skinning when user selects `Scaled Hair Mode: Rigid LBS`).
+    /// - When `HAIR_RIGID_LBS` is OFF (`Live Physics`, default) AND `hair_hit` (`0x04EE_4640`/
+    ///   `0x04EE_49C0`) IS active: PRESERVES `groom[+0xAB]` body colliders so `hair_hit`'s scaled
+    ///   `< 1.0x` / `> 1.0x` body & head capsules actually collide with long hair!
+    /// - Triggers a clean one-shot strand sim reset (`out_dispatch[+0xEA] &= !0x40`) whenever scale
+    ///   changes so hair settles cleanly to the new body height without floating or stretching.
+    /// - Only clears `groom[+0xAB] = 0` in `Rigid LBS` mode or when `hair_hit` could not hook.
     unsafe extern "win64" fn hook_smh_build_sim_dispatch(groom: usize, out_dispatch: *mut u8) {
         let orig = ORIG_SMH_BUILD_SIM_DISPATCH.load(Ordering::Acquire);
         if orig != 0 {
@@ -3283,8 +3693,14 @@ mod runtime {
         let Some(slot) = find_slot_for_groom(groom) else {
             return;
         };
+        let scale_key = slot_scale_key(slot);
+        let prev_key = GROOM_LAST_SCALE_KEY[slot].swap(scale_key, Ordering::AcqRel);
+        if prev_key != 0 && prev_key != scale_key {
+            GROOM_NEEDS_RESET[slot].store(true, Ordering::Release);
+        }
         if slot_needs_skinned_hair_cloth(slot) {
             let rigid = HAIR_RIGID_LBS.load(Ordering::Acquire);
+            let hh_active = crate::hair_hit::is_active();
             if rigid {
                 let e8 = out_dispatch.add(0xE8).read();
                 let ea = out_dispatch.add(0xEA).read();
@@ -3295,13 +3711,21 @@ mod runtime {
                 let ea = out_dispatch.add(0xEA).read();
                 out_dispatch.add(0xEA).write(ea & !0x40);
             }
-            let p_ab = (groom as *mut u8).add(0xAB);
-            if p_ab.read() != 0 {
-                p_ab.write(0);
+            if should_clear_groom_colliders(rigid, hh_active) {
+                let p_ab = (groom as *mut u8).add(0xAB);
+                if p_ab.read() != 0 {
+                    p_ab.write(0);
+                }
             }
             if !SMH_SIM_SKINNED_LOGGED[slot].swap(true, Ordering::AcqRel) {
                 let who = if slot == 0 { "Jason" } else { "Lucia" };
-                let mode = if rigid { "rigid LBS" } else { "live strand physics (colliders cleared)" };
+                let mode = if rigid {
+                    "rigid LBS"
+                } else if hh_active {
+                    "live strand physics (hair_hit scaled colliders preserved!)"
+                } else {
+                    "live strand physics (colliders cleared fallback)"
+                };
                 viper::log!(
                     "height: smhGroomInstance::BuildSimDispatch on {who} -> {mode} (groom={groom:#x})"
                 );
@@ -3313,53 +3737,66 @@ mod runtime {
     }
 
     /// Owning-thread hook on `fwAnimDirector::UpdateMotionTree` (`0x144EECDC0`):
-    /// temporarily zeros ONLY `[secmo + 0x18C]` (cloth sim blend weight -> `0.0` pure scaled LBS
-    /// skinning) across `orig(anim_dir, dt, arg2)` whenever `col_cnt > 0` on a scaled protagonist
-    /// (`< 1.0` OR `> 1.0`), restoring `orig_18c` immediately after. Never touches `[secmo + 0x1F0]`
-    /// or `[secmo + 0x184/+0x188]`!
+    /// holds `[secmo + 0x18C]` (cloth simulation blend weight) at `0.0` (pure scaled LBS skinning)
+    /// PERSISTENTLY across frames while a protagonist is scaled (`< 1.0x` OR `> 1.0x`) — NOT
+    /// restored 5 µs later before async cloth worker jobs run! Cleanly restores the original weight
+    /// the instant the character returns to vanilla `1.00x` or on `shutdown()`.
+    /// NEVER mutates `[secmo + 0x1F0]` or `[secmo + 0x184/+0x188]` (0% teardown crash risk!).
     unsafe extern "win64" fn hook_anim_dir_update_motion(anim_dir: usize, dt: f32, arg2: usize) {
         let orig = ORIG_ANIM_DIR_UPDATE_MOTION.load(Ordering::Acquire);
         if orig == 0 {
             return;
         }
-        let mut saved_weight: Option<(usize, f32)> = None;
         if HOOK_ENABLED.load(Ordering::Acquire) && valid_ptr(anim_dir) {
             if let Some(ent) = rd::<usize>(anim_dir).filter(|&p| valid_ptr(p)) {
                 if let Some((slot, mult_x100)) = lookup_tracked_ped(ent) {
-                    if slot_needs_skinned_hair_cloth(slot) {
-                        let base = hooks::game_base();
-                        if base != 0 {
-                            if let Some(comp_type) =
-                                rd::<u8>(base + RVA_SECMO_COMP_TYPE).filter(|&t| t < 22)
-                            {
-                                let slot_base = (comp_type as usize) * 6;
-                                let mut comp_slot = 0x1Eu8;
-                                for k in 0..6 {
-                                    let s = rd::<u8>(anim_dir + 0x18 + slot_base + k).unwrap_or(0x1E);
-                                    if s < 0x1E {
-                                        comp_slot = s;
-                                        break;
-                                    }
+                    let base = hooks::game_base();
+                    if base != 0 {
+                        if let Some(comp_type) =
+                            rd::<u8>(base + RVA_SECMO_COMP_TYPE).filter(|&t| t < 22)
+                        {
+                            let slot_base = (comp_type as usize) * 6;
+                            let mut comp_slot = 0x1Eu8;
+                            for k in 0..6 {
+                                let s = rd::<u8>(anim_dir + 0x18 + slot_base + k).unwrap_or(0x1E);
+                                if s < 0x1E {
+                                    comp_slot = s;
+                                    break;
                                 }
-                                if comp_slot < 0x1E {
-                                    if let Some(secmo) =
-                                        rd::<usize>(anim_dir + 0xA0 + (comp_slot as usize) * 8)
-                                            .filter(|&p| valid_ptr(p))
-                                    {
-                                        let col_cnt = rd::<u32>(secmo + 0xC4).unwrap_or(0);
-                                        let p_18c = (secmo + 0x18C) as *mut f32;
-                                        let orig_18c = p_18c.read_unaligned();
-                                        if col_cnt > 0 && orig_18c.is_finite() {
+                            }
+                            if comp_slot < 0x1E {
+                                if let Some(secmo) =
+                                    rd::<usize>(anim_dir + 0xA0 + (comp_slot as usize) * 8)
+                                        .filter(|&p| valid_ptr(p))
+                                {
+                                    let p_18c = (secmo + 0x18C) as *mut f32;
+                                    let cur_18c = p_18c.read_unaligned();
+                                    if slot_needs_skinned_hair_cloth(slot) {
+                                        if cur_18c.is_finite()
+                                            && cur_18c > 0.001
+                                            && cur_18c <= 1.05
+                                        {
+                                            SECMO_SAVED_PTR[slot].store(secmo, Ordering::Release);
+                                            SECMO_SAVED_W_BITS[slot]
+                                                .store(cur_18c.to_bits(), Ordering::Release);
+                                            p_18c.write_unaligned(0.0f32);
                                             if !SECMO_PROBE_LOGGED[slot].swap(true, Ordering::AcqRel) {
+                                                let col_cnt = rd::<u32>(secmo + 0xC4).unwrap_or(0);
                                                 let who = if slot == 0 { "Jason" } else { "Lucia" };
                                                 viper::log!(
-                                                    "height: secmo cloth weight zeroed across UpdateMotionTree on {who} (scale={:.2}x, col_cnt={col_cnt}, weight={orig_18c:.3}->0.000)",
+                                                    "height: secmo cloth weight held at 0.000 (persistent LBS) on {who} (scale={:.2}x, col_cnt={col_cnt}, saved_weight={cur_18c:.3})",
                                                     from_x100(mult_x100),
                                                 );
                                             }
-                                            p_18c.write_unaligned(0.0f32);
-                                            saved_weight = Some((secmo, orig_18c));
                                         }
+                                    } else if SECMO_SAVED_PTR[slot].load(Ordering::Acquire) == secmo {
+                                        let saved_w = f32::from_bits(
+                                            SECMO_SAVED_W_BITS[slot].load(Ordering::Acquire),
+                                        );
+                                        if saved_w.is_finite() && saved_w > 0.001 && saved_w <= 1.05 {
+                                            p_18c.write_unaligned(saved_w);
+                                        }
+                                        SECMO_SAVED_PTR[slot].store(0, Ordering::Release);
                                     }
                                 }
                             }
@@ -3370,9 +3807,6 @@ mod runtime {
         }
         let f: unsafe extern "win64" fn(usize, f32, usize) = core::mem::transmute(orig);
         f(anim_dir, dt, arg2);
-        if let Some((secmo, orig_18c)) = saved_weight {
-            ((secmo + 0x18C) as *mut f32).write_unaligned(orig_18c);
-        }
     }
 
     static POSE_HOOK_DEFERRED: AtomicBool = AtomicBool::new(false);
@@ -3579,9 +4013,25 @@ mod runtime {
                 &ORIG_ANIM_DIR_UPDATE_MOTION,
             )
         };
+        let m_pjob = unsafe {
+            crate::wardrobe_native::detour_or_chain_rva(
+                RVA_POSE_JOB,
+                PROLOGUE_POSE_JOB,
+                hook_pose_job as *const () as usize,
+                &ORIG_POSE_JOB,
+            )
+        };
+        let m_cjob = unsafe {
+            crate::wardrobe_native::detour_or_chain_rva(
+                RVA_COPY_JOB,
+                PROLOGUE_COPY_JOB,
+                hook_copy_job as *const () as usize,
+                &ORIG_COPY_JOB,
+            )
+        };
         viper::log!(
-            "height: hooks ready (ApplyScale={:?}, SetMatrix={:?}, PoseUpdate={:?}, SkelUpdate={:?}, SmhBBox={:?}, SmhSim={:?}, Cloth={:?})",
-            m_apply, m_mat, m_pose, m_upd, m_smh, m_sim, m_cloth
+            "height: hooks ready (ApplyScale={:?}, SetMatrix={:?}, PoseUpdate={:?}, SkelUpdate={:?}, SmhBBox={:?}, SmhSim={:?}, Cloth={:?}, PoseJob={:?}, CopyJob={:?})",
+            m_apply, m_mat, m_pose, m_upd, m_smh, m_sim, m_cloth, m_pjob, m_cjob
         );
     }
 
@@ -3589,6 +4039,19 @@ mod runtime {
         HOOK_ENABLED.store(false, Ordering::Release);
         SLOT_YIELDING[0].store(false, Ordering::Release);
         SLOT_YIELDING[1].store(false, Ordering::Release);
+        SLOT_GROUND_Z_BITS[0].store(0, Ordering::Release);
+        SLOT_GROUND_Z_BITS[1].store(0, Ordering::Release);
+        for s in 0..2 {
+            let secmo = SECMO_SAVED_PTR[s].swap(0, Ordering::AcqRel);
+            if valid_ptr(secmo) {
+                let w = f32::from_bits(SECMO_SAVED_W_BITS[s].load(Ordering::Acquire));
+                if w.is_finite() && w > 0.001 && w <= 1.05 {
+                    wr_f32(secmo + 0x18C, w);
+                }
+            }
+            FRAME_OWNER_CACHE[s].store(0, Ordering::Release);
+            FRAME_TRACKERS[s].lock().reset();
+        }
         clear_tracked_peds();
     }
 
@@ -4659,5 +5122,52 @@ mod tests {
         assert!(t1[2].abs() <= 0.025, "bounce must stay strictly clamped");
         // Double-process guard: repeating the exact output on the same frame (`crSkeleton::Update`) is skipped!
         assert!(butt.step_with_impulse(0x2000, q1, t1, 2.0, [0.0, 0.0, 10.0], 0.9).is_none());
+    }
+
+    #[test]
+    fn frame_shift_tracker_syncs_negative_lt_1_grounding_to_hair_cloth_copies_without_physics_drift() {
+        let mut tr = FrameShiftTracker::new();
+        let owner = 0xAAAA_0000usize;
+        let map = 0xBBBB_0000usize;
+        let state = 0x1000_0000usize;
+        let work = 0x2000_0000usize;
+        let hair_out = 0x3000_0000usize;
+        let cloth_out = 0x4000_0000usize;
+        let dz = foot_ground_local_dz(0.85); // negative shift (~ -0.163 m!)
+        assert!(dz < -0.15);
+
+        tr.note_pose_job(owner, map, work);
+
+        // 1. Fresh unshifted work frame posed in PoseAndUpdateFused -> full dz applied to obj[] & frame!
+        let (obj_dz1, wr_z1) = tr.on_pose_update(work, 0.0, dz);
+        assert!((obj_dz1 - dz).abs() < 1e-5);
+        assert!((wr_z1.unwrap() - dz).abs() < 1e-5);
+
+        // 2. Re-posing the same already-shifted work frame -> ZERO double shift on obj[] & frame!
+        let (obj_dz2, wr_z2) = tr.on_pose_update(work, dz, dz);
+        assert!(obj_dz2.abs() < 1e-6, "must never double-shift obj[], got {obj_dz2}");
+        assert!(wr_z2.is_none());
+
+        // 3. Copy job: state -> work (role 3 input) discovers state frame; work -> hair_out (output)
+        //    inherits shift cleanly when source already shifted, OR applies dz when fresh!
+        assert!(tr.on_copy_job(work, state, 0x400, 0.0, 0.0, dz).is_none());
+        assert_eq!(tr.state_frame, state);
+
+        // Fresh unshifted work -> hair_out & cloth_out -> receives exact signed negative dz!
+        let hair_z = tr.on_copy_job(hair_out, work, 0x400, 0.0, 0.0, dz).unwrap();
+        assert!((hair_z - dz).abs() < 1e-5);
+        let cloth_z = tr.on_copy_job(cloth_out, work, 0x400, 0.0, 0.0, dz).unwrap();
+        assert!((cloth_z - dz).abs() < 1e-5);
+
+        // Copying work -> state stores shifted state, and next frame's state -> work input MUST strip dz!
+        let st_z = tr.on_copy_job(state, work, 0x400, 0.0, 0.0, dz).unwrap();
+        assert!((st_z - dz).abs() < 1e-5);
+        let work_clean = tr.on_copy_job(work, state, 0x400, st_z, st_z, dz).unwrap();
+        assert!(work_clean.abs() < 1e-5, "input copy must strip shift back to 0.0, got {work_clean}");
+
+        // 4. Preserving groom[+0xAB] colliders when Live Physics + hair_hit active!
+        assert!(!should_clear_groom_colliders(false, true));
+        assert!(should_clear_groom_colliders(true, true));
+        assert!(should_clear_groom_colliders(false, false));
     }
 }

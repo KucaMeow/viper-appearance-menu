@@ -416,6 +416,7 @@ impl MenuHandler for SharedMenu {
             w.screen.hide(g);
             studio_mouse::set_active(false);
             camera::set_trigger_zoom_suppressed(false);
+            camera::set_slider_input_armed(false);
             w.studio_drag.clear();
             w.studio_scrub.reset();
             if w.opened_on_phone {
@@ -462,6 +463,7 @@ impl MenuHandler for SharedMenu {
         w.menu_open = false;
         studio_mouse::set_active(false);
         camera::set_trigger_zoom_suppressed(false);
+        camera::set_slider_input_armed(false);
         w.studio_drag.clear();
         w.studio_scrub.reset();
         w.screen.hide(g);
@@ -7578,6 +7580,7 @@ impl Wardrobe {
         let Some(page_id) = menu.page().map(|p| p.id) else {
             studio_mouse::set_active(false);
             camera::set_trigger_zoom_suppressed(false);
+            camera::set_slider_input_armed(false);
             self.studio_drag.clear();
             self.studio_scrub.reset();
             return;
@@ -7586,18 +7589,11 @@ impl Wardrobe {
         let is_shop = page_id == SHOP && self.shop.is_some();
         if !self.screen.is_shown() && !is_slider_pg {
             camera::set_trigger_zoom_suppressed(false);
+            camera::set_slider_input_armed(false);
             return;
         }
 
         let now_ms = g.now_ms();
-        let pad = camera::read_unified_pad(now_ms, false);
-        let shift_down = viper_rt::win32::async_key_down(0x10);
-        let ctrl_down = viper_rt::win32::async_key_down(0x11);
-        let lt_down = pad.lt > 0.25;
-        let rt_down = pad.rt > 0.25;
-        let fine = shift_down || lt_down;
-        let fast = ctrl_down || rt_down;
-
         // 1. Instant single-tap ±1 + progressive hold-to-scrub D-Pad / Arrow + X/Del/R reset on slider pages.
         let sel = menu.page().map_or(0, |p| p.selected());
         let on_slider_row = is_slider_pg
@@ -7609,30 +7605,51 @@ impl Wardrobe {
         // Suppress Studio Camera LT/RT zoom whenever the highlighted row is a continuous slider
         // so LT (Fine) and RT (Fast) work purely as slider speed modifiers! (LB/RB still zoom.)
         camera::set_trigger_zoom_suppressed(on_slider_row);
+        camera::set_slider_input_armed(on_slider_row);
 
         if is_slider_pg && on_slider_row {
-            let left_held = (pad.buttons & viper_rt::pad::BTN_DPAD_LEFT != 0)
-                || viper_rt::win32::async_key_down(0x25);
-            let right_held = (pad.buttons & viper_rt::pad::BTN_DPAD_RIGHT != 0)
-                || viper_rt::win32::async_key_down(0x27);
-            let dir: i8 = match (left_held, right_held) {
-                (true, false) => -1,
-                (false, true) => 1,
-                _ => 0,
-            };
-            let scrub = self.studio_scrub.tick(dir, now_ms, fine, fast);
-            if scrub.abs() > 1e-4 {
-                studio_mouse::hide_cursor();
-                let _ = self.step_studio_slider(g, menu, page_id, sel, scrub, true);
-            }
+            if camera::is_render_hook_firing() {
+                // Drain 60–240 Hz render-frame latched D-Pad / Arrow taps + hold scroll + X/Del/R
+                // reset edges -> ZERO missed rapid taps even when script ticks wake every 200–500 ms!
+                let (latched_steps, latched_reset) = camera::take_latched_slider_input();
+                if latched_steps.abs() > 1e-4 {
+                    studio_mouse::hide_cursor();
+                    let _ = self.step_studio_slider(g, menu, page_id, sel, latched_steps, true);
+                }
+                if latched_reset {
+                    let _ = self.reset_studio_slider(g, menu, page_id, sel);
+                }
+                self.studio_scrub.reset();
+                self.studio_reset_was_down = false;
+            } else {
+                let pad = camera::read_unified_pad(now_ms, false);
+                let shift_down = viper_rt::win32::async_key_down(0x10);
+                let ctrl_down = viper_rt::win32::async_key_down(0x11);
+                let fine = shift_down || pad.lt > 0.25;
+                let fast = ctrl_down || pad.rt > 0.25;
+                let left_held = (pad.buttons & viper_rt::pad::BTN_DPAD_LEFT != 0)
+                    || viper_rt::win32::async_key_down(0x25);
+                let right_held = (pad.buttons & viper_rt::pad::BTN_DPAD_RIGHT != 0)
+                    || viper_rt::win32::async_key_down(0x27);
+                let dir: i8 = match (left_held, right_held) {
+                    (true, false) => -1,
+                    (false, true) => 1,
+                    _ => 0,
+                };
+                let scrub = self.studio_scrub.tick(dir, now_ms, fine, fast);
+                if scrub.abs() > 1e-4 {
+                    studio_mouse::hide_cursor();
+                    let _ = self.step_studio_slider(g, menu, page_id, sel, scrub, true);
+                }
 
-            let reset_down = (pad.buttons & viper_rt::pad::BTN_X != 0)
-                || viper_rt::win32::async_key_down(0x2E) // VK_DELETE
-                || viper_rt::win32::async_key_down(0x52); // VK_R
-            if reset_down && !self.studio_reset_was_down {
-                let _ = self.reset_studio_slider(g, menu, page_id, sel);
+                let reset_down = (pad.buttons & viper_rt::pad::BTN_X != 0)
+                    || viper_rt::win32::async_key_down(0x2E) // VK_DELETE
+                    || viper_rt::win32::async_key_down(0x52); // VK_R
+                if reset_down && !self.studio_reset_was_down {
+                    let _ = self.reset_studio_slider(g, menu, page_id, sel);
+                }
+                self.studio_reset_was_down = reset_down;
             }
-            self.studio_reset_was_down = reset_down;
         } else {
             self.studio_scrub.reset();
             self.studio_reset_was_down = false;
@@ -9139,8 +9156,12 @@ impl MenuHandler for Wardrobe {
             }
             Event::Side { page, right } if studio_slider_page(page) => {
                 let now_ms = g.now_ms();
-                // Skip if `tick_studio_interaction`'s `ScrubAccel` already emitted the rising-edge ±1 step!
-                if !self.studio_scrub.recently_stepped_edge(now_ms) {
+                // Skip if our 60–240 Hz `SliderLatch` (or fallback `ScrubAccel`) already captured
+                // the rising-edge tap step so a single tap NEVER double-steps!
+                let already_handled = camera::is_render_hook_firing()
+                    || camera::recently_latched_slider_edge(now_ms)
+                    || self.studio_scrub.recently_stepped_edge(now_ms);
+                if !already_handled {
                     let pad = camera::read_unified_pad(now_ms, false);
                     let fine = viper_rt::win32::async_key_down(0x10) || pad.lt > 0.25;
                     let fast = viper_rt::win32::async_key_down(0x11) || pad.rt > 0.25;

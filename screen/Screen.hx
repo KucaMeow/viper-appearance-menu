@@ -88,14 +88,20 @@ class View extends Sprite {
 		hints.multiline = true;
 
 		cursor = new Shape();
-		cursor.graphics.lineStyle(2.5, 0x0A1020, 0.95);
-		cursor.graphics.beginFill(0xFFFFFF, 0.98);
-		cursor.graphics.drawCircle(0, 0, 7.5);
-		cursor.graphics.endFill();
-		cursor.graphics.lineStyle();
-		cursor.graphics.beginFill(0x2D8CFF, 1.0);
-		cursor.graphics.drawCircle(0, 0, 3.0);
-		cursor.graphics.endFill();
+		try {
+			cursor.graphics.lineStyle(2.5, 0x0A1020, 0.95);
+			cursor.graphics.beginFill(0xFFFFFF, 0.98);
+			cursor.graphics.drawCircle(0, 0, 7.5);
+			cursor.graphics.endFill();
+			cursor.graphics.lineStyle();
+			cursor.graphics.beginFill(0x2D8CFF, 1.0);
+			cursor.graphics.drawCircle(0, 0, 3.0);
+			cursor.graphics.endFill();
+		} catch (_:Dynamic) {
+			cursor.graphics.beginFill(0xFFFFFF, 0.98);
+			cursor.graphics.drawRect(-6, -6, 12, 12);
+			cursor.graphics.endFill();
+		}
 		cursor.visible = false;
 		addChild(cursor);
 
@@ -122,8 +128,11 @@ class View extends Sprite {
 
 	// Auto-downscales font size from `maxSize` down to `minSize` so long labels never truncate,
 	// falling back to a clean "…" ellipsis only if still wider at `minSize`.
+	// IMPORTANT (Scaleform GFx AS3): NEVER call `t.setTextFormat(fmt)` before `t.text = s` or on
+	// an empty string — GFx throws an AS3 RangeError on empty `TextField.setTextFormat`!
 	function placeFit(t:TextField, font:String, maxSize:Int, minSize:Int, align:TextFormatAlign,
 			x:Float, y:Float, w:Float, h:Float, s:String, color:Int) {
+		var txt = s == null ? "" : s;
 		t.x = x;
 		t.y = y;
 		t.width = w;
@@ -131,27 +140,31 @@ class View extends Sprite {
 		var sz = maxSize;
 		var fmt = new TextFormat(font, sz, color, null, null, null, null, null, align);
 		t.defaultTextFormat = fmt;
-		t.setTextFormat(fmt);
-		t.text = s;
-		while (sz > minSize && t.textWidth > w - 8) {
-			sz -= 1;
-			fmt.size = sz;
-			t.defaultTextFormat = fmt;
+		t.text = txt;
+		if (txt.length > 0) {
 			t.setTextFormat(fmt);
-		}
-		if (t.textWidth > w - 8 && s.length > 4) {
-			var lo = 1;
-			var hi = s.length;
-			while (lo < hi) {
-				var mid = (lo + hi + 1) >> 1;
-				t.text = s.substr(0, mid) + "…";
-				if (t.textWidth <= w - 8) {
-					lo = mid;
-				} else {
-					hi = mid - 1;
-				}
+			while (sz > minSize && t.textWidth > w - 8) {
+				sz -= 1;
+				fmt.size = sz;
+				t.defaultTextFormat = fmt;
+				t.setTextFormat(fmt);
 			}
-			t.text = s.substr(0, lo) + "…";
+			if (t.textWidth > w - 8 && txt.length > 4) {
+				var lo = 1;
+				var hi = txt.length;
+				while (lo < hi) {
+					var mid = (lo + hi + 1) >> 1;
+					t.text = txt.substr(0, mid) + "…";
+					t.setTextFormat(fmt);
+					if (t.textWidth <= w - 8) {
+						lo = mid;
+					} else {
+						hi = mid - 1;
+					}
+				}
+				t.text = txt.substr(0, lo) + "…";
+				t.setTextFormat(fmt);
+			}
 		}
 		// Vertically center slightly when shrunk.
 		t.y = y + (maxSize - sz) * 0.45;
@@ -165,7 +178,11 @@ class View extends Sprite {
 
 	function roundRect(x:Float, y:Float, w:Float, h:Float, r:Float, color:Int, alpha:Float) {
 		bg.graphics.beginFill(color, alpha);
-		bg.graphics.drawRoundRect(x, y, w, h, r, r);
+		try {
+			bg.graphics.drawRoundRect(x, y, w, h, r, r);
+		} catch (_:Dynamic) {
+			bg.graphics.drawRect(x, y, w, h);
+		}
 		bg.graphics.endFill();
 	}
 
@@ -193,6 +210,16 @@ class View extends Sprite {
 	 * - `style`: `name \t count` ("2/5"), or "" for a piece with one style.
 	 */
 	@:keep public function wr_set(scale:Float, titleText:String, subText:String, search:String, counterText:String, rows:String, highlighted:Int,
+			style:String, aboutText:String, hintText:String):Bool {
+		try {
+			return wr_set_inner(scale, titleText, subText, search, counterText, rows, highlighted, style, aboutText, hintText);
+		} catch (_:Dynamic) {
+			visible = true;
+			return true;
+		}
+	}
+
+	function wr_set_inner(scale:Float, titleText:String, subText:String, search:String, counterText:String, rows:String, highlighted:Int,
 			style:String, aboutText:String, hintText:String):Bool {
 		scaleX = scaleY = scale;
 		bg.graphics.clear();
@@ -365,11 +392,13 @@ class View extends Sprite {
 	}
 
 	@:keep public function wr_cursor(x:Float, y:Float, on:Bool):Bool {
-		cursor.visible = on && visible;
-		if (on) {
-			cursor.x = x;
-			cursor.y = y;
-		}
+		try {
+			cursor.visible = on && visible;
+			if (on) {
+				cursor.x = x;
+				cursor.y = y;
+			}
+		} catch (_:Dynamic) {}
 		return true;
 	}
 

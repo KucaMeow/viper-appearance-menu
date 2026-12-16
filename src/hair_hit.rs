@@ -22,9 +22,10 @@ use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 /// Size of one collision bound object passed in `rdx` to `0x04EE_4640` / `0x04EE_49C0`.
 pub const BOUND_BYTES: usize = 0x90;
 
-/// Verified GTA VI 1.0.2.1 slot hashes for hats and helmets (`joaat("hats")`, `joaat("helmets")`).
+/// Verified GTA VI 1.0.2.1 slot hashes for hats, helmets, and shared hat/mask headwear.
 pub const SLOT_HATS: u32 = 0x9925_C067;
 pub const SLOT_HELMETS: u32 = 0x119F_1244;
+pub const SLOT_HEADWEAR_SHARED: u32 = 0xB8F8_D0AE;
 
 /// Maximum number of concurrent hair worker threads given private `0x90`-byte scratch slots.
 pub const MAX_WORKERS: usize = 400;
@@ -299,7 +300,7 @@ mod runtime {
             let Some(slot) = crate::safe_mem::try_read::<u32>(piece + 0x1C) else {
                 return 0;
             };
-            if slot != SLOT_HATS && slot != SLOT_HELMETS {
+            if slot != SLOT_HATS && slot != SLOT_HELMETS && slot != SLOT_HEADWEAR_SHARED {
                 continue;
             }
             let Some(item) = crate::safe_mem::try_read::<u32>(piece + 0x10) else {
@@ -514,6 +515,10 @@ mod runtime {
         TARGETS_ACTIVE.store(any, Ordering::Release);
     }
 
+    pub fn is_active() -> bool {
+        ENABLED.load(Ordering::Acquire)
+    }
+
     pub fn shutdown() {
         ENABLED.store(false, Ordering::Release);
         TARGETS_ACTIVE.store(false, Ordering::Release);
@@ -526,12 +531,19 @@ mod runtime {
 #[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
 mod runtime {
     pub fn install() {}
+    pub fn is_active() -> bool {
+        false
+    }
     pub fn publish_targets(_entries: &[(usize, f32, f32)], _now_ms: u64) {}
     pub fn shutdown() {}
 }
 
 pub fn install() {
     runtime::install();
+}
+
+pub fn is_active() -> bool {
+    runtime::is_active()
 }
 
 pub fn publish_targets(entries: &[(usize, f32, f32)], now_ms: u64) {

@@ -64,6 +64,7 @@ pub struct View {
 struct Screen {
     movie: Option<Movie>,
     failed: bool,
+    retry_misses: u8,
     want: Option<View>,
     shown: Option<View>,
     running: bool,
@@ -172,6 +173,7 @@ impl Screen {
         ];
         match m.call(g, "root.wr_set", &args).and_then(|_| m.show(g)) {
             Ok(()) => {
+                self.retry_misses = 0;
                 if self.shown.is_none() {
                     viper::log!("screen: shown");
                 }
@@ -182,8 +184,14 @@ impl Screen {
                 }
             }
             Err(e) => {
-                viper::log!("screen: {e}");
-                self.failed = true;
+                // Allow up to 12 ticks (~600 ms) for Scaleform's frame-1 AS3 `Screen.main()` to
+                // finish attaching `root.wr_set` before giving up permanently.
+                if self.shown.is_none() && self.retry_misses < 12 {
+                    self.retry_misses = self.retry_misses.saturating_add(1);
+                } else {
+                    viper::log!("screen: {e}");
+                    self.failed = true;
+                }
             }
         }
     }

@@ -9,7 +9,7 @@ use alloc::rc::Rc;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::f32::consts::PI;
-use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use viper::{Camera, Error, Flow, Game, Key, Ped, Result, ScriptHandle, Vec3};
 use viper_rt::command::{self as raw, Args};
@@ -101,6 +101,115 @@ pub fn set_trigger_zoom_suppressed(suppressed: bool) {
 #[inline]
 pub fn is_trigger_zoom_suppressed() -> bool {
     TRIGGER_ZOOM_SUPPRESSED.load(Ordering::Acquire)
+}
+
+/// Lock-free 60–240 Hz slider D-Pad/Arrow edge & hold latch driven directly inside
+/// `S_CAM_FINAL_SET` (`0x05DB_2BD0`) so quick 30–70 ms human D-Pad taps are NEVER missed
+/// between slower ~15–30 Hz script ticks!
+pub struct SliderLatch {
+    scrub: crate::studio_mouse::ScrubAccel,
+    reset_was_down: bool,
+    pending_frac_x100: f32,
+    steps_x100: AtomicI32,
+    reset_edge: AtomicBool,
+    last_edge_ms: AtomicU64,
+}
+
+impl SliderLatch {
+    pub const fn new() -> Self {
+        Self {
+            scrub: crate::studio_mouse::ScrubAccel::new(),
+            reset_was_down: false,
+            pending_frac_x100: 0.0,
+            steps_x100: AtomicI32::new(0),
+            reset_edge: AtomicBool::new(false),
+            last_edge_ms: AtomicU64::new(0),
+        }
+    }
+
+    pub fn reset_state(&mut self) {
+        self.scrub.reset();
+        self.reset_was_down = false;
+        self.pending_frac_x100 = 0.0;
+        self.steps_x100.store(0, Ordering::Release);
+        self.reset_edge.store(false, Ordering::Release);
+    }
+
+    /// Called at 60–240 Hz on every display frame while a slider row is focused.
+    /// Latches every single rising-edge tap (`±20` Fine / `±100` Normal / `±300` Fast, x100 units)
+    /// plus smooth continuous hold-to-scrub steps past `260 ms` and `X`/`Del`/`R` reset edges.
+    pub fn poll_60hz(&mut self, dir: i8, now_ms: u64, fine: bool, fast: bool, reset_down: bool) {
+        let prev_dir = self.scrub.dir();
+        let delta = self.scrub.tick(dir, now_ms, fine, fast);
+        if dir != 0 && dir != prev_dir {
+            self.last_edge_ms.store(now_ms.max(1), Ordering::Release);
+        }
+        if delta != 0.0 && delta.is_finite() {
+            let total = self.pending_frac_x100 + delta * 100.0;
+            let whole = if total >= 0.0 {
+                (total + 0.5) as i32
+            } else {
+                (total - 0.5) as i32
+            };
+            if whole != 0 {
+                self.pending_frac_x100 = total - (whole as f32);
+                self.steps_x100.fetch_add(whole, Ordering::AcqRel);
+            } else {
+                self.pending_frac_x100 = total;
+            }
+        } else if dir == 0 {
+            self.pending_frac_x100 = 0.0;
+        }
+        if reset_down && !self.reset_was_down {
+            self.reset_edge.store(true, Ordering::Release);
+        }
+        self.reset_was_down = reset_down;
+    }
+
+    /// Drains all latched slider steps (in standard step units) and any pending reset edge.
+    #[inline]
+    pub fn drain(&self) -> (f32, bool) {
+        let raw = self.steps_x100.swap(0, Ordering::AcqRel);
+        let rst = self.reset_edge.swap(false, Ordering::AcqRel);
+        (raw as f32 * 0.01, rst)
+    }
+
+    /// Returns `true` if a rising-edge D-Pad/Arrow tap was latched within the last `220 ms`,
+    /// preventing `Event::Side` from double-stepping the same tap.
+    #[inline]
+    pub fn recently_stepped_edge(&self, now_ms: u64) -> bool {
+        let t = self.last_edge_ms.load(Ordering::Acquire);
+        t != 0 && now_ms.saturating_sub(t) <= 220
+    }
+}
+
+static SLIDER_INPUT_ARMED: AtomicBool = AtomicBool::new(false);
+static SLIDER_LATCH_CLEAR_REQ: AtomicBool = AtomicBool::new(false);
+static mut RENDER_SLIDER_LATCH: SliderLatch = SliderLatch::new();
+
+pub fn set_slider_input_armed(armed: bool) {
+    let prev = SLIDER_INPUT_ARMED.swap(armed, Ordering::AcqRel);
+    if !armed && prev {
+        SLIDER_LATCH_CLEAR_REQ.store(true, Ordering::Release);
+        // SAFETY: atomic fields on `RENDER_SLIDER_LATCH` are safe to clear from any thread.
+        unsafe {
+            let _ = (&*core::ptr::addr_of!(RENDER_SLIDER_LATCH)).drain();
+        }
+    }
+}
+
+pub fn take_latched_slider_input() -> (f32, bool) {
+    // SAFETY: `drain()` touches only atomic fields (`steps_x100`, `reset_edge`).
+    unsafe { (&*core::ptr::addr_of!(RENDER_SLIDER_LATCH)).drain() }
+}
+
+pub fn recently_latched_slider_edge(now_ms: u64) -> bool {
+    // SAFETY: `recently_stepped_edge()` reads only the atomic `last_edge_ms`.
+    unsafe { (&*core::ptr::addr_of!(RENDER_SLIDER_LATCH)).recently_stepped_edge(now_ms) }
+}
+
+pub fn is_render_hook_firing() -> bool {
+    render_hook::is_firing(viper_rt::sys::now_us())
 }
 
 /// Lock-free mouse orbit/pan/zoom delta accumulators fed by Studio UI WndProc when dragging
@@ -552,9 +661,29 @@ fn combine_input(table: &KeyTable, pad: PadAxes) -> CameraInput {
     combine_input_with_opts(table, pad, false)
 }
 
-/// Whether any keyboard key is physically held down (used to ignore LARP's keyboard stand-in pad).
-fn keyboard_busy(table: &KeyTable) -> bool {
-    (0x08u8..=0xFE).any(|vk| table.vk_down(vk))
+/// Whether any keyboard camera or movement key is physically held down (used ONLY to suppress
+/// LARP's fake keyboard-to-pad `PAD_DEVICES` mirror — NEVER silences real XInput or GameInput
+/// controllers, and NEVER triggers on unrelated keys like CapsLock, NumLock, or mouse buttons!).
+fn keyboard_camera_busy(table: &KeyTable) -> bool {
+    const CAMERA_AND_MOVE_KEYS: [Key; 16] = [
+        Key::W,
+        Key::A,
+        Key::S,
+        Key::D,
+        Key::Q,
+        Key::E,
+        Key::Insert,
+        Key::Delete,
+        Key::Home,
+        Key::End,
+        Key::Numpad3,
+        Key::Numpad9,
+        Key::Up,
+        Key::Down,
+        Key::Left,
+        Key::Right,
+    ];
+    CAMERA_AND_MOVE_KEYS.iter().any(|&k| table.is_down(k))
 }
 
 /// Reads Right Stick, LT/RT, and buttons (`LB`/`RB`/`DPAD`/`X`) from the game's own pad devices
@@ -601,6 +730,9 @@ fn read_game_device_unified() -> UnifiedPad {
 /// Unified controller reader merging XInput, VIper bus buttons, GameInput, and GTA VI `PAD_DEVICES`.
 /// Works identically across Xbox, DualSense, GameInput, and LARP/VODKA/Darner pads for both Studio
 /// Camera and slider D-Pad/LT/RT controls.
+///
+/// NOTE: Real hardware controllers (`xinput_get_state` and lock-free `read_gameinput`) are NEVER
+/// gated by `keyboard_busy` — only `PAD_DEVICES` (which may carry LARP's keyboard stand-in) is!
 pub fn read_unified_pad(now_ms: u64, keyboard_busy: bool) -> UnifiedPad {
     let mut out = UnifiedPad::default();
     let gp_state = viper_rt::pad::read_game_pad(now_ms);
@@ -622,45 +754,56 @@ pub fn read_unified_pad(now_ms: u64, keyboard_busy: bool) -> UnifiedPad {
             }
         }
     }
+    if let Some(gi) = viper_rt::pad::read_gameinput() {
+        let pad = UnifiedPad {
+            buttons: viper_rt::pad::gameinput_to_xinput(gi.buttons),
+            rx: finite_unit(gi.right_x),
+            ry: finite_unit(gi.right_y),
+            lt: finite_trigger(gi.left_trigger),
+            rt: finite_trigger(gi.right_trigger),
+        };
+        out = combine_unified_pad(out, pad);
+    }
     if !keyboard_busy {
-        if let Some(gi) = viper_rt::pad::read_gameinput() {
-            let pad = UnifiedPad {
-                buttons: viper_rt::pad::gameinput_to_xinput(gi.buttons),
-                rx: finite_unit(gi.right_x),
-                ry: finite_unit(gi.right_y),
-                lt: finite_trigger(gi.left_trigger),
-                rt: finite_trigger(gi.right_trigger),
-            };
-            out = combine_unified_pad(out, pad);
-        }
         out = combine_unified_pad(out, read_game_device_unified());
     }
     out
 }
 
-/// Fast zero-stall render-thread controller read (`PAD_DEVICES` volatile + XInput fallback) so
-/// `S_CAM_FINAL_SET` (`0x05DB_2BD0`) integrates smooth 60–240 Hz camera motion on EVERY display frame.
-fn read_pad_axes_fast(keyboard_busy: bool) -> PadAxes {
+/// Fast zero-stall 60–240 Hz render-thread controller read merging real hardware XInput,
+/// free-threaded `IGameInput` (DualSense / Xbox / HID), and GTA VI `PAD_DEVICES` volatile state!
+/// Used directly inside `S_CAM_FINAL_SET` (`0x05DB_2BD0`) for silky 60–240 Hz Studio Camera motion
+/// AND zero-drop D-Pad slider edge latching!
+fn read_unified_pad_60hz(keyboard_busy: bool) -> UnifiedPad {
     let mut out = if !keyboard_busy {
-        PadAxes::from(read_game_device_unified())
+        read_game_device_unified()
     } else {
-        PadAxes::default()
+        UnifiedPad::default()
     };
     if viper_rt::win32::focused_window().is_some() {
         for user_index in 0..4u32 {
             if let Some(st) = viper_rt::win32::xinput_get_state(user_index) {
                 let gp = st.gamepad;
-                let axes = PadAxes {
+                let pad = UnifiedPad {
+                    buttons: gp.buttons,
                     rx: finite_unit(f32::from(gp.thumb_rx) / 32767.0),
                     ry: finite_unit(f32::from(gp.thumb_ry) / 32767.0),
                     lt: finite_trigger(f32::from(gp.left_trigger) / 255.0),
                     rt: finite_trigger(f32::from(gp.right_trigger) / 255.0),
-                    lb: (gp.buttons & viper_rt::pad::BTN_LB) != 0,
-                    rb: (gp.buttons & viper_rt::pad::BTN_RB) != 0,
                 };
-                out = combine_pad_axes(out, axes);
+                out = combine_unified_pad(out, pad);
             }
         }
+    }
+    if let Some(gi) = viper_rt::pad::read_gameinput() {
+        let pad = UnifiedPad {
+            buttons: viper_rt::pad::gameinput_to_xinput(gi.buttons),
+            rx: finite_unit(gi.right_x),
+            ry: finite_unit(gi.right_y),
+            lt: finite_trigger(gi.left_trigger),
+            rt: finite_trigger(gi.right_trigger),
+        };
+        out = combine_unified_pad(out, pad);
     }
     out
 }
@@ -723,7 +866,7 @@ impl State {
         // we mirror its pose back to `cam.look_at` so game culling/streaming stays 100% aligned.
         render_hook::publish_anchor(pos, front, focus, self.focus_gen);
 
-        let (from, target) = if render_hook::is_installed() {
+        let (from, target) = if render_hook::is_firing(now_us) {
             if let Some(mirrored) = render_hook::read_mirrored_pose() {
                 mirrored
             } else {
@@ -732,7 +875,7 @@ impl State {
             }
         } else {
             let table = keys::read_game_keyboard();
-            let pad = PadAxes::from(read_unified_pad(now, keyboard_busy(&table)));
+            let pad = PadAxes::from(read_unified_pad(now, keyboard_camera_busy(&table)));
             let input = combine_input_with_opts(&table, pad, is_trigger_zoom_suppressed());
             let mouse = take_mouse_delta();
             let at = self.rig.step_with_mouse(focus, input, mouse, dt);
@@ -817,6 +960,7 @@ mod render_hook {
     static MIRROR_TY: AtomicU32 = AtomicU32::new(0);
     static MIRROR_TZ: AtomicU32 = AtomicU32::new(0);
 
+    static LAST_HOOK_US: AtomicU64 = AtomicU64::new(0);
     static LAST_RENDER_US: AtomicU64 = AtomicU64::new(0);
     static mut RENDER_RIG: Rig = Rig { orbit: 0.0, height_offset: 0.0, zoom: 1.0, at: None };
     static mut LAST_FOCUS_GEN: u32 = 0;
@@ -838,6 +982,17 @@ mod render_hook {
     #[inline]
     pub fn is_installed() -> bool {
         HOOK_INSTALLED.load(Ordering::Acquire)
+    }
+
+    /// Returns `true` only when `S_CAM_FINAL_SET` (`0x05DB_2BD0`) is installed AND actively firing
+    /// (heartbeat updated within the last `250 ms`), guaranteeing automatic script fallback if ever silent!
+    #[inline]
+    pub fn is_firing(now_us: u64) -> bool {
+        if !HOOK_INSTALLED.load(Ordering::Acquire) {
+            return false;
+        }
+        let last = LAST_HOOK_US.load(Ordering::Acquire);
+        last != 0 && now_us.saturating_sub(last) <= 250_000
     }
 
     pub fn publish_anchor(pos: Vec3, front: f32, focus: Focus, focus_gen: u32) {
@@ -903,6 +1058,37 @@ mod render_hook {
             core::mem::transmute(base + CV_COPY_RVA);
         copy_fn(final_frame, src_frame);
 
+        let now_us = viper_rt::sys::now_us();
+        LAST_HOOK_US.store(now_us, Ordering::Release);
+
+        // 60–240 Hz Slider D-Pad / Arrow / Reset edge latching (runs even if Studio Camera is OFF!).
+        let slider_armed = SLIDER_INPUT_ARMED.load(Ordering::Acquire);
+        if SLIDER_LATCH_CLEAR_REQ.swap(false, Ordering::AcqRel) {
+            (*core::ptr::addr_of_mut!(RENDER_SLIDER_LATCH)).reset_state();
+        }
+        let mut cached_pad: Option<UnifiedPad> = None;
+        if slider_armed {
+            let up = read_unified_pad_60hz(false);
+            cached_pad = Some(up);
+            let now_ms = viper_rt::sys::now_ms();
+            let left_held = (up.buttons & viper_rt::pad::BTN_DPAD_LEFT != 0)
+                || viper_rt::win32::async_key_down(0x25);
+            let right_held = (up.buttons & viper_rt::pad::BTN_DPAD_RIGHT != 0)
+                || viper_rt::win32::async_key_down(0x27);
+            let dir: i8 = match (left_held, right_held) {
+                (true, false) => -1,
+                (false, true) => 1,
+                _ => 0,
+            };
+            let fine = viper_rt::win32::async_key_down(0x10) || up.lt > 0.25;
+            let fast = viper_rt::win32::async_key_down(0x11) || up.rt > 0.25;
+            let reset_down = (up.buttons & viper_rt::pad::BTN_X != 0)
+                || viper_rt::win32::async_key_down(0x2E)
+                || viper_rt::win32::async_key_down(0x52);
+            (*core::ptr::addr_of_mut!(RENDER_SLIDER_LATCH))
+                .poll_60hz(dir, now_ms, fine, fast, reset_down);
+        }
+
         if !ACTIVE.load(Ordering::Acquire) {
             return;
         }
@@ -929,7 +1115,6 @@ mod render_hook {
         }
 
         // True per-display-frame (60-240 Hz!) QPC dt + live input + Rig exponential smoothing!
-        let now_us = viper_rt::sys::now_us();
         let prev_us = LAST_RENDER_US.swap(now_us, Ordering::Relaxed);
         let gap_us = now_us.saturating_sub(prev_us);
         let dt = if prev_us == 0 || gap_us > 250_000 {
@@ -963,7 +1148,13 @@ mod render_hook {
         }
 
         let table = keys::read_game_keyboard();
-        let pad = read_pad_axes_fast(keyboard_busy(&table));
+        let kb_cam_busy = keyboard_camera_busy(&table);
+        let up = if !kb_cam_busy {
+            cached_pad.unwrap_or_else(|| read_unified_pad_60hz(false))
+        } else {
+            read_unified_pad_60hz(true)
+        };
+        let pad = PadAxes::from(up);
         let input = combine_input_with_opts(&table, pad, is_trigger_zoom_suppressed());
         let mouse = take_mouse_delta();
         let at = RENDER_RIG.step_with_mouse(focus, input, mouse, dt);
@@ -1070,6 +1261,9 @@ mod render_hook {
 mod render_hook {
     use super::*;
     pub fn is_installed() -> bool {
+        false
+    }
+    pub fn is_firing(_now_us: u64) -> bool {
         false
     }
     pub fn publish_anchor(_pos: Vec3, _front: f32, _focus: Focus, _focus_gen: u32) {}
@@ -1310,5 +1504,59 @@ mod tests {
             let ratio = (w[1] - w[0]).abs() / w[0].max(1e-5);
             assert!(ratio < 0.05, "choppy step jump detected: {} -> {}", w[0], w[1]);
         }
+    }
+
+    #[test]
+    fn keyboard_camera_busy_ignores_unrelated_vks_and_only_gates_camera_keys() {
+        // CapsLock (0x14), NumLock (0x90), mouse buttons (0x01..0x06), F8 (0x77) must NOT silence pads!
+        let mut raw = [0u8; 256];
+        for vk in [0x01usize, 0x02, 0x14, 0x77, 0x90, 0xA0] {
+            raw[vk] = 0x80;
+        }
+        assert!(!keyboard_camera_busy(&KeyTable(raw)));
+        // Actual keyboard camera keys (Insert, Home, W, etc.) DO report busy (to suppress LARP's fake pad mirror).
+        assert!(keyboard_camera_busy(&keys_with(&[Key::Insert])));
+        assert!(keyboard_camera_busy(&keys_with(&[Key::Home])));
+        assert!(keyboard_camera_busy(&keys_with(&[Key::W])));
+    }
+
+    #[test]
+    fn slider_latch_60hz_never_drops_rapid_40ms_dpad_taps_between_script_ticks() {
+        let mut latch = SliderLatch::new();
+        // Simulate 5 ultra-fast 32 ms taps spaced 64 ms apart (which a 20 Hz script tick would drop!).
+        // Display runs at 120 Hz (8 ms frames); script drains only once every 80 ms!
+        let mut total_steps = 0.0f32;
+        let mut t = 1000u64;
+        for tap in 0..5 {
+            // Press for 32 ms (4 frames at 8 ms)
+            for _ in 0..4 {
+                latch.poll_60hz(1, t, false, false, false);
+                t += 8;
+            }
+            // Release for 32 ms (4 frames at 8 ms)
+            for _ in 0..4 {
+                latch.poll_60hz(0, t, false, false, false);
+                t += 8;
+            }
+            if tap % 2 == 1 {
+                let (s, rst) = latch.drain();
+                assert!(!rst);
+                total_steps += s;
+            }
+        }
+        let (s, rst) = latch.drain();
+        assert!(!rst);
+        total_steps += s;
+        // Every single one of the 5 rapid taps MUST be captured as exact +1.0 step!
+        assert!((total_steps - 5.0).abs() < 1e-4, "expected 5.0 steps, got {total_steps}");
+        assert!(latch.recently_stepped_edge(t));
+
+        // Fine (LT) single tap -> exact -0.20 step; Fast (RT) single tap -> exact +3.00 step; X -> reset edge!
+        latch.poll_60hz(-1, t + 50, true, false, false);
+        latch.poll_60hz(0, t + 66, true, false, false);
+        latch.poll_60hz(1, t + 82, false, true, true);
+        let (s2, rst2) = latch.drain();
+        assert!(rst2, "expected latched X reset edge");
+        assert!((s2 - 2.80).abs() < 1e-4, "expected -0.20 + 3.00 = 2.80, got {s2}");
     }
 }
