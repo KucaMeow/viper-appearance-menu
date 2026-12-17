@@ -1215,6 +1215,10 @@ struct Wardrobe {
     vi_body_preview_dirty: Option<(usize, u64)>,
     /// Tracks whether the user has live unsaved slider edits active in `live_preview.json` for `[Jason, Lucia]`.
     vi_body_live_edited: [bool; 2],
+    /// Last resolved `vi_body.dll` `CharacterSlot` key (`"jason"`, `"lucia"`, `"mandy"`, `"vicky"`) per lead slot.
+    vi_body_char_key: [Option<&'static str>; 2],
+    /// Rate-limit timestamp (ms) for `sliders: vi_body live_preview` diagnostic logs.
+    last_vi_body_preview_log_ms: u64,
     /// One-shot per-session auto-cleanup flag for stale `beta.43..beta.52` floating piercing anchors
     /// (`0x1C69_E1D1`, `0xD8BA_063D`, `0x59BC_045A`) on `[Jason, Lucia]`.
     legacy_anchor_cleaned: [bool; 2],
@@ -2341,8 +2345,9 @@ impl Wardrobe {
             Go::BodyShape => menu.push(self.tree_page(g, Group::BodyShape, BODY_SHAPE, 0, BODY_SHAPE)),
             Go::BodySliders => {
                 let slot = self.slider_slot(g);
+                let char_key = self.resolve_vi_body_char_key(g, slot);
                 if self.sliders.cbbe_yielding() && !self.vi_body_live_edited[slot] {
-                    let _ = self.sliders.hydrate_slot_from_vi_body(slot);
+                    let _ = self.sliders.hydrate_slot_from_vi_body(slot, char_key);
                 }
                 menu.push(self.body_sliders_page(g));
             }
@@ -5820,20 +5825,60 @@ impl Wardrobe {
         self.sliders_dirty_since = Some(g.now_ms());
     }
 
+    /// Resolves the live `vi_body.dll` `CharacterSlot` key (`"jason"`, `"lucia"`, `"mandy"`, or `"vicky"`)
+    /// for `slot`, matching `VICBBE/crates/vi-body/src/rva.rs::identify_ped` 1:1 so `live_preview.json`
+    /// and `assignments.json` always target the exact character `vi_body.dll` is rendering (including
+    /// `bbc_mods.dll` Character Swap to Mandy / Vicky on Lucia's ped!).
+    fn resolve_vi_body_char_key(&mut self, g: &Game<'_>, slot: usize) -> &'static str {
+        let s = slot.min(1);
+        let fallback = if s == 0 { "jason" } else { "lucia" };
+        let resolved = if s == 0 {
+            "jason"
+        } else if let Ok(ped) = self.subject(g) {
+            let model_hash = ped.model().ok().map_or(0, |m| m.hash());
+            let mut worn: Vec<u32> = Vec::new();
+            if let Ok(items) = self.target_items(g) {
+                worn.reserve(items.len());
+                for it in items {
+                    worn.push(it.hash);
+                }
+            }
+            sliders::detect_vi_body_char_key(s, model_hash, &worn)
+        } else {
+            self.vi_body_char_key[s].unwrap_or(fallback)
+        };
+        if self.vi_body_char_key[s] != Some(resolved) {
+            self.vi_body_char_key[s] = Some(resolved);
+            // Character swapped (e.g. Lucia <-> Mandy <-> Vicky): allow fresh hydration from assignments.json!
+            self.vi_body_live_edited[s] = false;
+        }
+        resolved
+    }
+
     /// Marks `mods\body_studio\live_preview.json` dirty for a `120 ms` debounced atomic push so
     /// `vi_body.dll`'s `200 ms` hot-reload watcher applies Appearance Menu's live slider edits!
     fn mark_vi_body_preview_dirty(&mut self, g: &Game<'_>, slot: usize) {
         if slot < 2 {
+            let _ = self.resolve_vi_body_char_key(g, slot);
             self.vi_body_live_edited[slot] = true;
             self.vi_body_preview_dirty = Some((slot, g.now_ms()));
         }
     }
 
-    fn flush_vi_body_preview_now(&mut self, slot: usize) {
+    fn flush_vi_body_preview_now(&mut self, g: &Game<'_>, slot: usize) {
         self.vi_body_preview_dirty = None;
         if slot < 2 && self.sliders.cbbe_yielding() {
+            let char_key = self.resolve_vi_body_char_key(g, slot);
             let preset = self.sliders.live_preview_preset(slot);
-            let _ = sliders::write_cbbe_live_preview_to_disk(slot, &preset);
+            let ch_n = preset.values.len();
+            let (ok, path) = sliders::write_cbbe_live_preview_to_disk(char_key, &preset);
+            let now = g.now_ms();
+            if !ok || now.saturating_sub(self.last_vi_body_preview_log_ms) >= 1_000 {
+                self.last_vi_body_preview_log_ms = now;
+                viper::log!(
+                    "sliders: vi_body live_preview -> {path} (target={char_key}, channels={ch_n}, ok={ok})"
+                );
+            }
         }
     }
 
@@ -5843,7 +5888,7 @@ impl Wardrobe {
         let now = g.now_ms();
         if let Some((slot, since)) = self.vi_body_preview_dirty {
             if now.saturating_sub(since) >= 120 {
-                self.flush_vi_body_preview_now(slot);
+                self.flush_vi_body_preview_now(g, slot);
             }
         }
         if let Some(since) = self.sliders_dirty_since {
@@ -5856,7 +5901,7 @@ impl Wardrobe {
     /// Immediately flushes any pending debounced slider write (menu close / mod unload).
     fn flush_sliders_now(&mut self, g: &Game<'_>) {
         if let Some((slot, _)) = self.vi_body_preview_dirty {
-            self.flush_vi_body_preview_now(slot);
+            self.flush_vi_body_preview_now(g, slot);
         }
         if self.sliders_dirty_since.is_some() {
             self.write_sliders(g);
@@ -6086,8 +6131,9 @@ impl Wardrobe {
                 self.vi_body_live_edited[slot] = false;
                 self.vi_body_preview_dirty = None;
                 if self.sliders.cbbe_yielding() {
+                    let char_key = self.resolve_vi_body_char_key(g, slot);
                     let _ = sliders::clear_cbbe_live_preview_on_disk();
-                    let _ = sliders::sync_cbbe_assignment_to_disk(slot, "");
+                    let _ = sliders::sync_cbbe_assignment_to_disk(char_key, "");
                 }
                 let _ = self.apply_sliders_now(g, slot);
                 let who = if slot == 0 { "Jason" } else { "Lucia" };
@@ -6123,11 +6169,12 @@ impl Wardrobe {
                     is_custom: true,
                 };
                 if sliders::save_cbbe_preset_to_disk(&preset).is_some() {
+                    let char_key = self.resolve_vi_body_char_key(g, slot);
                     self.sliders.leads[slot].active_preset = name.clone();
                     self.vi_body_live_edited[slot] = false;
                     self.vi_body_preview_dirty = None;
                     let _ = sliders::clear_cbbe_live_preview_on_disk();
-                    let _ = sliders::sync_cbbe_assignment_to_disk(slot, &slug);
+                    let _ = sliders::sync_cbbe_assignment_to_disk(char_key, &slug);
                     self.write_sliders(g);
                     say(g, &format!("Saved CBBE preset: {name} (synced to Wardrobe)"));
                 } else {
@@ -6136,6 +6183,7 @@ impl Wardrobe {
             }
             SliderPresetRow::Disk(idx) => {
                 let Some(preset) = self.sliders.cbbe_presets.get(idx).cloned() else { return Ok(()) };
+                let char_key = self.resolve_vi_body_char_key(g, slot);
                 if preset.uncapped {
                     self.sliders.uncapped = true;
                 }
@@ -6145,7 +6193,7 @@ impl Wardrobe {
                 self.vi_body_live_edited[slot] = false;
                 self.vi_body_preview_dirty = None;
                 let _ = sliders::clear_cbbe_live_preview_on_disk();
-                let synced_vi_body = sliders::sync_cbbe_assignment_to_disk(slot, &preset.slug);
+                let synced_vi_body = sliders::sync_cbbe_assignment_to_disk(char_key, &preset.slug);
                 let (e_ok, r_ok) = self.apply_sliders_now(g, slot);
                 if self.sliders.cbbe_yielding() {
                     if synced_vi_body {
@@ -6161,6 +6209,7 @@ impl Wardrobe {
             }
             SliderPresetRow::Starter(idx) => {
                 let Some(preset) = sliders::STARTER_PRESETS.get(idx) else { return Ok(()) };
+                let char_key = self.resolve_vi_body_char_key(g, slot);
                 if preset.uncapped {
                     self.sliders.uncapped = true;
                 }
@@ -6173,7 +6222,7 @@ impl Wardrobe {
                 let (e_ok, r_ok) = self.apply_sliders_now(g, slot);
                 if self.sliders.cbbe_yielding() {
                     let slug = sliders::vicbbe_starter_slug(preset.id);
-                    if sliders::sync_cbbe_assignment_to_disk(slot, &slug) {
+                    if sliders::sync_cbbe_assignment_to_disk(char_key, &slug) {
                         say(g, &format!("Synced starter preset to Body Studio: {}", preset.name));
                     } else {
                         // Preset file wasn't on disk yet — export a compatible JSON so vi_body loads it on restart!
@@ -6193,7 +6242,7 @@ impl Wardrobe {
                             is_custom: true,
                         };
                         if sliders::save_cbbe_preset_to_disk(&disk_p).is_some()
-                            && sliders::sync_cbbe_assignment_to_disk(slot, &slug)
+                            && sliders::sync_cbbe_assignment_to_disk(char_key, &slug)
                         {
                             say(g, &format!("Exported & synced preset to Body Studio: {}", preset.name));
                         } else {
@@ -6499,21 +6548,26 @@ impl Wardrobe {
         let any_scale = scale_active0 || scale_active1;
         let face_any = face_active0 || face_active1;
         if !any_scale && !face_any {
-            if self.hair_targets_armed {
-                self.hair_targets_armed = false;
-                hair_hit::publish_targets(&[], g.now_ms());
-            }
-            if self.face_runtime_armed {
-                self.face_runtime_armed = false;
-                let now_ms = g.now_ms();
-                if let Ok(me) = g.player() {
-                    if me.is_alive() {
-                        let pslot = self.slider_slot(g);
-                        let paddr = me.entity().address();
+            let now_ms = g.now_ms();
+            if let Ok(me) = g.player() {
+                if me.is_alive() {
+                    let paddr = me.entity().address();
+                    let pslot = me
+                        .model()
+                        .ok()
+                        .and_then(|m| self.active_lead_slot(m))
+                        .unwrap_or_else(|| self.slider_slot(g));
+                    face_mesh::note_heartbeat(pslot, paddr, now_ms);
+                    if self.face_runtime_armed {
+                        self.face_runtime_armed = false;
                         face_sculpt::tick(paddr, pslot, &[], now_ms);
                         face_mesh::tick(pslot, paddr, [0.0; face_mesh::NUM_MESH_SLIDERS], &[], now_ms);
                     }
                 }
+            }
+            if self.hair_targets_armed {
+                self.hair_targets_armed = false;
+                hair_hit::publish_targets(&[], now_ms);
             }
             return;
         }
@@ -6944,6 +6998,15 @@ impl Wardrobe {
                 self.hair_targets_armed = false;
                 hair_hit::publish_targets(&[], now_ms);
             }
+        }
+
+        // Keep `face_mesh` heartbeat fresh whenever the player ped is live (even while face sliders
+        // are vanilla) so dragging the FIRST face slider responds in 60 ms instead of sleeping 8 s!
+        if let Some((addr, md, _, _, _)) = player_info {
+            let ps = md
+                .and_then(|m| self.active_lead_slot(m))
+                .unwrap_or_else(|| self.slider_slot(g));
+            face_mesh::note_heartbeat(ps, addr, now_ms);
         }
 
         // Drive 38-slider Face Sculptor runtime: 21 skinned face bones (+ 6 FsXtra companion /
@@ -7800,8 +7863,9 @@ impl Wardrobe {
                     if debounced {
                         self.mark_vi_body_preview_dirty(g, slot);
                     } else {
+                        let _ = self.resolve_vi_body_char_key(g, slot);
                         self.vi_body_live_edited[slot] = true;
-                        self.flush_vi_body_preview_now(slot);
+                        self.flush_vi_body_preview_now(g, slot);
                     }
                 } else {
                     let _ = self.apply_sliders_now(g, slot);

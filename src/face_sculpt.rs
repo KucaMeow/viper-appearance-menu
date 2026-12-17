@@ -886,6 +886,7 @@ mod runtime {
     use core::sync::atomic::{AtomicPtr, AtomicUsize};
     use viper_rt::hooks;
 
+    const RVA_GET_ENTITY_SKELETON: u32 = 0x04E2_58A0;
     const RVA_BONE_ID_TO_IDX: u32 = 0x0007_46E0;
     const RVA_SKEL_WORLD_POS: u32 = 0x04FB_4F10;
     const RVA_SKEL_WORLD_ROT: u32 = 0x0512_9280;
@@ -944,6 +945,8 @@ mod runtime {
         missing: i32,
         partial_since_ms: u64,
         logged_skel: usize,
+        last_fail_log_ms: u64,
+        last_fail_code: u8,
     }
 
     static mut PSTATE: PlayerBindState = PlayerBindState {
@@ -955,6 +958,8 @@ mod runtime {
         missing: 0,
         partial_since_ms: 0,
         logged_skel: 0,
+        last_fail_log_ms: 0,
+        last_fail_code: 0,
     };
 
     #[inline]
@@ -1016,23 +1021,47 @@ mod runtime {
         (wp_ok && wr_ok && (RVA_BONE_ID_TO_IDX as usize) < size).then_some(base)
     }
 
-    fn open_skel(ped: usize) -> Option<(usize, usize, i32, i32, i32)> {
+    /// Resolves `ped`'s live `crSkeleton*` via GTA VI `1.0.2.1`'s verified `GetEntitySkeleton(ped)`
+    /// (`RVA 0x04E2_58A0`, matching `height.rs` & `VICBBE`) with `vtable[0xA8](ped)` fallback
+    /// (matching Modmee `posehook.inc:29-32`).
+    fn resolve_ped_skeleton(ped: usize) -> Option<usize> {
         if !valid_ptr(ped) {
             return None;
         }
-        let fi = rd::<usize>(ped + 0x30)?;
-        if !valid_ptr(fi) {
+        let base = hooks::game_base();
+        let size = hooks::game_size();
+        if base == 0 || size == 0 {
             return None;
         }
-        let skel = rd::<usize>(fi + 0x178)?;
-        if !valid_ptr(skel) {
+        if (RVA_GET_ENTITY_SKELETON as usize) < size {
+            let f: unsafe extern "system" fn(usize) -> usize =
+                unsafe { core::mem::transmute(base + RVA_GET_ENTITY_SKELETON as usize) };
+            let skel = unsafe { f(ped) };
+            if valid_ptr(skel) {
+                return Some(skel);
+            }
+        }
+        // Fallback: `ped->vtable[0xA8](ped)` (Modmee `st_open`).
+        let vt = rd::<usize>(ped)?;
+        if vt < base || vt >= base.saturating_add(size) {
             return None;
         }
+        let getter = rd::<usize>(vt + 0xA8)?;
+        if getter < base || getter >= base.saturating_add(size) {
+            return None;
+        }
+        let f: unsafe extern "system" fn(usize) -> usize = unsafe { core::mem::transmute(getter) };
+        let skel = unsafe { f(ped) };
+        valid_ptr(skel).then_some(skel)
+    }
+
+    fn open_skel(ped: usize) -> Option<(usize, usize, i32, i32, i32)> {
+        let skel = resolve_ped_skeleton(ped)?;
         let buf = rd::<usize>(skel)?;
         let n0 = rd::<i32>(skel + 0x1D0)?;
         let count = rd::<i32>(skel + 0x1D4)?;
         let slots = rd::<i32>(skel + 0x1D8)?;
-        if !valid_ptr(buf) || n0 <= 0 || count <= 0 || slots <= 0 || count > 4096 || slots > 2048 {
+        if !valid_ptr(buf) || n0 <= 0 || count <= 0 || slots <= 0 || count > 4096 || slots > 2048 || n0 > count {
             return None;
         }
         Some((skel, buf, n0, count, slots))
@@ -1373,19 +1402,35 @@ mod runtime {
                                     ps.partial_since_ms = 0;
                                     ps.next_retry_ms = 0;
                                 }
-                                if ps.logged_skel != new_skel {
+                                ps.last_fail_code = 0;
+                                if ps.logged_skel != new_skel || edited {
                                     ps.logged_skel = new_skel;
+                                    let active_bones = CHANNELS
+                                        .iter()
+                                        .enumerate()
+                                        .filter(|&(i, c)| c.mesh.is_none() && vals[i].abs() >= 1e-5)
+                                        .count();
                                     let who = if player_slot == 0 { "Jason" } else { "Lucia" };
                                     viper::log!(
-                                        "face_sculpt: bound {new_n} bone entries on {who} (skel={new_skel:#x}, missing={missing})"
+                                        "face_sculpt: bound {new_n} bone entries on {who} (skel={new_skel:#x}, active_bones={active_bones}, missing={missing}, hits={})",
+                                        PLAYER_HITS.load(Ordering::Relaxed)
                                     );
                                 }
                             } else {
                                 ps.next_retry_ms = now_ms.saturating_add(1_000);
                             }
                         }
-                        Err(_) => {
+                        Err(code) => {
                             ps.next_retry_ms = now_ms.saturating_add(1_000);
+                            if code != ps.last_fail_code || now_ms.saturating_sub(ps.last_fail_log_ms) >= 5_000 {
+                                ps.last_fail_code = code;
+                                ps.last_fail_log_ms = now_ms;
+                                let who = if player_slot == 0 { "Jason" } else { "Lucia" };
+                                viper::log!(
+                                    "face_sculpt: bind failed on {who} (err={code}, ped={player_ped:#x}, hits={})",
+                                    PLAYER_HITS.load(Ordering::Relaxed)
+                                );
+                            }
                         }
                     }
                 }

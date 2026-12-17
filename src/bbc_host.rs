@@ -21,32 +21,35 @@ static RAN: AtomicBool = AtomicBool::new(false);
 /// Deterministic priority rank for known BBC plugin filenames (lower runs first).
 ///
 /// Order matters:
-/// 1. `mandy_overhaul.dll` MUST load first because its 4 hooks (`+0x2778520`, `+0x1182d30`,
-///    `+0x3e495e0`, `+0x439eeb0`) require fresh prologue bytes (it does not chain `E9` detours).
-/// 2. `bbc_mods.dll` loads second to initialize the BBC SDK + VISF + undress/wardrobe/pause tabs,
-///    chaining cleanly on top of Mandy.
-/// 3. `vi_body.dll` loads third, chaining cleanly on top of Mandy + BBC SDK.
-/// 4. `lucia_emotes.dll` loads fourth, chaining cleanly on top of undress/wheel/tab hooks.
-/// 5. `salon_plus.dll` loads fifth, chaining cleanly on top of BBC SDK / Wardrobe.
+/// 1. `bbc_mods.dll` MUST load first so the BBC SDK, VISF, undress/wardrobe, and built-in
+///    Character Swap (Lucia / Mandy / Vicki) initialize cleanly.
+/// 2. `vi_body.dll` loads second, registering against `bbc_sdk_*` and chaining cleanly.
+/// 3. `lucia_emotes.dll` loads third, chaining cleanly on top of undress/wheel/tab hooks.
+/// 4. `salon_plus.dll` loads fourth, chaining cleanly on top of BBC SDK / Wardrobe.
+/// 5. `mandy_overhaul.dll` loads fifth ONLY when `bbc_mods.dll` is NOT present (standalone
+///    `mandy_overhaul.dll` is incompatible with `bbc_mods.dll`'s built-in Character Swap and
+///    permanently locks Lucia to Mandy if loaded first!).
 /// 6. Any other `*.dll` loads after in lexicographical order.
 fn plugin_priority(name_lower: &str) -> u8 {
     match name_lower {
-        "mandy_overhaul.dll" => 0,
-        "bbc_mods.dll" => 1,
-        "vi_body.dll" => 2,
-        "lucia_emotes.dll" => 3,
-        "salon_plus.dll" => 4,
+        "bbc_mods.dll" => 0,
+        "vi_body.dll" => 1,
+        "lucia_emotes.dll" => 2,
+        "salon_plus.dll" => 3,
+        "mandy_overhaul.dll" => 4,
         _ => 10,
     }
 }
 
 /// Deduplicates `(name_lower, full_path)` entries by lowercase filename (preserving first-found
-/// directory priority) and sorts them into deterministic BBC init order:
-/// 1. `mandy_overhaul.dll`
-/// 2. `bbc_mods.dll`
-/// 3. `vi_body.dll`
-/// 4. `lucia_emotes.dll`
-/// 5. `salon_plus.dll`
+/// directory priority), filters out standalone `mandy_overhaul.dll` whenever `bbc_mods.dll` is
+/// present (to avoid locking Lucia permanently to Mandy and breaking `Pause Menu > Character Swap`),
+/// and sorts them into deterministic BBC init order:
+/// 1. `bbc_mods.dll`
+/// 2. `vi_body.dll`
+/// 3. `lucia_emotes.dll`
+/// 4. `salon_plus.dll`
+/// 5. `mandy_overhaul.dll` (only when `bbc_mods.dll` is absent)
 /// 6. Any other `*.dll` sorted lexicographically by lowercase filename.
 pub fn order_plugin_candidates(paths: Vec<(String, String)>) -> Vec<(String, String)> {
     let mut deduped: Vec<(String, String)> = Vec::new();
@@ -57,6 +60,10 @@ pub fn order_plugin_candidates(paths: Vec<(String, String)>) -> Vec<(String, Str
         if !deduped.iter().any(|(existing, _)| existing == &name_lower) {
             deduped.push((name_lower, full_path));
         }
+    }
+    let has_bbc_mods = deduped.iter().any(|(n, _)| n == "bbc_mods.dll");
+    if has_bbc_mods {
+        deduped.retain(|(n, _)| n != "mandy_overhaul.dll");
     }
     deduped.sort_by(|(a, _), (b, _)| {
         plugin_priority(a)
@@ -364,7 +371,19 @@ mod runtime {
         for dir in &dirs {
             scan_dlls_in_dir(&k32, dir, &mut raw_candidates);
         }
-        let candidates = order_plugin_candidates(raw_candidates);
+        let saw_mandy = raw_candidates.iter().any(|(n, _)| n == "mandy_overhaul.dll");
+        let saw_bbc = raw_candidates.iter().any(|(n, _)| n == "bbc_mods.dll");
+        let bbc_already_loaded = {
+            let w = to_wide_nul("bbc_mods.dll");
+            !unsafe { (k32.get_module_handle_w)(w.as_ptr()) }.is_null()
+        };
+        let mut candidates = order_plugin_candidates(raw_candidates);
+        if saw_mandy && (saw_bbc || bbc_already_loaded) {
+            candidates.retain(|(n, _)| n != "mandy_overhaul.dll");
+            viper::log!(
+                "bbc_host: skipping standalone mandy_overhaul.dll (bbc_mods.dll already provides Character Swap for Lucia/Mandy/Vicki)"
+            );
+        }
         if candidates.is_empty() {
             return;
         }
@@ -443,7 +462,7 @@ mod tests {
     use alloc::vec;
 
     #[test]
-    fn orders_bbc_plugins_deterministically_and_deduplicates() {
+    fn orders_bbc_plugins_deterministically_and_skips_mandy_when_bbc_mods_present() {
         let raw = vec![
             (String::from("zebra_mod.dll"), String::from(r"C:\a\zebra_mod.dll")),
             (String::from("salon_plus.dll"), String::from(r"C:\a\salon_plus.dll")),
@@ -461,7 +480,6 @@ mod tests {
         assert_eq!(
             names,
             vec![
-                "mandy_overhaul.dll",
                 "bbc_mods.dll",
                 "vi_body.dll",
                 "lucia_emotes.dll",
@@ -470,8 +488,29 @@ mod tests {
                 "zebra_mod.dll",
             ]
         );
-        // First path won for vi_body.dll (index 2 after mandy_overhaul + bbc_mods)
-        assert_eq!(ordered[2].1, r"C:\a\vi_body.dll");
+        // First path won for vi_body.dll (index 1 after bbc_mods)
+        assert_eq!(ordered[1].1, r"C:\a\vi_body.dll");
+    }
+
+    #[test]
+    fn loads_mandy_overhaul_when_bbc_mods_is_absent() {
+        let raw = vec![
+            (String::from("zebra_mod.dll"), String::from(r"C:\a\zebra_mod.dll")),
+            (String::from("mandy_overhaul.dll"), String::from(r"C:\a\mandy_overhaul.dll")),
+            (String::from("vi_body.dll"), String::from(r"C:\a\vi_body.dll")),
+            (String::from("salon_plus.dll"), String::from(r"C:\a\salon_plus.dll")),
+        ];
+        let ordered = order_plugin_candidates(raw);
+        let names: Vec<&str> = ordered.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(
+            names,
+            vec![
+                "vi_body.dll",
+                "salon_plus.dll",
+                "mandy_overhaul.dll",
+                "zebra_mod.dll",
+            ]
+        );
     }
 
     #[test]

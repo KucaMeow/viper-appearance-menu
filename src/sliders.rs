@@ -1438,6 +1438,8 @@ pub fn format_cbbe_preset_json(preset: &CbbeDiskPreset) -> String {
     out.push_str(&format!("  \"uncapped\": {},\n", if preset.uncapped { "true" } else { "false" }));
     let tier = if preset.normal_tier.is_empty() { "auto" } else { &preset.normal_tier };
     out.push_str(&format!("  \"normal_tier\": \"{}\",\n", json_escape(tier)));
+    out.push_str("  \"skin_wetness\": 0.0,\n");
+    out.push_str("  \"normal_strength\": 1.0,\n");
     out.push_str("  \"morphs\": {");
     if !preset.values.is_empty() {
         out.push('\n');
@@ -1520,10 +1522,43 @@ pub fn parse_assignments_slot(json: &str, char_key: &str) -> Option<String> {
     enabled.then_some(found).flatten()
 }
 
+/// Verified `vi_body.dll` story/swapped character model keys & worn body piece IDs
+/// (`VICBBE/crates/vi-body/src/rva.rs:287-306, 984-1010`).
+pub const MANDY_MODEL_KEY: u64 = 0x9546_0BFD_B390_7738;
+pub const VICKI_MODEL_KEY: u64 = 0x6307_3D1E_E4A0_783A;
+pub const MANDY_BODY_PIECES: [u32; 3] = [0x806B_7D17, 0x2D33_8191, 0x768F_20FB];
+pub const VICKI_BODY_PIECES: [u32; 4] = [0x0E90_6361, 0x322B_75C7, 0xC4F3_ABEA, 0xB6EB_5CA8];
+
+/// Resolves the exact `CharacterSlot` JSON key (`"jason"`, `"mandy"`, `"vicky"`, or `"lucia"`)
+/// that `vi_body.dll` assigns to a live ped — supporting BOTH standalone `cs_mandy`/`cs_vicki`
+/// models AND `bbc_mods.dll` Character Swap (Lucia ped wearing Mandy/Vicki upper/lower/nipple pieces).
+pub fn detect_vi_body_char_key(slot: usize, model_hash: u64, worn_hashes: &[u32]) -> &'static str {
+    if slot == 0 {
+        return "jason";
+    }
+    if model_hash == MANDY_MODEL_KEY {
+        return "mandy";
+    }
+    if model_hash == VICKI_MODEL_KEY {
+        return "vicky";
+    }
+    if worn_hashes.iter().any(|h| MANDY_BODY_PIECES.contains(h)) {
+        return "mandy";
+    }
+    if worn_hashes.iter().any(|h| VICKI_BODY_PIECES.contains(h)) {
+        return "vicky";
+    }
+    "lucia"
+}
+
 /// Serializes a VICBBE `LivePreviewPayload` (`mods\body_studio\live_preview.json`) so `vi_body.dll`'s
 /// built-in `200 ms` `poll_hot_reload()` applies live Appearance Menu slider edits with zero hook conflicts!
-pub fn format_live_preview_json(is_male: bool, revision: u64, preset: &CbbeDiskPreset) -> String {
-    let target = if is_male { "jason" } else { "lucia" };
+/// `target` MUST match `vi_body.dll`'s resolved `CharacterSlot` (`"jason"`, `"lucia"`, `"mandy"`, or `"vicky"`).
+pub fn format_live_preview_json(target: &str, revision: u64, preset: &CbbeDiskPreset) -> String {
+    let target = match target {
+        "jason" | "lucia" | "mandy" | "vicky" => target,
+        _ => "lucia",
+    };
     let preset_json = format_cbbe_preset_json(preset);
     let mut out = String::with_capacity(preset_json.len() + 128);
     out.push_str("{\n");
@@ -1796,6 +1831,9 @@ mod cbbe_disk {
                 roots.push(String::from(clean));
             }
         };
+        if let Some(vr) = env_str(fs, "VI_BODY_STUDIO_DIR") {
+            push_unique(vr);
+        }
         if let Some(vr) = env_str(fs, "VI_BODY_ROOT") {
             push_unique(vr);
         }
@@ -1986,7 +2024,7 @@ mod cbbe_disk {
         }
     }
 
-    pub fn sync_assignment(slot: usize, slug: &str) -> bool {
+    pub fn sync_assignment(char_key: &str, slug: &str) -> bool {
         let Some(fs) = (unsafe { resolve_fs() }) else {
             return false;
         };
@@ -2008,16 +2046,14 @@ mod cbbe_disk {
         }
         let path = format!("{root}\\assignments.json");
         let existing = read_small_utf8(&fs, &path);
-        let char_key = if slot == 0 { "jason" } else { "lucia" };
         let updated = update_assignments_json(existing.as_deref(), char_key, slug);
         write_utf8_atomic(&fs, &path, &updated)
     }
 
     static LIVE_PREVIEW_REV: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
 
-    pub fn read_assigned_slug(slot: usize) -> Option<String> {
+    pub fn read_assigned_slug(char_key: &str) -> Option<String> {
         let fs = unsafe { resolve_fs() }?;
-        let char_key = if slot == 0 { "jason" } else { "lucia" };
         for root in resolve_body_studio_roots(&fs) {
             let path = format!("{root}\\assignments.json");
             if let Some(text) = read_small_utf8(&fs, &path) {
@@ -2029,18 +2065,19 @@ mod cbbe_disk {
         None
     }
 
-    pub fn write_live_preview(slot: usize, preset: &CbbeDiskPreset) -> bool {
+    pub fn write_live_preview(char_key: &str, preset: &CbbeDiskPreset) -> (bool, String) {
         let Some(fs) = (unsafe { resolve_fs() }) else {
-            return false;
+            return (false, String::from("<no-k32-fs>"));
         };
         let Some(root) = primary_root(&fs) else {
-            return false;
+            return (false, String::from("<no-body-studio-root>"));
         };
         ensure_dir_chain(&fs, &root);
         let rev = LIVE_PREVIEW_REV.fetch_add(1, Ordering::Relaxed);
-        let json = format_live_preview_json(slot == 0, rev, preset);
+        let json = format_live_preview_json(char_key, rev, preset);
         let path = format!("{root}\\live_preview.json");
-        write_utf8_atomic(&fs, &path, &json)
+        let ok = write_utf8_atomic(&fs, &path, &json);
+        (ok, path)
     }
 
     pub fn clear_live_preview() -> bool {
@@ -2082,14 +2119,14 @@ mod cbbe_disk {
     pub fn save_preset(_preset: &CbbeDiskPreset) -> Option<String> {
         None
     }
-    pub fn sync_assignment(_slot: usize, _slug: &str) -> bool {
+    pub fn sync_assignment(_char_key: &str, _slug: &str) -> bool {
         false
     }
-    pub fn read_assigned_slug(_slot: usize) -> Option<String> {
+    pub fn read_assigned_slug(_char_key: &str) -> Option<String> {
         None
     }
-    pub fn write_live_preview(_slot: usize, _preset: &CbbeDiskPreset) -> bool {
-        false
+    pub fn write_live_preview(_char_key: &str, _preset: &CbbeDiskPreset) -> (bool, String) {
+        (false, String::new())
     }
     pub fn clear_live_preview() -> bool {
         false
@@ -2104,16 +2141,16 @@ pub fn save_cbbe_preset_to_disk(preset: &CbbeDiskPreset) -> Option<String> {
     cbbe_disk::save_preset(preset)
 }
 
-pub fn sync_cbbe_assignment_to_disk(slot: usize, slug: &str) -> bool {
-    cbbe_disk::sync_assignment(slot, slug)
+pub fn sync_cbbe_assignment_to_disk(char_key: &str, slug: &str) -> bool {
+    cbbe_disk::sync_assignment(char_key, slug)
 }
 
-pub fn read_cbbe_assigned_slug_from_disk(slot: usize) -> Option<String> {
-    cbbe_disk::read_assigned_slug(slot)
+pub fn read_cbbe_assigned_slug_from_disk(char_key: &str) -> Option<String> {
+    cbbe_disk::read_assigned_slug(char_key)
 }
 
-pub fn write_cbbe_live_preview_to_disk(slot: usize, preset: &CbbeDiskPreset) -> bool {
-    cbbe_disk::write_live_preview(slot, preset)
+pub fn write_cbbe_live_preview_to_disk(char_key: &str, preset: &CbbeDiskPreset) -> (bool, String) {
+    cbbe_disk::write_live_preview(char_key, preset)
 }
 
 pub fn clear_cbbe_live_preview_on_disk() -> bool {
@@ -2259,15 +2296,15 @@ impl SliderStore {
         self.cbbe_presets = scan_cbbe_presets_from_disk();
     }
 
-    /// Hydrates `leads[slot]` from `vi_body.dll`'s currently assigned preset in
-    /// `mods\body_studio\assignments.json` so Appearance Menu's sliders start synced to the live
-    /// Wardrobe CBBE shape instead of decoupled `0.00` values.
-    pub fn hydrate_slot_from_vi_body(&mut self, slot: usize) -> bool {
+    /// Hydrates `leads[slot]` from `vi_body.dll`'s currently assigned preset for `char_key`
+    /// (`"jason"`, `"lucia"`, `"mandy"`, or `"vicky"`) in `mods\body_studio\assignments.json` so
+    /// Appearance Menu's sliders start synced to the live Wardrobe CBBE shape instead of `0.00`.
+    pub fn hydrate_slot_from_vi_body(&mut self, slot: usize, char_key: &str) -> bool {
         if slot >= 2 || !self.cbbe_yielding() {
             return false;
         }
         self.refresh_cbbe_presets();
-        let Some(assigned) = read_cbbe_assigned_slug_from_disk(slot) else {
+        let Some(assigned) = read_cbbe_assigned_slug_from_disk(char_key) else {
             return false;
         };
         let norm = slugify_preset_name(&assigned);
@@ -2290,6 +2327,11 @@ impl SliderStore {
         }
         self.leads[slot].apply_disk_preset(&preset);
         self.sync_atomics();
+        viper::log!(
+            "sliders: hydrated slot={slot} ({char_key}) from vi_body assignment '{}' ({} channels)",
+            preset.name,
+            preset.values.len()
+        );
         true
     }
 
@@ -3556,13 +3598,13 @@ mod tests {
     }
 
     #[test]
-    fn cbbe_live_preview_json_matches_vicbbe_schema() {
+    fn cbbe_live_preview_json_matches_vicbbe_schema_for_all_four_character_slots() {
         let mut vals = BTreeMap::new();
         vals.insert(String::from("gcbreasts"), 1.35);
         vals.insert(String::from("gcbutt"), 0.85);
         let p = CbbeDiskPreset {
-            slug: String::from("lucia_live"),
-            name: String::from("Lucia Live Edit"),
+            slug: String::from("mandy_live"),
+            name: String::from("Mandy Live Edit"),
             author: String::from("Appearance Menu (Live)"),
             description: String::from("Live preview"),
             gender: PresetGender::Female,
@@ -3571,13 +3613,34 @@ mod tests {
             values: vals,
             is_custom: true,
         };
-        let json = format_live_preview_json(false, 42, &p);
-        assert!(json.contains("\"active\": true"));
-        assert!(json.contains("\"target\": \"lucia\""));
-        assert!(json.contains("\"revision\": 42"));
-        assert!(json.contains("\"gcbreasts\": 1.350"));
-        assert!(json.contains("\"gcbutt\": 0.850"));
-        let male_json = format_live_preview_json(true, 43, &p);
+        let lucia_json = format_live_preview_json("lucia", 42, &p);
+        assert!(lucia_json.contains("\"active\": true"));
+        assert!(lucia_json.contains("\"target\": \"lucia\""));
+        assert!(lucia_json.contains("\"revision\": 42"));
+        assert!(lucia_json.contains("\"skin_wetness\": 0.0"));
+        assert!(lucia_json.contains("\"normal_strength\": 1.0"));
+        assert!(lucia_json.contains("\"gcbreasts\": 1.350"));
+        assert!(lucia_json.contains("\"gcbutt\": 0.850"));
+
+        let mandy_json = format_live_preview_json("mandy", 43, &p);
+        assert!(mandy_json.contains("\"target\": \"mandy\""));
+        let vicky_json = format_live_preview_json("vicky", 44, &p);
+        assert!(vicky_json.contains("\"target\": \"vicky\""));
+        let male_json = format_live_preview_json("jason", 45, &p);
         assert!(male_json.contains("\"target\": \"jason\""));
+
+        // Verify Mandy / Vicky / Lucia / Jason CharacterSlot detection matches VICBBE rva.rs 1:1!
+        assert_eq!(detect_vi_body_char_key(0, 0xFBF1_DAE4_1545_B75D, &[]), "jason");
+        assert_eq!(detect_vi_body_char_key(1, 0x6B13_B6B4_3F95_9856, &[]), "lucia");
+        assert_eq!(
+            detect_vi_body_char_key(1, 0x6B13_B6B4_3F95_9856, &[0x1111_2222, MANDY_BODY_PIECES[0]]),
+            "mandy"
+        );
+        assert_eq!(
+            detect_vi_body_char_key(1, 0x6B13_B6B4_3F95_9856, &[VICKI_BODY_PIECES[1]]),
+            "vicky"
+        );
+        assert_eq!(detect_vi_body_char_key(1, MANDY_MODEL_KEY, &[]), "mandy");
+        assert_eq!(detect_vi_body_char_key(1, VICKI_MODEL_KEY, &[]), "vicky");
     }
 }

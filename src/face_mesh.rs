@@ -138,6 +138,7 @@ pub fn filter_same_model_peds(
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FmBlob {
     pub at: usize,
+    pub sig: u64,
     pub n: u32,
     pub axis_mode: u32,
     pub base: [f32; 3],
@@ -231,8 +232,11 @@ pub fn fm_parse_header(at: usize, hdr: &[u8; 0x80], nrm8: u64) -> Option<FmBlob>
             return None;
         }
     }
+    let sig = u64::from_le_bytes([
+        hdr[0], hdr[1], hdr[2], hdr[3], hdr[4], hdr[5], hdr[6], hdr[7],
+    ]);
     let nrm_off = (u32_le(hdr, 8) >> 8).wrapping_mul(2);
-    Some(FmBlob { at, n, axis_mode, base, step, nrm_off, nrm8 })
+    Some(FmBlob { at, sig, n, axis_mode, base, step, nrm_off, nrm8 })
 }
 
 /// Unpacks one 64-bit quantized `0x4042` vertex word into `(a: 24-bit, b: 24-bit, c: 16-bit)`.
@@ -346,6 +350,47 @@ pub fn fs_landmarks(pts: &[f64]) -> Option<FsLm> {
         pog_z: tip_z - 0.80 * l,
         sub_z: tip_z - 0.21 * l,
     })
+}
+
+/// Validates whether a decoded `0x4042` vertex mesh (`[x, y, z, ...]`, GTA VI model meters)
+/// has true human head geometry (bounding box + centered midline + nose/menton landmarks).
+/// Used to identify swapped/NPC heads (e.g. Mandy, Vicki) whose upper header dword differs from
+/// Lucia/Jason's `FM_SIG_L0` while rejecting shirts, hair, pants, hands, and accessories.
+pub fn is_head_shaped_mesh(pts: &[f64]) -> bool {
+    let n = pts.len() / 3;
+    if n < 2_000 || n > 30_000 || pts.len() != n * 3 {
+        return false;
+    }
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for i in 0..n {
+        let x = pts[3 * i];
+        let y = pts[3 * i + 1];
+        let z = pts[3 * i + 2];
+        if !x.is_finite() || !y.is_finite() || !z.is_finite() {
+            return false;
+        }
+        if x < lo[0] { lo[0] = x; }
+        if x > hi[0] { hi[0] = x; }
+        if y < lo[1] { lo[1] = y; }
+        if y > hi[1] { hi[1] = y; }
+        if z < lo[2] { lo[2] = z; }
+        if z > hi[2] { hi[2] = z; }
+    }
+    let sx = hi[0] - lo[0];
+    let sy = hi[1] - lo[1];
+    let sz = hi[2] - lo[2];
+    let cx = 0.5 * (lo[0] + hi[0]);
+    if !(0.11..=0.34).contains(&sx)
+        || !(0.13..=0.36).contains(&sy)
+        || !(0.14..=0.44).contains(&sz)
+        || cx.abs() > 0.08
+        || hi[2] < 0.30
+        || lo[2] < 0.10
+    {
+        return false;
+    }
+    fs_landmarks(pts).is_some()
 }
 
 /// Tooth-protection mask applied to all 8 Jaw & Chin sliders so jaw/chin deformation never pushes
@@ -1192,6 +1237,7 @@ mod runtime {
 
     struct FmHead {
         at: usize,
+        sig: u64,
         n: u32,
         axis_mode: u32,
         base: [f32; 3],
@@ -1210,6 +1256,7 @@ mod runtime {
         const fn empty() -> Self {
             Self {
                 at: 0,
+                sig: 0,
                 n: 0,
                 axis_mode: 0,
                 base: [0.0; 3],
@@ -1251,18 +1298,22 @@ mod runtime {
     struct MeshMgr {
         blobs: Vec<FmBlob>,
         res_ranges: Vec<(usize, usize)>,
+        alloc_bases: Vec<usize>,
         res_ranges_gen: u64,
         heads: [FmHead; 2], // [0] = Jason, [1] = Lucia
         debounce: [MeshDebounce; 2],
         ours: BTreeMap<usize, FmOurs>,
         scanner: Scanner,
         refresh: RefreshState,
+        last_heartbeat_ms: u64,
+        last_ped: usize,
         last_tick_ms: u64,
         last_slot: usize,
         quiet_until_ms: u64,
         next_check_ms: [u64; 2],
         next_scan_ms: u64,
         last_log_ms: u64,
+        last_miss_log_ms: u64,
     }
 
     impl MeshMgr {
@@ -1270,18 +1321,22 @@ mod runtime {
             Self {
                 blobs: Vec::new(),
                 res_ranges: Vec::new(),
+                alloc_bases: Vec::new(),
                 res_ranges_gen: 0,
                 heads: [FmHead::empty(), FmHead::empty()],
                 debounce: [MeshDebounce::new(), MeshDebounce::new()],
                 ours: BTreeMap::new(),
                 scanner: Scanner::new(),
                 refresh: RefreshState::new(),
+                last_heartbeat_ms: 0,
+                last_ped: 0,
                 last_tick_ms: 0,
                 last_slot: usize::MAX,
                 quiet_until_ms: 0,
                 next_check_ms: [0; 2],
                 next_scan_ms: 0,
                 last_log_ms: 0,
+                last_miss_log_ms: 0,
             }
         }
     }
@@ -1308,7 +1363,7 @@ mod runtime {
             return false;
         }
         let sig = u64::from_le_bytes(hdr[0..8].try_into().unwrap());
-        if sig != FM_SIG_L0 {
+        if (sig & 0xFFFF) != 0x4042 || (h.sig != 0 && sig != h.sig) {
             return false;
         }
         let Some(b) = fm_parse_header(h.at, &hdr, 0) else {
@@ -1390,9 +1445,9 @@ mod runtime {
         (v & 7) == 0 && ranges.iter().any(|&(lo, hi)| v >= lo && v < hi)
     }
 
-    /// Caches the committed `VirtualQuery` memory region containing `addr` (once per unique chunk)
-    /// so the 2-hop drawable walk only dereferences valid resource pointers and never burns VEH
-    /// faults on floats/hashes inside drawable structs (matching Modmee `facemesh.inc:511-563`).
+    /// Caches the committed `VirtualQuery` memory region AND `AllocationBase` containing `addr`
+    /// so `in_resource_memory` seamlessly spans the entire multi-GB RAGE resource reservation
+    /// (`0x2F00000000..0x3500000000`) across sub-regions without a 400k-`VirtualQuery` loop!
     fn cache_res_range_for(mgr: &mut MeshMgr, addr: usize) {
         if !plain_ptr(addr) || in_cached_res(&mgr.res_ranges, addr) {
             return;
@@ -1412,16 +1467,81 @@ mod runtime {
         if hi <= lo {
             return;
         }
-        if mgr.res_ranges.len() >= 128 {
+        if mbi.allocation_base != 0 && !mgr.alloc_bases.contains(&mbi.allocation_base) {
+            if mgr.alloc_bases.len() >= 32 {
+                mgr.alloc_bases.clear();
+            }
+            mgr.alloc_bases.push(mbi.allocation_base);
+        }
+        if mgr.res_ranges.len() >= 256 {
             mgr.res_ranges.clear();
         }
         mgr.res_ranges.push((lo, hi));
     }
 
-    /// Direct 2-hop resource-scoped pointer walk (`< 0.1 ms`, zero non-pointer VEH faults):
-    /// `ped + 0x28 -> +0x150 -> (+0x28 count, +0x30 array)` checking LOD0 FIRST (`l = 0, 1, 2`)
-    /// with cached resource-region filtering and a per-root hop cap so extra CBBE/BBC drawables
-    /// NEVER starve the protagonist's LOD0 `0x4042` head blob!
+    /// Returns `true` if `addr` lies in any committed sub-region belonging to a cached RAGE
+    /// resource `AllocationBase`, lazily caching newly encountered sub-regions of the same reservation.
+    fn in_resource_memory(mgr: &mut MeshMgr, addr: usize) -> bool {
+        if !plain_ptr(addr) {
+            return false;
+        }
+        if in_cached_res(&mgr.res_ranges, addr) {
+            return true;
+        }
+        let Some(mbi) = vq(addr) else {
+            return false;
+        };
+        if mbi.state != MEM_COMMIT
+            || (mbi.protect & (PAGE_GUARD | PAGE_NOACCESS)) != 0
+            || (mbi.protect & 0xFF) == 0
+            || mbi.region_size == 0
+            || mbi.allocation_base == 0
+        {
+            return false;
+        }
+        if !mgr.alloc_bases.contains(&mbi.allocation_base) {
+            return false;
+        }
+        let lo = mbi.base_address;
+        let hi = lo.saturating_add(mbi.region_size);
+        if hi > lo {
+            if mgr.res_ranges.len() >= 256 {
+                mgr.res_ranges.clear();
+            }
+            mgr.res_ranges.push((lo, hi));
+        }
+        true
+    }
+
+    /// Probes `v` as a candidate swapped/NPC `0x4042` head vertex blob (e.g. Mandy, Vicki) whose
+    /// upper header dword differs from Lucia/Jason's `FM_SIG_L0`.
+    fn probe_generic_head_blob(v: usize, candidates: &mut Vec<FmBlob>) {
+        if (v & 0xF) != 0 || v < 0x1_0000 || v >= 0x0000_7FFF_FFFF_FFFF {
+            return;
+        }
+        if candidates.iter().any(|b| b.at == v) {
+            return;
+        }
+        if safe_read_u32(v) != Some(0x4042) {
+            return;
+        }
+        let mut hdr = [0u8; 0x80];
+        if !safe_read(v, &mut hdr) {
+            return;
+        }
+        if let Some(blob) = fm_parse_live(v, &hdr) {
+            if (2_000..=30_000).contains(&blob.n) && candidates.len() < 48 {
+                candidates.push(blob);
+            }
+        }
+    }
+
+    /// Direct 2-hop resource-scoped pointer walk (`< 0.2 ms`, zero non-pointer VEH faults):
+    /// `ped + 0x28 -> +0x150 -> (+0x28 count, +0x30 array)` walking highest LOD FIRST (`l = 2, 1, 0`,
+    /// per GTA VI's lowest-detail-first appearance table!).
+    /// - Pass 1 (instant): matches exact story head `FM_SIG_L0` (`0x03D6_C426_0000_4042`).
+    /// - Pass 2 (fallback for Mandy / Vicki / swapped NPC heads): evaluates 16B-aligned `0x4042`
+    ///   blobs (`2,000..=30,000` verts) via `is_head_shaped_mesh()` and picks the highest-vertex head!
     fn fm_ped_head(mgr: &mut MeshMgr, ped: usize) -> usize {
         if ped < 0x1_0000 {
             return 0;
@@ -1455,7 +1575,7 @@ mod runtime {
             return 0;
         }
 
-        // Seed cached resource regions for every known blob and drawable root (O(cnt), cached!).
+        // Seed cached resource reservations for every known blob and drawable root.
         for idx in 0..mgr.blobs.len() {
             let at = mgr.blobs[idx].at;
             cache_res_range_for(mgr, at);
@@ -1471,14 +1591,15 @@ mod runtime {
         let mut b = [0u64; 128];
         let mut roots: BTreeSet<usize> = BTreeSet::new();
         let mut seen: BTreeSet<usize> = BTreeSet::new();
+        let mut generic_cands: Vec<FmBlob> = Vec::new();
         let faults0 = crate::safe_mem::faults();
         const MAX_HOP_FAULTS: u64 = 48;
         const MAX_HOPS_PER_ROOT: usize = 64;
         const MAX_SEEN_TOTAL: usize = 4096;
 
-        // Walk LOD0 (`l = 0`) across ALL pieces first, then LOD1 (`1`), then LOD2 (`2`) so the
-        // LOD0 head mesh is found immediately before any lower-LOD meshes are visited!
-        for l in [0usize, 1, 2] {
+        // GTA VI stores piece models lowest-detail-first (`l = 0` low -> `l = 2` LOD0 high),
+        // so walking `[2, 1, 0]` hits the high-poly LOD0 head first!
+        for l in [2usize, 1, 0] {
             for e in 0..(cnt as usize) {
                 let res = el[e * 10 + l * 3] as usize;
                 if !plain_ptr(res) || !roots.insert(res) {
@@ -1487,6 +1608,7 @@ mod runtime {
                 if check_or_register_head_blob(mgr, res) {
                     return res;
                 }
+                probe_generic_head_blob(res, &mut generic_cands);
                 seen.insert(res);
                 let na = read_node_u64s(res, &mut a);
                 let mut root_hops = 0usize;
@@ -1495,7 +1617,7 @@ mod runtime {
                     if check_or_register_head_blob(mgr, va) {
                         return va;
                     }
-                    if !in_cached_res(&mgr.res_ranges, va)
+                    if !in_resource_memory(mgr, va)
                         || root_hops >= MAX_HOPS_PER_ROOT
                         || seen.len() >= MAX_SEEN_TOTAL
                         || crate::safe_mem::faults().saturating_sub(faults0) >= MAX_HOP_FAULTS
@@ -1503,6 +1625,7 @@ mod runtime {
                     {
                         continue;
                     }
+                    probe_generic_head_blob(va, &mut generic_cands);
                     root_hops += 1;
                     let nb = read_node_u64s(va, &mut b);
                     for &vb_u64 in &b[..nb] {
@@ -1510,8 +1633,35 @@ mod runtime {
                         if check_or_register_head_blob(mgr, vb) {
                             return vb;
                         }
+                        if in_cached_res(&mgr.res_ranges, vb) || in_resource_memory(mgr, vb) {
+                            probe_generic_head_blob(vb, &mut generic_cands);
+                        }
                     }
                 }
+            }
+        }
+
+        // Pass 2: No `FM_SIG_L0` story head was worn (e.g. Mandy / Vicki / NPC character swap!).
+        // Pick the highest-vertex `0x4042` blob that passes strict human head geometry + landmarks!
+        generic_cands.sort_by(|x, y| y.n.cmp(&x.n));
+        for blob in generic_cands {
+            // If already registered & verified in `mgr.blobs`, reuse immediately without re-decoding!
+            if mgr.blobs.iter().any(|b| b.at == blob.at) {
+                return blob.at;
+            }
+            let bytes = (blob.n as usize) * 8;
+            let mut raw = vec![0u64; blob.n as usize];
+            let raw_bytes = unsafe {
+                core::slice::from_raw_parts_mut(raw.as_mut_ptr() as *mut u8, bytes)
+            };
+            if !safe_read(blob.at + 0x80, raw_bytes) {
+                continue;
+            }
+            let pts = fm_decode_all(&raw, blob.axis_mode, &blob.base, &blob.step);
+            if is_head_shaped_mesh(&pts) {
+                let at = blob.at;
+                register_blob(mgr, blob);
+                return at;
             }
         }
         0
@@ -1619,8 +1769,17 @@ mod runtime {
             (raw, Vec::new(), false)
         };
         let pts = fm_decode_all(&orig, blob.axis_mode, &blob.base, &blob.step);
+        let is_story = blob.sig == FM_SIG_L0;
+        let who = if slot == 0 { "Jason" } else { "Lucia" };
+        viper::log!(
+            "face_mesh: bound {who}'s LOD0 head at {:#x} (verts={}, sig={:#018x}, story={is_story})",
+            blob.at,
+            blob.n,
+            blob.sig
+        );
         mgr.heads[slot] = FmHead {
             at: blob.at,
+            sig: blob.sig,
             n: blob.n,
             axis_mode: blob.axis_mode,
             base: blob.base,
@@ -1680,6 +1839,27 @@ mod runtime {
         false
     }
 
+    /// Lightweight per-frame heartbeat called even while face sliders are vanilla (`< 5 ns`)
+    /// so `tick()` distinguishes genuine loading screens / ped swaps from the user simply touching
+    /// their first Face Morph slider on an already-live protagonist!
+    pub fn note_heartbeat(slot: usize, ped: usize, now_ms: u64) {
+        if !ENABLED.load(Ordering::Acquire) || slot >= 2 || ped < 0x1_0000 {
+            return;
+        }
+        let mgr = unsafe { &mut *core::ptr::addr_of_mut!(MGR) };
+        let load_gap = mgr.last_heartbeat_ms != 0
+            && now_ms.saturating_sub(mgr.last_heartbeat_ms) > 2_500;
+        let switched = (mgr.last_slot != usize::MAX && mgr.last_slot != slot)
+            || (mgr.last_ped != 0 && mgr.last_ped != ped);
+        if load_gap || switched {
+            mgr.quiet_until_ms = now_ms.saturating_add(QUIET_WINDOW_MS);
+            mgr.next_scan_ms = 0;
+        }
+        mgr.last_heartbeat_ms = now_ms;
+        mgr.last_slot = slot;
+        mgr.last_ped = ped;
+    }
+
     /// Main game-thread tick for the 17 LOD0 `0x4042` head-mesh vertex sliders.
     /// `slot`: `0 = Jason`, `1 = Lucia`. `other_peds`: addresses of other live peds for shared-head protection.
     pub fn tick(
@@ -1694,24 +1874,25 @@ mod runtime {
         }
         let mgr = unsafe { &mut *core::ptr::addr_of_mut!(MGR) };
 
-        // 8-second quiet window after character switch, first tick, or > 1.0 s tick gap (load/cutscene).
-        if mgr.last_tick_ms == 0
-            || now_ms.saturating_sub(mgr.last_tick_ms) > 1_000
-            || (mgr.last_slot != usize::MAX && mgr.last_slot != slot)
-        {
+        // Only arm the 8-second quiet window on genuine character switch / ped respawn / >2.5s
+        // game-load stall — NEVER merely because `face_any` just transitioned false -> true!
+        let ref_ms = mgr.last_heartbeat_ms.max(mgr.last_tick_ms);
+        let load_gap = ref_ms != 0 && now_ms.saturating_sub(ref_ms) > 2_500;
+        let switched = (mgr.last_slot != usize::MAX && mgr.last_slot != slot)
+            || (mgr.last_ped != 0 && mgr.last_ped != ped);
+        if load_gap || switched {
             mgr.quiet_until_ms = now_ms.saturating_add(QUIET_WINDOW_MS);
-        }
-        // Reset scan backoff whenever the active ped or character slot changes.
-        if mgr.last_slot != slot {
             mgr.next_scan_ms = 0;
         }
+        mgr.last_heartbeat_ms = now_ms;
         mgr.last_tick_ms = now_ms;
         mgr.last_slot = slot;
+        mgr.last_ped = ped;
 
         let any = want.iter().any(|&v| v.abs() >= 1e-4);
 
         // Advance any fallback time-sliced scan strictly within its <= 2 ms budget (direct 2-hop
-        // walk below finds story heads in < 0.05 ms without scanning!).
+        // walk below finds story & swapped heads in < 0.2 ms without scanning!).
         if mgr.scanner.active {
             step_scan(mgr);
         }
@@ -1738,6 +1919,16 @@ mod runtime {
             if at == 0 {
                 if mgr.heads[slot].at != 0 {
                     mgr.heads[slot].clear();
+                }
+                if any && now_ms.saturating_sub(mgr.last_miss_log_ms) >= 5_000 {
+                    mgr.last_miss_log_ms = now_ms;
+                    let nz = want.iter().filter(|&&v| v.abs() >= 1e-4).count();
+                    let who = if slot == 0 { "Jason" } else { "Lucia" };
+                    viper::log!(
+                        "face_mesh: no LOD0 0x4042 head found on {who} (ped={ped:#x}, cached_blobs={}, alloc_bases={}, active_mesh_sliders={nz})",
+                        mgr.blobs.len(),
+                        mgr.alloc_bases.len()
+                    );
                 }
                 // Only fall back to <= 2 ms/tick scan if direct 2-hop walk missed, with exponential
                 // backoff (15s -> 60s -> 300s) so non-matching outfits NEVER loop full-address scans!
@@ -1951,6 +2142,7 @@ mod runtime {
         }
         mgr.blobs.clear();
         mgr.res_ranges.clear();
+        mgr.alloc_bases.clear();
         mgr.ours.clear();
         mgr.scanner.active = false;
         mgr.scanner.found.clear();
@@ -1960,8 +2152,13 @@ mod runtime {
 #[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
 mod runtime {
     use super::*;
+    pub fn note_heartbeat(_slot: usize, _ped: usize, _now_ms: u64) {}
     pub fn tick(_slot: usize, _ped: usize, _want: [f32; NUM_MESH_SLIDERS], _other_peds: &[usize], _now_ms: u64) {}
     pub fn shutdown() {}
+}
+
+pub fn note_heartbeat(slot: usize, ped: usize, now_ms: u64) {
+    runtime::note_heartbeat(slot, ped, now_ms);
 }
 
 pub fn tick(
@@ -2139,5 +2336,37 @@ mod tests {
             ],
         );
         assert_eq!(filtered, alloc::vec![0x2000_2000]);
+    }
+
+    #[test]
+    fn head_shaped_mesh_filter_accepts_swapped_head_and_rejects_torso_or_feet() {
+        // Synthetic swapped head (e.g. Mandy/Vicki): 2,400 verts spanning human head bounds in model meters.
+        let mut head = Vec::with_capacity(2_400 * 3);
+        // Nose tip at (0, -0.115, 0.59) and menton at (0, -0.095, 0.50) -> L = 0.09 m (inside 0.05..0.13 m).
+        head.extend_from_slice(&[0.0, -0.115, 0.59]);
+        head.extend_from_slice(&[0.0, -0.095, 0.50]);
+        for i in 2..2_400usize {
+            let u = ((i % 60) as f64) / 59.0 * 2.0 - 1.0; // -1..+1
+            let v = (((i / 60) % 40) as f64) / 39.0;       //  0..+1
+            let x = 0.085 * u;
+            let y = -0.105 + 0.190 * (u * u);
+            let z = 0.48 + 0.22 * v;
+            head.extend_from_slice(&[x, y, z]);
+        }
+        assert!(is_head_shaped_mesh(&head), "valid swapped head mesh must pass");
+
+        // Reject full-body / torso shirt mesh (too wide & tall).
+        let mut shirt = head.clone();
+        shirt[0] = -0.25;
+        shirt[3] = 0.25;
+        shirt[5] = 0.05;
+        assert!(!is_head_shaped_mesh(&shirt), "torso/shirt mesh must be rejected");
+
+        // Reject shoe/foot mesh sitting near Z = 0.
+        let mut foot = head.clone();
+        for c in foot.chunks_exact_mut(3) {
+            c[2] -= 0.50;
+        }
+        assert!(!is_head_shaped_mesh(&foot), "low-Z foot mesh must be rejected");
     }
 }
