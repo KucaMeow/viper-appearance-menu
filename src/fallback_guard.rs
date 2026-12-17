@@ -211,8 +211,7 @@ impl FallbackWatchdog {
                     && prev_wearables.iter().all(|h| !cur_wearables.contains(h));
                 let sudden_clothed_swap = all_disjoint
                     && (prev_was_minimal
-                        || (external_triggered
-                            && keep_anchor
+                        || (keep_anchor
                             && cur_wearables.len() >= prev_wearables.len().min(2)));
                 if sudden_clothed_swap {
                     if st.last_restore_ms != 0
@@ -248,6 +247,7 @@ impl FallbackWatchdog {
 // =================================================================================================
 
 static PLAYER_PED_ADDR: AtomicUsize = AtomicUsize::new(0);
+static LEAD_PED_ADDRS: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
 static IN_WARDROBE_OR_SHOP: AtomicBool = AtomicBool::new(false);
 static OWN_APPLY_DEPTH: AtomicU32 = AtomicU32::new(0);
 static EXTERNAL_APPLY_GEN: AtomicU32 = AtomicU32::new(0);
@@ -258,6 +258,15 @@ static EXTERNAL_APPLY_MS: AtomicU64 = AtomicU64::new(0);
 pub fn publish_player_context(ped_addr: usize, in_wardrobe_or_shop: bool) {
     PLAYER_PED_ADDR.store(ped_addr, Ordering::Relaxed);
     IN_WARDROBE_OR_SHOP.store(in_wardrobe_or_shop, Ordering::Relaxed);
+}
+
+/// Records the ped address for protagonist `slot` (`0 = Jason`, `1 = Lucia`) so `0x0277_8520`
+/// observer catches fallback swaps on EITHER protagonist during character switches.
+#[inline]
+pub fn publish_lead_ped(slot: usize, ped_addr: usize) {
+    if slot < 2 && ped_addr != 0 {
+        LEAD_PED_ADDRS[slot].store(ped_addr, Ordering::Relaxed);
+    }
 }
 
 /// Returns the monotonically increasing generation counter bumped whenever an external non-Wardrobe
@@ -313,9 +322,12 @@ mod hook_rt {
             // cloth/hair buffers start clean on frame 0 with zero post-swap warmup flicker!
             crate::height::invalidate_for_ped(ped);
         }
+        let is_tracked_lead = ped != 0
+            && (ped == PLAYER_PED_ADDR.load(Ordering::Relaxed)
+                || ped == LEAD_PED_ADDRS[0].load(Ordering::Relaxed)
+                || ped == LEAD_PED_ADDRS[1].load(Ordering::Relaxed));
         if DETECTOR_ACTIVE.load(Ordering::Acquire)
-            && ped != 0
-            && ped == PLAYER_PED_ADDR.load(Ordering::Relaxed)
+            && is_tracked_lead
             && OWN_APPLY_DEPTH.load(Ordering::Acquire) == 0
             && !IN_WARDROBE_OR_SHOP.load(Ordering::Relaxed)
         {
@@ -550,5 +562,54 @@ mod tests {
             is_identity,
         );
         assert_eq!(act_undress, None);
+    }
+
+    #[test]
+    fn watchdog_catches_character_switch_fallback_without_external_apply_gen_while_preserving_freeroam_swaps() {
+        let mut wd = FallbackWatchdog::default();
+        let custom_top = 0x3001u32;
+        let custom_skirt = 0x3002u32;
+        let custom_outfit = vec![
+            it(BODY_UP),
+            it(BODY_LO),
+            it(HEAD),
+            it(HAIR),
+            it(custom_top),
+            it(custom_skirt),
+        ];
+        let fallback_outfit = vec![it(BODY_UP), it(BODY_LO), it(HEAD), it(HAIR), it(JEANS), it(TANK)];
+
+        wd.record_valid_outfit(1, 0xABCD, &custom_outfit, true, kind_of, is_identity);
+
+        // Character switch back to Lucia (`just_exited=true`, `ext_gen=0` because GTA VI reset
+        // Lucia before `PLAYER_PED_ADDR` switched back): MUST restore Lucia's saved outfit!
+        let act = wd.evaluate(
+            1,
+            0xABCD,
+            &fallback_outfit,
+            true,
+            0,
+            true,
+            4_000,
+            true,
+            kind_of,
+            is_identity,
+        );
+        assert_eq!(act, Some(FallbackAction::RestoreLastValid(custom_outfit.clone())));
+
+        // Intentional freeroam outfit swap (e.g. `Outfit Tools`, `just_exited=false`): NEVER reverted!
+        let act_freeroam = wd.evaluate(
+            1,
+            0xABCD,
+            &fallback_outfit,
+            true,
+            1,
+            false,
+            8_000,
+            true,
+            kind_of,
+            is_identity,
+        );
+        assert_eq!(act_freeroam, None);
     }
 }

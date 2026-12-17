@@ -1209,6 +1209,7 @@ struct Wardrobe {
     fallback_watchdog: fallback_guard::FallbackWatchdog,
     watchdog_was_in_transition: bool,
     watchdog_post_transition_until_ms: u64,
+    watchdog_no_player_since_ms: u64,
     watchdog_last_ext_gen: u32,
     watchdog_last_poll_ms: u64,
     /// Pending `120 ms` debounced `mods\body_studio\live_preview.json` push `(slot, since_ms)` for `vi_body.dll`.

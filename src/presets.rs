@@ -1961,21 +1961,32 @@ impl Wardrobe {
     /// scripted cameras — eliminating the old `1500 ms + 4500 ms` blind window while keeping
     /// steady-state overhead near zero.
     pub fn fallback_watchdog_tick(&mut self, g: &Game<'_>) {
+        let now = g.now_ms();
         let Ok(me) = g.player() else {
-            self.fallback_watchdog.reset_all();
+            // Do NOT wipe `last_valid` on momentary 1-2s character-switch sky-cam frames!
+            // Only reset the watchdog after a genuine >= 5s title/save-load outage.
+            if self.watchdog_no_player_since_ms == 0 {
+                self.watchdog_no_player_since_ms = now.max(1);
+            } else if now.saturating_sub(self.watchdog_no_player_since_ms) >= 5_000 {
+                self.fallback_watchdog.reset_all();
+            }
+            self.watchdog_was_in_transition = true;
+            self.watchdog_post_transition_until_ms = now.saturating_add(3_000);
             crate::fallback_guard::publish_player_context(0, false);
             return;
         };
         if !me.is_alive() {
+            self.watchdog_was_in_transition = true;
+            self.watchdog_post_transition_until_ms = now.saturating_add(3_000);
             crate::fallback_guard::publish_player_context(0, false);
             return;
         }
+        self.watchdog_no_player_since_ms = 0;
         let addr = me.entity().address();
         let in_wardrobe_or_shop =
             crate::wardrobe_native::is_in_wardrobe() || crate::height::is_shop_menu_active();
         crate::fallback_guard::publish_player_context(addr, in_wardrobe_or_shop);
 
-        let now = g.now_ms();
         if in_wardrobe_or_shop
             || self.menu_open
             || self.busy.is_some()
@@ -2011,6 +2022,7 @@ impl Wardrobe {
         let Ok(who) = me.entity().handle() else { return };
         let Ok(model) = me.model() else { return };
         let Some(slot) = self.active_lead_slot(model) else { return };
+        crate::fallback_guard::publish_lead_ped(slot, addr);
         if self.last.as_ref().is_some_and(|(j, until)| j.who == who && now < *until) {
             return;
         }

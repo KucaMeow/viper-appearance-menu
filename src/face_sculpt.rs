@@ -1403,7 +1403,7 @@ mod runtime {
                                     ps.next_retry_ms = 0;
                                 }
                                 ps.last_fail_code = 0;
-                                if ps.logged_skel != new_skel || edited {
+                                if ps.logged_skel != new_skel {
                                     ps.logged_skel = new_skel;
                                     let active_bones = CHANNELS
                                         .iter()
