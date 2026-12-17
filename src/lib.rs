@@ -1193,6 +1193,7 @@ struct Wardrobe {
     /// Fast `250 ms` reactive fallback-outfit & anchor watchdog (with 3-strike loop breaker).
     fallback_watchdog: fallback_guard::FallbackWatchdog,
     watchdog_was_in_transition: bool,
+    watchdog_post_transition_until_ms: u64,
     watchdog_last_ext_gen: u32,
     watchdog_last_poll_ms: u64,
 }
@@ -6078,11 +6079,33 @@ impl Wardrobe {
                 self.write_sliders(g);
                 let (e_ok, r_ok) = self.apply_sliders_now(g, slot);
                 if self.sliders.cbbe_yielding() {
-                    let slug = sliders::slugify_preset_name(preset.id);
+                    let slug = sliders::vicbbe_starter_slug(preset.id);
                     if sliders::sync_cbbe_assignment_to_disk(slot, &slug) {
                         say(g, &format!("Synced starter preset to Body Studio: {}", preset.name));
                     } else {
-                        say(g, "Saved preset (CBBE compat is yielding — switch to Off to apply via AM)");
+                        // Preset file wasn't on disk yet — export a compatible JSON so vi_body loads it on restart!
+                        let disk_p = sliders::CbbeDiskPreset {
+                            slug: slug.clone(),
+                            name: String::from(preset.name),
+                            author: String::from("Appearance Menu"),
+                            description: String::from(preset.description),
+                            gender: if is_male {
+                                sliders::PresetGender::Male
+                            } else {
+                                sliders::PresetGender::Female
+                            },
+                            uncapped: preset.uncapped,
+                            normal_tier: String::from("auto"),
+                            values: self.sliders.leads[slot].values.clone(),
+                            is_custom: true,
+                        };
+                        if sliders::save_cbbe_preset_to_disk(&disk_p).is_some()
+                            && sliders::sync_cbbe_assignment_to_disk(slot, &slug)
+                        {
+                            say(g, &format!("Exported & synced preset to Body Studio: {}", preset.name));
+                        } else {
+                            say(g, "Saved preset (CBBE compat is yielding — switch to Off to apply via AM)");
+                        }
                     }
                 } else if e_ok || r_ok {
                     say(g, &format!("Applied body preset: {}", preset.name));

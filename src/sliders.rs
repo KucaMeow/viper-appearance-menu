@@ -1562,6 +1562,17 @@ pub fn update_assignments_json(existing_json: Option<&str>, char_key: &str, slug
     out
 }
 
+/// Maps Appearance Menu starter preset IDs to VICBBE / VI Body Studio's exact built-in preset
+/// filename stems (`mods\body_studio\presets\<slug>.json`) so `assignments.json` NEVER receives
+/// a non-existent slug that fails to load on the next game restart!
+pub fn vicbbe_starter_slug(starter_id: &str) -> String {
+    match starter_id {
+        "fit_fantasy_v3" => String::from("fit_fantasy_body_v3_preset"),
+        "athletic_male" => String::from("jason_shredded_athletic"),
+        other => slugify_preset_name(other),
+    }
+}
+
 /// Builds a next available numbered custom CBBE preset (`Lucia Preset 1`, `Jason Preset 1`, etc.)
 /// that never collides with any existing slug on disk.
 pub fn next_custom_cbbe_preset_name(is_male: bool, existing: &[CbbeDiskPreset]) -> (String, String) {
@@ -1592,6 +1603,7 @@ mod cbbe_disk {
     const OPEN_EXISTING: u32 = 3;
     const CREATE_ALWAYS: u32 = 2;
     const FILE_ATTRIBUTE_NORMAL: u32 = 0x80;
+    const MOVEFILE_REPLACE_EXISTING: u32 = 0x1;
 
     #[repr(C)]
     struct Win32FindDataW {
@@ -1620,6 +1632,7 @@ mod cbbe_disk {
         write_file: unsafe extern "system" fn(*mut c_void, *const u8, u32, *mut u32, *mut c_void) -> i32,
         close_handle: unsafe extern "system" fn(*mut c_void) -> i32,
         get_file_attributes_w: unsafe extern "system" fn(*const u16) -> u32,
+        move_file_ex_w: Option<unsafe extern "system" fn(*const u16, *const u16, u32) -> i32>,
     }
 
     unsafe fn resolve_fs() -> Option<K32Fs> {
@@ -1636,6 +1649,8 @@ mod cbbe_disk {
             write_file: core::mem::transmute(win32::resolve_proc("kernel32.dll", "WriteFile")?),
             close_handle: core::mem::transmute(win32::resolve_proc("kernel32.dll", "CloseHandle")?),
             get_file_attributes_w: core::mem::transmute(win32::resolve_proc("kernel32.dll", "GetFileAttributesW")?),
+            move_file_ex_w: win32::resolve_proc("kernel32.dll", "MoveFileExW")
+                .map(|p| core::mem::transmute(p)),
         })
     }
 
@@ -1811,6 +1826,26 @@ mod cbbe_disk {
         ok != 0 && written as usize == bytes.len()
     }
 
+    fn file_exists(fs: &K32Fs, path: &str) -> bool {
+        let w = wide_nul(path);
+        let attr = unsafe { (fs.get_file_attributes_w)(w.as_ptr()) };
+        attr != u32::MAX && (attr & FILE_ATTRIBUTE_DIRECTORY) == 0
+    }
+
+    fn write_utf8_atomic(fs: &K32Fs, path: &str, text: &str) -> bool {
+        if let Some(move_ex) = fs.move_file_ex_w {
+            let tmp = format!("{path}.tmp");
+            if write_utf8(fs, &tmp, text) {
+                let w_src = wide_nul(&tmp);
+                let w_dst = wide_nul(path);
+                if unsafe { move_ex(w_src.as_ptr(), w_dst.as_ptr(), MOVEFILE_REPLACE_EXISTING) } != 0 {
+                    return true;
+                }
+            }
+        }
+        write_utf8(fs, path, text)
+    }
+
     pub fn scan_presets() -> Vec<CbbeDiskPreset> {
         let Some(fs) = (unsafe { resolve_fs() }) else {
             return Vec::new();
@@ -1832,11 +1867,13 @@ mod cbbe_disk {
                 if (d.file_attributes & FILE_ATTRIBUTE_DIRECTORY) == 0 {
                     let fname = from_wide(&d.file_name);
                     if let Some(stem) = fname.strip_suffix(".json").or_else(|| fname.strip_suffix(".JSON")) {
-                        let slug = slugify_preset_name(stem);
-                        if !found.iter().any(|p| p.slug.eq_ignore_ascii_case(&slug)) {
+                        // CRITICAL: preserve the EXACT on-disk file stem (`vi_body.dll` keys
+                        // `BTreeMap<String, BodyPreset>` by exact `Path::file_stem()`, NOT slugified!).
+                        let exact_stem = String::from(stem);
+                        if !found.iter().any(|p| p.slug.eq_ignore_ascii_case(&exact_stem)) {
                             let full = format!("{pdir}\\{fname}");
                             if let Some(text) = read_small_utf8(&fs, &full) {
-                                if let Some(parsed) = parse_cbbe_preset_json(&slug, &text) {
+                                if let Some(parsed) = parse_cbbe_preset_json(&exact_stem, &text) {
                                     found.push(parsed);
                                 }
                             }
@@ -1882,11 +1919,23 @@ mod cbbe_disk {
             return false;
         };
         ensure_dir_chain(&fs, &root);
+        // Never write a dangling non-existent slug into `vi_body.dll`'s `assignments.json`
+        // (which would make `vi_body.dll` fall back to vanilla stock on the next game load!).
+        if !slug.is_empty() {
+            let exact = format!("{root}\\presets\\{slug}.json");
+            let slugged = format!("{root}\\presets\\{}.json", slugify_preset_name(slug));
+            if !file_exists(&fs, &exact) && !file_exists(&fs, &slugged) {
+                viper::log!(
+                    "sliders: skipped assignments.json sync for missing preset slug '{slug}' in {root}\\presets\\"
+                );
+                return false;
+            }
+        }
         let path = format!("{root}\\assignments.json");
         let existing = read_small_utf8(&fs, &path);
         let char_key = if slot == 0 { "jason" } else { "lucia" };
         let updated = update_assignments_json(existing.as_deref(), char_key, slug);
-        write_utf8(&fs, &path, &updated)
+        write_utf8_atomic(&fs, &path, &updated)
     }
 }
 
@@ -3283,5 +3332,10 @@ mod tests {
         assert!(updated.contains("\"jason\": \"jason_shredded_athletic\""));
         assert!(updated.contains("\"mandy\": \"bombshell_voluptuous\""));
         assert!(updated.contains("\"vicky\": \"vicky_custom\""));
+
+        // Starter ID -> VICBBE built-in slug mapping must match on-disk JSON stems!
+        assert_eq!(vicbbe_starter_slug("fit_fantasy_v3"), "fit_fantasy_body_v3_preset");
+        assert_eq!(vicbbe_starter_slug("athletic_male"), "jason_shredded_athletic");
+        assert_eq!(vicbbe_starter_slug("cbbe_curvy_hourglass"), "cbbe_curvy_hourglass");
     }
 }

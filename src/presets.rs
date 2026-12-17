@@ -1878,6 +1878,7 @@ impl Wardrobe {
             crate::wardrobe_native::is_in_wardrobe() || crate::height::is_shop_menu_active();
         crate::fallback_guard::publish_player_context(addr, in_wardrobe_or_shop);
 
+        let now = g.now_ms();
         if in_wardrobe_or_shop
             || self.menu_open
             || self.busy.is_some()
@@ -1889,14 +1890,21 @@ impl Wardrobe {
             || viper::stats::is_saving(g)
         {
             self.watchdog_was_in_transition = true;
+            // Hold a 3-second post-transition window after exiting a motel door / Wardrobe /
+            // camera so delayed stock fallback swaps (250..3000 ms after exit) are always caught!
+            self.watchdog_post_transition_until_ms = now.saturating_add(3_000);
             return;
         }
 
-        let now = g.now_ms();
         let ext_gen = crate::fallback_guard::external_apply_gen();
         let ext_changed = ext_gen != self.watchdog_last_ext_gen;
-        let just_exited = self.watchdog_was_in_transition;
-        if !ext_changed && !just_exited && now.saturating_sub(self.watchdog_last_poll_ms) < 1_500 {
+        let in_post_transition =
+            self.watchdog_was_in_transition || now <= self.watchdog_post_transition_until_ms;
+        let just_exited = in_post_transition;
+        if !ext_changed
+            && !self.watchdog_was_in_transition
+            && now.saturating_sub(self.watchdog_last_poll_ms) < if in_post_transition { 250 } else { 1_500 }
+        {
             return;
         }
         self.watchdog_was_in_transition = false;

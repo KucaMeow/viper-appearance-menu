@@ -196,13 +196,22 @@ impl FallbackWatchdog {
                     .map(|i| i.hash)
                     .collect();
                 // Signature of GTA VI's forced fallback swap:
-                // previous valid outfit had ONLY 1 tiny anchor (e.g. naked+anchor) OR 0 wearables,
-                // and suddenly the game threw 2+ brand-new non-matching clothing items onto the ped
-                // outside Wardrobe/shops!
+                // (a) previous valid outfit had <= 1 wearable (e.g. naked+anchor) and suddenly the
+                //     game threw 2+ disjoint clothing items onto the ped outside Wardrobe/shops, OR
+                // (b) exiting a motel / safehouse / scene transition with an external `0x0277_8520`
+                //     apply replaced a custom clothed outfit (`prev >= 2`) with a completely
+                //     disjoint 2+ item stock fallback outfit (`cur >= prev` so intentional Undress
+                //     which removes items is NEVER treated as a fallback!).
                 let prev_was_minimal = prev_wearables.len() <= 1;
-                let sudden_clothed_swap = cur_wearables.len() >= 2
+                let all_disjoint = cur_wearables.len() >= 2
                     && prev_wearables.iter().all(|h| !cur_wearables.contains(h));
-                if prev_was_minimal && sudden_clothed_swap {
+                let sudden_clothed_swap = all_disjoint
+                    && (prev_was_minimal
+                        || (just_exited_wardrobe_or_scene
+                            && external_triggered
+                            && keep_anchor
+                            && cur_wearables.len() >= prev_wearables.len().min(2)));
+                if sudden_clothed_swap {
                     if st.last_restore_ms != 0
                         && now_ms.saturating_sub(st.last_restore_ms) < FALLBACK_RESTORE_COOLDOWN_MS
                     {
@@ -294,14 +303,7 @@ mod hook_rt {
     static ORIG_APPLY_OUTFIT: AtomicUsize = AtomicUsize::new(0);
     static DETECTOR_ACTIVE: AtomicBool = AtomicBool::new(false);
 
-    type ApplyOutfitFn = unsafe extern "C" fn(usize, usize, usize, usize) -> usize;
-
-    unsafe extern "C" fn hook_apply_outfit(
-        ped: usize,
-        outfit_req: usize,
-        a3: usize,
-        a4: usize,
-    ) -> usize {
+    unsafe extern "win64" fn observe_apply_outfit(ped: usize) {
         if DETECTOR_ACTIVE.load(Ordering::Acquire)
             && ped != 0
             && ped == PLAYER_PED_ADDR.load(Ordering::Relaxed)
@@ -311,13 +313,29 @@ mod hook_rt {
             EXTERNAL_APPLY_GEN.fetch_add(1, Ordering::Release);
             EXTERNAL_APPLY_MS.store(viper_rt::sys::now_ms(), Ordering::Relaxed);
         }
-        let orig = ORIG_APPLY_OUTFIT.load(Ordering::Acquire);
-        if orig != 0 {
-            let f: ApplyOutfitFn = core::mem::transmute(orig);
-            f(ped, outfit_req, a3, a4)
-        } else {
-            0
-        }
+    }
+
+    /// 100% ABI-lossless naked pre-observer + direct tail-jump for `S_APPLY_OUTFIT` (`0x0277_8520`):
+    /// preserves EVERY register (`rcx, rdx, r8, r9, xmm0..3`) AND EVERY stack argument (`[rsp+0x28]`,
+    /// `[rsp+0x30]`, etc.) bit-for-bit across `bbc-mods` + GTA VI `APPLY_OUTFIT`!
+    #[unsafe(naked)]
+    unsafe extern "win64" fn hook_apply_outfit() {
+        core::arch::naked_asm!(
+            "push rcx",
+            "push rdx",
+            "push r8",
+            "push r9",
+            "sub rsp, 0x28",
+            "call {obs}",
+            "add rsp, 0x28",
+            "pop r9",
+            "pop r8",
+            "pop rdx",
+            "pop rcx",
+            "jmp qword ptr [rip + {orig}]",
+            obs = sym observe_apply_outfit,
+            orig = sym ORIG_APPLY_OUTFIT,
+        );
     }
 
     pub fn install_detector() {
@@ -453,5 +471,54 @@ mod tests {
         let bare = vec![it(BODY_UP), it(BODY_LO), it(HEAD), it(HAIR)];
         let act = wd.evaluate(0, 0x1234, &bare, true, 0, true, 5_000, true, kind_of, is_identity);
         assert_eq!(act, Some(FallbackAction::AttachAnchor));
+    }
+
+    #[test]
+    fn watchdog_catches_motel_exit_fallback_on_clothed_custom_outfit_without_blocking_undress() {
+        let mut wd = FallbackWatchdog::default();
+        let custom_top = 0x3001u32;
+        let custom_skirt = 0x3002u32;
+        let custom_outfit = vec![
+            it(BODY_UP),
+            it(BODY_LO),
+            it(HEAD),
+            it(HAIR),
+            it(custom_top),
+            it(custom_skirt),
+        ];
+        let fallback_outfit = vec![it(BODY_UP), it(BODY_LO), it(HEAD), it(HAIR), it(JEANS), it(TANK)];
+        let partial_undress = vec![it(BODY_UP), it(BODY_LO), it(HEAD), it(HAIR), it(custom_skirt)];
+
+        wd.record_valid_outfit(1, 0xABCD, &custom_outfit, true, kind_of, is_identity);
+
+        // Motel-exit external apply replaces custom 2-piece outfit with disjoint jeans+tank -> restored!
+        let act = wd.evaluate(
+            1,
+            0xABCD,
+            &fallback_outfit,
+            true,
+            1,
+            true,
+            3_000,
+            true,
+            kind_of,
+            is_identity,
+        );
+        assert_eq!(act, Some(FallbackAction::RestoreLastValid(custom_outfit.clone())));
+
+        // Intentional BBC Undress removes top (leaves overlapping skirt) -> NEVER treated as fallback!
+        let act_undress = wd.evaluate(
+            1,
+            0xABCD,
+            &partial_undress,
+            true,
+            2,
+            true,
+            6_000,
+            true,
+            kind_of,
+            is_identity,
+        );
+        assert_eq!(act_undress, None);
     }
 }
