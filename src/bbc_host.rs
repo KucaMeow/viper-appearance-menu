@@ -19,22 +19,35 @@ use core::sync::atomic::{AtomicBool, Ordering};
 static RAN: AtomicBool = AtomicBool::new(false);
 
 /// Deterministic priority rank for known BBC plugin filenames (lower runs first).
-/// `bbc_mods.dll` MUST initialize first so `bbc_sdk_*` is ready for `vi_body.dll` and other plugins.
+///
+/// Order matters:
+/// 1. `mandy_overhaul.dll` MUST load first because its 4 hooks (`+0x2778520`, `+0x1182d30`,
+///    `+0x3e495e0`, `+0x439eeb0`) require fresh prologue bytes (it does not chain `E9` detours).
+/// 2. `bbc_mods.dll` loads second to initialize the BBC SDK + VISF + undress/wardrobe/pause tabs,
+///    chaining cleanly on top of Mandy.
+/// 3. `vi_body.dll` loads third, chaining cleanly on top of Mandy + BBC SDK.
+/// 4. `lucia_emotes.dll` loads fourth, chaining cleanly on top of undress/wheel/tab hooks.
+/// 5. `salon_plus.dll` loads fifth, chaining cleanly on top of BBC SDK / Wardrobe.
+/// 6. Any other `*.dll` loads after in lexicographical order.
 fn plugin_priority(name_lower: &str) -> u8 {
     match name_lower {
-        "bbc_mods.dll" => 0,
-        "vi_body.dll" => 1,
-        "mandy_overhaul.dll" => 2,
+        "mandy_overhaul.dll" => 0,
+        "bbc_mods.dll" => 1,
+        "vi_body.dll" => 2,
+        "lucia_emotes.dll" => 3,
+        "salon_plus.dll" => 4,
         _ => 10,
     }
 }
 
 /// Deduplicates `(name_lower, full_path)` entries by lowercase filename (preserving first-found
 /// directory priority) and sorts them into deterministic BBC init order:
-/// 1. `bbc_mods.dll`
-/// 2. `vi_body.dll`
-/// 3. `mandy_overhaul.dll`
-/// 4. Any other `*.dll` sorted lexicographically by lowercase filename.
+/// 1. `mandy_overhaul.dll`
+/// 2. `bbc_mods.dll`
+/// 3. `vi_body.dll`
+/// 4. `lucia_emotes.dll`
+/// 5. `salon_plus.dll`
+/// 6. Any other `*.dll` sorted lexicographically by lowercase filename.
 pub fn order_plugin_candidates(paths: Vec<(String, String)>) -> Vec<(String, String)> {
     let mut deduped: Vec<(String, String)> = Vec::new();
     for (name_lower, full_path) in paths {
@@ -433,6 +446,8 @@ mod tests {
     fn orders_bbc_plugins_deterministically_and_deduplicates() {
         let raw = vec![
             (String::from("zebra_mod.dll"), String::from(r"C:\a\zebra_mod.dll")),
+            (String::from("salon_plus.dll"), String::from(r"C:\a\salon_plus.dll")),
+            (String::from("lucia_emotes.dll"), String::from(r"C:\a\lucia_emotes.dll")),
             (String::from("mandy_overhaul.dll"), String::from(r"C:\a\mandy_overhaul.dll")),
             (String::from("vi_body.dll"), String::from(r"C:\a\vi_body.dll")),
             (String::from("bbc_mods.dll"), String::from(r"C:\a\bbc_mods.dll")),
@@ -446,15 +461,17 @@ mod tests {
         assert_eq!(
             names,
             vec![
+                "mandy_overhaul.dll",
                 "bbc_mods.dll",
                 "vi_body.dll",
-                "mandy_overhaul.dll",
+                "lucia_emotes.dll",
+                "salon_plus.dll",
                 "alpha_mod.dll",
                 "zebra_mod.dll",
             ]
         );
-        // First path won for vi_body.dll
-        assert_eq!(ordered[1].1, r"C:\a\vi_body.dll");
+        // First path won for vi_body.dll (index 2 after mandy_overhaul + bbc_mods)
+        assert_eq!(ordered[2].1, r"C:\a\vi_body.dll");
     }
 
     #[test]
