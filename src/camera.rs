@@ -1427,6 +1427,7 @@ mod render_hook {
         let mut jmp15 = [0x90u8; 15];
         jmp15[0] = 0xFF;
         jmp15[1] = 0x25;
+        jmp15[2..6].copy_from_slice(&[0u8; 4]);
         let to = (stub_cam_to_view as *const () as usize as u64).to_le_bytes();
         jmp15[6..14].copy_from_slice(&to);
         let res2 = unsafe {
