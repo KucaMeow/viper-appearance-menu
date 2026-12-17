@@ -1038,25 +1038,34 @@ mod runtime {
         Some((skel, buf, n0, count, slots))
     }
 
+    #[repr(C, align(16))]
+    struct AlignedV4([f32; 4]);
+
+    /// Verified GTA VI 1.0.2.1 `crSkeleton::GetBoneIndexFromTag(skel, tag, *mut i32) -> u8` (`0x0007_46E0`).
     fn bone_idx(base: usize, skel: usize, tag: u32) -> i32 {
         if tag == 0 {
             return -1;
         }
-        let f: unsafe extern "system" fn(usize, u32) -> i32 =
+        let mut out: i32 = -1;
+        let f: unsafe extern "system" fn(usize, u32, *mut i32) -> u8 =
             unsafe { core::mem::transmute(base + RVA_BONE_ID_TO_IDX as usize) };
-        unsafe { f(skel, tag) }
+        if unsafe { f(skel, tag, &mut out) } != 0 {
+            out
+        } else {
+            -1
+        }
     }
 
     fn world_pos(base: usize, skel: usize, bidx: i32) -> Option<[f32; 3]> {
         if bidx < 0 {
             return None;
         }
-        let mut out = [0.0f32; 4];
-        let f: unsafe extern "system" fn(usize, *mut [f32; 4], i32) =
+        let mut out = AlignedV4([0.0f32; 4]);
+        let f: unsafe extern "system" fn(usize, *mut AlignedV4, i32) =
             unsafe { core::mem::transmute(base + RVA_SKEL_WORLD_POS as usize) };
         unsafe { f(skel, &mut out, bidx) };
-        if (out[0] + out[1] + out[2]).is_finite() {
-            Some([out[0], out[1], out[2]])
+        if (out.0[0] + out.0[1] + out.0[2]).is_finite() {
+            Some([out.0[0], out.0[1], out.0[2]])
         } else {
             None
         }
@@ -1066,13 +1075,13 @@ mod runtime {
         if bidx < 0 {
             return None;
         }
-        let mut out = [0.0f32; 4];
-        let f: unsafe extern "system" fn(usize, *mut [f32; 4], i32) =
+        let mut out = AlignedV4([0.0f32; 4]);
+        let f: unsafe extern "system" fn(usize, *mut AlignedV4, i32) =
             unsafe { core::mem::transmute(base + RVA_SKEL_WORLD_ROT as usize) };
         unsafe { f(skel, &mut out, bidx) };
-        let n2 = out[0] * out[0] + out[1] * out[1] + out[2] * out[2] + out[3] * out[3];
-        if (out[0] + out[1] + out[2] + out[3]).is_finite() && n2 > 1e-8 {
-            Some(out)
+        let n2 = out.0[0] * out.0[0] + out.0[1] * out.0[1] + out.0[2] * out.0[2] + out.0[3] * out.0[3];
+        if (out.0[0] + out.0[1] + out.0[2] + out.0[3]).is_finite() && n2 > 1e-8 {
+            Some(out.0)
         } else {
             None
         }

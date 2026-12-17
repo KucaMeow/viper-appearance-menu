@@ -9,7 +9,8 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::ffi::c_void;
-use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering::Relaxed};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use Ordering::Relaxed;
 
 use viper_rt::hooks;
 use viper_rt::sys;
@@ -23,6 +24,7 @@ pub const FILE: &str = "pieces.txt";
 
 static TABLES_AT: AtomicUsize = AtomicUsize::new(0);
 static LOOKUP_AT: AtomicUsize = AtomicUsize::new(0);
+static HOOKED: AtomicBool = AtomicBool::new(false);
 const MOST: usize = 256;
 #[allow(clippy::declare_interior_mutable_const)]
 const ZERO: AtomicU32 = AtomicU32::new(0);
@@ -111,7 +113,7 @@ pub fn made(hash: u32) {
     }
 }
 
-/// Remembers a custom piece and its base.
+/// Remembers a custom piece and its base, lazily installing the `+0x65FB0` hook on first piece.
 pub fn know(hash: u32, base: u32) {
     if (0..MOST).any(|i| HASHES[i].load(Relaxed) == hash) {
         return;
@@ -121,6 +123,35 @@ pub fn know(hash: u32, base: u32) {
         BASES[i].store(base, Relaxed);
         HASHES[i].store(hash, Relaxed);
         COUNT.store(i as u32 + 1, Relaxed);
+        ensure_hooked();
+    }
+}
+
+/// Installs the `+0x65FB0` (`ItemDef`) detour lazily ONLY when at least 1 custom piece exists.
+/// Leaving `+0x65FB0` pristine when `0` custom pieces are known guarantees zero prologue-check
+/// conflicts with `bbc_mods.dll` / VISF (`intimacy` validates `+0x65FB0` entry bytes!).
+fn ensure_hooked() {
+    if COUNT.load(Relaxed) == 0 || HOOKED.load(Ordering::Acquire) {
+        return;
+    }
+    let base = hooks::game_base();
+    if base == 0 {
+        return;
+    }
+    TABLES_AT.store(base + TABLES as usize, Relaxed);
+    LOOKUP_AT.store(base + LOOKUP as usize, Relaxed);
+    if HOOKED.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    // SAFETY: the bytes are checked before the function is changed; the old code is never run again.
+    let r = unsafe { hooks::detour_prologue(base, hooks::game_size(), WRAPPER, &WRAPPER_BYTES, wrapper as *const c_void, None) };
+    let n = (0..MOST).filter(|&i| HASHES[i].load(Relaxed) != 0).count();
+    match r {
+        Ok(_) => viper::log!("guard: piece lookups watched ({n} custom pieces known)"),
+        Err(e) => {
+            HOOKED.store(false, Ordering::Release);
+            viper::log!("guard: not in place: {e}");
+        }
     }
 }
 
@@ -136,8 +167,14 @@ pub fn text() -> String {
     s
 }
 
-/// Reads the file and puts the hook in. Called when the mod is loaded.
+/// Reads `pieces.txt` and installs the `+0x65FB0` hook ONLY if custom pieces exist.
+/// Called AFTER `bbc_host::install()` so VISF / `bbc_mods.dll` always sees pristine `+0x65FB0` bytes.
 pub fn start() {
+    let base = hooks::game_base();
+    if base != 0 {
+        TABLES_AT.store(base + TABLES as usize, Relaxed);
+        LOOKUP_AT.store(base + LOOKUP as usize, Relaxed);
+    }
     let dir = sys::exe_dir();
     let path = sys::WidePath::join(&[&dir], &alloc::format!("mods\\viper_appearance_menu\\{FILE}"));
     if let Some(bytes) = sys::read_file(&path, 1 << 16) {
@@ -148,14 +185,9 @@ pub fn start() {
             }
         }
     }
-    let base = hooks::game_base();
-    TABLES_AT.store(base + TABLES as usize, Relaxed);
-    LOOKUP_AT.store(base + LOOKUP as usize, Relaxed);
-    // SAFETY: the bytes are checked before the function is changed; the old code is never run again.
-    let r = unsafe { hooks::detour_prologue(base, hooks::game_size(), WRAPPER, &WRAPPER_BYTES, wrapper as *const c_void, None) };
-    let n = (0..MOST).filter(|&i| HASHES[i].load(Relaxed) != 0).count();
-    match r {
-        Ok(_) => viper::log!("guard: piece lookups watched ({n} custom pieces known)"),
-        Err(e) => viper::log!("guard: not in place: {e}"),
+    if COUNT.load(Relaxed) == 0 {
+        viper::log!("guard: piece lookups idle (0 custom pieces known; +0x65FB0 left pristine)");
+    } else {
+        ensure_hooked();
     }
 }

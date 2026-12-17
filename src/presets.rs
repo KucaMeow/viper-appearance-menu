@@ -1570,7 +1570,7 @@ impl Wardrobe {
         model: Model,
         is_partner: bool,
     ) -> bool {
-        if !self.sliders.keep_anchor_accessory {
+        if !self.sliders.keep_anchor_accessory || self.pieces.is_empty() {
             return false;
         }
         if self.last.as_ref().is_some_and(|(j, until)| j.who == who && g.now_ms() < *until) {

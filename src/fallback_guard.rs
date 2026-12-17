@@ -148,7 +148,10 @@ impl FallbackWatchdog {
         if external_triggered {
             self.last_seen_ext_gen = ext_gen;
         }
-        if model == 0 || !has_core_identity_pieces(cur_items, catalog_ready, &is_identity) {
+        // NEVER evaluate `AttachAnchor` or `RestoreLastValid` before the outfit catalog is loaded:
+        // without `by_hash`, unknown clothing items could be misclassified as identity pieces,
+        // falsely firing anchor attachments onto fully clothed protagonists!
+        if !catalog_ready || model == 0 || !has_core_identity_pieces(cur_items, true, &is_identity) {
             return None;
         }
         if st.model != model {
@@ -180,10 +183,11 @@ impl FallbackWatchdog {
             return Some(FallbackAction::AttachAnchor);
         }
 
-        // Case 2: External `0x0277_8520` apply (or post-Wardrobe/scene exit) suddenly replaced a
-        // previously-bare/anchored look with a completely disjoint set of clothing (GTA VI's
-        // forced stock jeans+tank fallback!).
-        if (external_triggered || just_exited_wardrobe_or_scene) && !st.tripped {
+        // Case 2: Post-Wardrobe / motel / intimacy / cutscene transition forced GTA VI's stock
+        // fallback outfit (jeans + tank) onto the ped via `0x0277_8520`.
+        // Strictly gated on `just_exited_wardrobe_or_scene` so intentional mid-freeroam outfit swaps
+        // by external outfit mods (e.g. `Outfit Tools v0.5.21`) are NEVER fought or reverted!
+        if just_exited_wardrobe_or_scene && !st.tripped {
             if let Some(prev) = st.last_valid.as_ref() {
                 let prev_wearables: Vec<u32> = prev
                     .iter()
@@ -195,9 +199,9 @@ impl FallbackWatchdog {
                     .filter(|i| i.hash != 0 && (!is_identity(i.hash) || kind_of(i.hash).is_some_and(anchor::is_piercing_kind)))
                     .map(|i| i.hash)
                     .collect();
-                // Signature of GTA VI's forced fallback swap:
+                // Signature of GTA VI's forced fallback swap on exit:
                 // (a) previous valid outfit had <= 1 wearable (e.g. naked+anchor) and suddenly the
-                //     game threw 2+ disjoint clothing items onto the ped outside Wardrobe/shops, OR
+                //     game threw 2+ disjoint clothing items onto the ped on exit, OR
                 // (b) exiting a motel / safehouse / scene transition with an external `0x0277_8520`
                 //     apply replaced a custom clothed outfit (`prev >= 2`) with a completely
                 //     disjoint 2+ item stock fallback outfit (`cur >= prev` so intentional Undress
@@ -207,8 +211,7 @@ impl FallbackWatchdog {
                     && prev_wearables.iter().all(|h| !cur_wearables.contains(h));
                 let sudden_clothed_swap = all_disjoint
                     && (prev_was_minimal
-                        || (just_exited_wardrobe_or_scene
-                            && external_triggered
+                        || (external_triggered
                             && keep_anchor
                             && cur_wearables.len() >= prev_wearables.len().min(2)));
                 if sudden_clothed_swap {
@@ -436,7 +439,7 @@ mod tests {
         // Establish baseline valid minimal outfit.
         wd.record_valid_outfit(1, 0xABCD, &naked_anchored, true, kind_of, is_identity);
 
-        // External apply pushes stock jeans + tank -> strikes 1, 2, 3 restore `naked_anchored`.
+        // External apply on exit pushes stock jeans + tank -> strikes 1, 2, 3 restore `naked_anchored`.
         for strike in 1..=3u64 {
             let act = wd.evaluate(
                 1,
@@ -444,7 +447,7 @@ mod tests {
                 &fallback_outfit,
                 true,
                 strike as u32,
-                false,
+                true,
                 strike * 2_000,
                 true,
                 kind_of,
@@ -461,7 +464,7 @@ mod tests {
             &fallback_outfit,
             true,
             4,
-            false,
+            true,
             10_000,
             true,
             kind_of,
@@ -469,6 +472,27 @@ mod tests {
         );
         assert_eq!(act4, None);
         assert!(wd.is_tripped(1));
+    }
+
+    #[test]
+    fn watchdog_never_attaches_anchor_before_catalog_ready_and_respects_outfit_tools_freeroam_swaps() {
+        let mut wd = FallbackWatchdog::default();
+        let bare = vec![it(BODY_UP), it(BODY_LO), it(HEAD), it(HAIR)];
+        // Before catalog is loaded (`catalog_ready = false`), watchdog MUST be a strict no-op!
+        assert_eq!(
+            wd.evaluate(1, 0xABCD, &bare, false, 0, true, 1_000, true, kind_of, is_identity),
+            None
+        );
+
+        // In normal freeroam (`just_exited_wardrobe_or_scene = false`), an intentional outfit swap
+        // from an external mod (`Outfit Tools v0.5.21`) MUST NEVER be reverted!
+        let outfit_a = vec![it(BODY_UP), it(BODY_LO), it(HEAD), it(HAIR), it(STUD)];
+        let outfit_b = vec![it(BODY_UP), it(BODY_LO), it(HEAD), it(HAIR), it(JEANS), it(TANK)];
+        wd.record_valid_outfit(1, 0xABCD, &outfit_a, true, kind_of, is_identity);
+        assert_eq!(
+            wd.evaluate(1, 0xABCD, &outfit_b, true, 1, false, 5_000, true, kind_of, is_identity),
+            None
+        );
     }
 
     #[test]

@@ -1464,6 +1464,78 @@ pub fn format_cbbe_preset_json(preset: &CbbeDiskPreset) -> String {
     out
 }
 
+/// Parses `characters[char_key]` (`"jason"` / `"lucia"`) from `mods\body_studio\assignments.json`.
+/// Returns `Some(slug)` when non-empty and enabled, `None` when stock/unassigned or disabled.
+pub fn parse_assignments_slot(json: &str, char_key: &str) -> Option<String> {
+    let bytes = json.as_bytes();
+    let mut i = skip_ws(bytes, 0);
+    if i >= bytes.len() || bytes[i] != b'{' {
+        return None;
+    }
+    i += 1;
+    let mut enabled = true;
+    let mut found: Option<String> = None;
+    while i < bytes.len() {
+        i = skip_ws(bytes, i);
+        if i >= bytes.len() || bytes[i] == b'}' {
+            break;
+        }
+        let Some((key, after_k)) = parse_json_string(bytes, i) else { break };
+        i = skip_ws(bytes, after_k);
+        if i >= bytes.len() || bytes[i] != b':' {
+            break;
+        }
+        let v_start = skip_ws(bytes, i + 1);
+        match key.as_str() {
+            "enabled" => {
+                if let Some((tok, next)) = parse_json_token(bytes, v_start) {
+                    enabled = tok.eq_ignore_ascii_case("true");
+                    i = next;
+                } else {
+                    break;
+                }
+            }
+            "characters" => {
+                if let Some((map, next)) = parse_json_string_map(bytes, v_start) {
+                    for (ck, cv) in map {
+                        if ck.eq_ignore_ascii_case(char_key) && !cv.trim().is_empty() {
+                            found = Some(String::from(cv.trim()));
+                        }
+                    }
+                    i = next;
+                } else {
+                    break;
+                }
+            }
+            _ => {
+                let Some(next) = skip_json_value(bytes, v_start) else { break };
+                i = next;
+            }
+        }
+        i = skip_ws(bytes, i);
+        if i < bytes.len() && bytes[i] == b',' {
+            i += 1;
+        }
+    }
+    enabled.then_some(found).flatten()
+}
+
+/// Serializes a VICBBE `LivePreviewPayload` (`mods\body_studio\live_preview.json`) so `vi_body.dll`'s
+/// built-in `200 ms` `poll_hot_reload()` applies live Appearance Menu slider edits with zero hook conflicts!
+pub fn format_live_preview_json(is_male: bool, revision: u64, preset: &CbbeDiskPreset) -> String {
+    let target = if is_male { "jason" } else { "lucia" };
+    let preset_json = format_cbbe_preset_json(preset);
+    let mut out = String::with_capacity(preset_json.len() + 128);
+    out.push_str("{\n");
+    out.push_str("  \"active\": true,\n");
+    out.push_str(&format!("  \"target\": \"{target}\",\n"));
+    out.push_str(&format!("  \"revision\": {revision},\n"));
+    out.push_str("  \"preset\": ");
+    out.push_str(preset_json.trim_end());
+    out.push_str("\n}\n");
+    out
+}
+
 /// Updates `mods\body_studio\assignments.json` cleanly, setting `characters[char_key] = slug` and
 /// bumping `revision += 1` so `vi_body.dll` hot-reloads the preset immediately in-game!
 pub fn update_assignments_json(existing_json: Option<&str>, char_key: &str, slug: &str) -> String {
@@ -1633,6 +1705,7 @@ mod cbbe_disk {
         close_handle: unsafe extern "system" fn(*mut c_void) -> i32,
         get_file_attributes_w: unsafe extern "system" fn(*const u16) -> u32,
         move_file_ex_w: Option<unsafe extern "system" fn(*const u16, *const u16, u32) -> i32>,
+        delete_file_w: Option<unsafe extern "system" fn(*const u16) -> i32>,
     }
 
     unsafe fn resolve_fs() -> Option<K32Fs> {
@@ -1650,6 +1723,8 @@ mod cbbe_disk {
             close_handle: core::mem::transmute(win32::resolve_proc("kernel32.dll", "CloseHandle")?),
             get_file_attributes_w: core::mem::transmute(win32::resolve_proc("kernel32.dll", "GetFileAttributesW")?),
             move_file_ex_w: win32::resolve_proc("kernel32.dll", "MoveFileExW")
+                .map(|p| core::mem::transmute(p)),
+            delete_file_w: win32::resolve_proc("kernel32.dll", "DeleteFileW")
                 .map(|p| core::mem::transmute(p)),
         })
     }
@@ -1937,6 +2012,65 @@ mod cbbe_disk {
         let updated = update_assignments_json(existing.as_deref(), char_key, slug);
         write_utf8_atomic(&fs, &path, &updated)
     }
+
+    static LIVE_PREVIEW_REV: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
+
+    pub fn read_assigned_slug(slot: usize) -> Option<String> {
+        let fs = unsafe { resolve_fs() }?;
+        let char_key = if slot == 0 { "jason" } else { "lucia" };
+        for root in resolve_body_studio_roots(&fs) {
+            let path = format!("{root}\\assignments.json");
+            if let Some(text) = read_small_utf8(&fs, &path) {
+                if let Some(slug) = parse_assignments_slot(&text, char_key) {
+                    return Some(slug);
+                }
+            }
+        }
+        None
+    }
+
+    pub fn write_live_preview(slot: usize, preset: &CbbeDiskPreset) -> bool {
+        let Some(fs) = (unsafe { resolve_fs() }) else {
+            return false;
+        };
+        let Some(root) = primary_root(&fs) else {
+            return false;
+        };
+        ensure_dir_chain(&fs, &root);
+        let rev = LIVE_PREVIEW_REV.fetch_add(1, Ordering::Relaxed);
+        let json = format_live_preview_json(slot == 0, rev, preset);
+        let path = format!("{root}\\live_preview.json");
+        write_utf8_atomic(&fs, &path, &json)
+    }
+
+    pub fn clear_live_preview() -> bool {
+        let Some(fs) = (unsafe { resolve_fs() }) else {
+            return false;
+        };
+        let mut cleared = false;
+        for root in resolve_body_studio_roots(&fs) {
+            let path = format!("{root}\\live_preview.json");
+            if !file_exists(&fs, &path) {
+                continue;
+            }
+            if let Some(del) = fs.delete_file_w {
+                let w = wide_nul(&path);
+                if unsafe { del(w.as_ptr()) } != 0 {
+                    cleared = true;
+                    continue;
+                }
+            }
+            // Fallback if DeleteFileW is unavailable or locked: write `active: false` so `vi_body.dll` ignores it.
+            let rev = LIVE_PREVIEW_REV.fetch_add(1, Ordering::Relaxed);
+            let inactive = format!(
+                "{{\n  \"active\": false,\n  \"target\": \"lucia\",\n  \"revision\": {rev},\n  \"preset\": {{}}\n}}\n"
+            );
+            if write_utf8_atomic(&fs, &path, &inactive) {
+                cleared = true;
+            }
+        }
+        cleared
+    }
 }
 
 #[cfg(not(all(not(test), target_os = "windows", target_arch = "x86_64")))]
@@ -1951,6 +2085,15 @@ mod cbbe_disk {
     pub fn sync_assignment(_slot: usize, _slug: &str) -> bool {
         false
     }
+    pub fn read_assigned_slug(_slot: usize) -> Option<String> {
+        None
+    }
+    pub fn write_live_preview(_slot: usize, _preset: &CbbeDiskPreset) -> bool {
+        false
+    }
+    pub fn clear_live_preview() -> bool {
+        false
+    }
 }
 
 pub fn scan_cbbe_presets_from_disk() -> Vec<CbbeDiskPreset> {
@@ -1963,6 +2106,18 @@ pub fn save_cbbe_preset_to_disk(preset: &CbbeDiskPreset) -> Option<String> {
 
 pub fn sync_cbbe_assignment_to_disk(slot: usize, slug: &str) -> bool {
     cbbe_disk::sync_assignment(slot, slug)
+}
+
+pub fn read_cbbe_assigned_slug_from_disk(slot: usize) -> Option<String> {
+    cbbe_disk::read_assigned_slug(slot)
+}
+
+pub fn write_cbbe_live_preview_to_disk(slot: usize, preset: &CbbeDiskPreset) -> bool {
+    cbbe_disk::write_live_preview(slot, preset)
+}
+
+pub fn clear_cbbe_live_preview_on_disk() -> bool {
+    cbbe_disk::clear_live_preview()
 }
 
 /// Persistent store for Body Sliders, CBBE compatibility, Native Wardrobe, Anchor Accessory,
@@ -2102,6 +2257,62 @@ impl SliderStore {
     /// Safehouse Wardrobe `BODY STUDIO` immediately appears in Appearance Menu's preset list.
     pub fn refresh_cbbe_presets(&mut self) {
         self.cbbe_presets = scan_cbbe_presets_from_disk();
+    }
+
+    /// Hydrates `leads[slot]` from `vi_body.dll`'s currently assigned preset in
+    /// `mods\body_studio\assignments.json` so Appearance Menu's sliders start synced to the live
+    /// Wardrobe CBBE shape instead of decoupled `0.00` values.
+    pub fn hydrate_slot_from_vi_body(&mut self, slot: usize) -> bool {
+        if slot >= 2 || !self.cbbe_yielding() {
+            return false;
+        }
+        self.refresh_cbbe_presets();
+        let Some(assigned) = read_cbbe_assigned_slug_from_disk(slot) else {
+            return false;
+        };
+        let norm = slugify_preset_name(&assigned);
+        let is_male = slot == 0;
+        let Some(preset) = self
+            .cbbe_presets
+            .iter()
+            .find(|p| {
+                p.compatible_with_slot(is_male)
+                    && (p.slug.eq_ignore_ascii_case(&assigned)
+                        || p.slug.eq_ignore_ascii_case(&norm)
+                        || p.name.eq_ignore_ascii_case(&assigned))
+            })
+            .cloned()
+        else {
+            return false;
+        };
+        if preset.uncapped {
+            self.uncapped = true;
+        }
+        self.leads[slot].apply_disk_preset(&preset);
+        self.sync_atomics();
+        true
+    }
+
+    /// Builds a `CbbeDiskPreset` snapshot of `leads[slot]` ready for `live_preview.json` streaming.
+    pub fn live_preview_preset(&self, slot: usize) -> CbbeDiskPreset {
+        let is_male = slot == 0;
+        let lead = &self.leads[slot.min(1)];
+        let name = if lead.active_preset.is_empty() {
+            String::from(if is_male { "Jason Live Edit" } else { "Lucia Live Edit" })
+        } else {
+            lead.active_preset.clone()
+        };
+        CbbeDiskPreset {
+            slug: slugify_preset_name(&name),
+            name,
+            author: String::from("Appearance Menu (Live)"),
+            description: String::from("Live slider preview streamed from Appearance Menu to vi_body.dll."),
+            gender: if is_male { PresetGender::Male } else { PresetGender::Female },
+            uncapped: self.uncapped,
+            normal_tier: String::from("auto"),
+            values: lead.values.clone(),
+            is_custom: true,
+        }
     }
 
     /// True if Appearance Menu should yield body morphs & CBBE base meshes to an external mod.
@@ -3337,5 +3548,36 @@ mod tests {
         assert_eq!(vicbbe_starter_slug("fit_fantasy_v3"), "fit_fantasy_body_v3_preset");
         assert_eq!(vicbbe_starter_slug("athletic_male"), "jason_shredded_athletic");
         assert_eq!(vicbbe_starter_slug("cbbe_curvy_hourglass"), "cbbe_curvy_hourglass");
+
+        // Parsing active character slot from assignments.json for live vi_body hydration:
+        assert_eq!(parse_assignments_slot(initial, "lucia").as_deref(), Some("cbbe_curvy_hourglass"));
+        assert_eq!(parse_assignments_slot(initial, "jason").as_deref(), Some("jason_shredded_athletic"));
+        assert_eq!(parse_assignments_slot(&updated, "lucia").as_deref(), Some("lucia_preset_1"));
+    }
+
+    #[test]
+    fn cbbe_live_preview_json_matches_vicbbe_schema() {
+        let mut vals = BTreeMap::new();
+        vals.insert(String::from("gcbreasts"), 1.35);
+        vals.insert(String::from("gcbutt"), 0.85);
+        let p = CbbeDiskPreset {
+            slug: String::from("lucia_live"),
+            name: String::from("Lucia Live Edit"),
+            author: String::from("Appearance Menu (Live)"),
+            description: String::from("Live preview"),
+            gender: PresetGender::Female,
+            uncapped: true,
+            normal_tier: String::from("auto"),
+            values: vals,
+            is_custom: true,
+        };
+        let json = format_live_preview_json(false, 42, &p);
+        assert!(json.contains("\"active\": true"));
+        assert!(json.contains("\"target\": \"lucia\""));
+        assert!(json.contains("\"revision\": 42"));
+        assert!(json.contains("\"gcbreasts\": 1.350"));
+        assert!(json.contains("\"gcbutt\": 0.850"));
+        let male_json = format_live_preview_json(true, 43, &p);
+        assert!(male_json.contains("\"target\": \"jason\""));
     }
 }

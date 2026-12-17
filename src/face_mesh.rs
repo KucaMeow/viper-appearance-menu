@@ -1385,10 +1385,43 @@ mod runtime {
         }
     }
 
-    /// Direct 2-hop zero-syscall pointer walk (`< 0.05 ms`):
-    /// `ped + 0x28 -> +0x150 -> (+0x28 count, +0x30 array)` checking `(p & 0xFFFF) == 0 && sig == FM_SIG_L0`
-    /// directly via VEH `try_read_bytes`, completely eliminating the 400k-`VirtualQuery` `fm_res_span`
-    /// and full-address-space scans on the common path!
+    #[inline]
+    fn in_cached_res(ranges: &[(usize, usize)], v: usize) -> bool {
+        (v & 7) == 0 && ranges.iter().any(|&(lo, hi)| v >= lo && v < hi)
+    }
+
+    /// Caches the committed `VirtualQuery` memory region containing `addr` (once per unique chunk)
+    /// so the 2-hop drawable walk only dereferences valid resource pointers and never burns VEH
+    /// faults on floats/hashes inside drawable structs (matching Modmee `facemesh.inc:511-563`).
+    fn cache_res_range_for(mgr: &mut MeshMgr, addr: usize) {
+        if !plain_ptr(addr) || in_cached_res(&mgr.res_ranges, addr) {
+            return;
+        }
+        let Some(mbi) = vq(addr) else {
+            return;
+        };
+        if mbi.state != MEM_COMMIT
+            || (mbi.protect & (PAGE_GUARD | PAGE_NOACCESS)) != 0
+            || (mbi.protect & 0xFF) == 0
+            || mbi.region_size == 0
+        {
+            return;
+        }
+        let lo = mbi.base_address;
+        let hi = lo.saturating_add(mbi.region_size);
+        if hi <= lo {
+            return;
+        }
+        if mgr.res_ranges.len() >= 128 {
+            mgr.res_ranges.clear();
+        }
+        mgr.res_ranges.push((lo, hi));
+    }
+
+    /// Direct 2-hop resource-scoped pointer walk (`< 0.1 ms`, zero non-pointer VEH faults):
+    /// `ped + 0x28 -> +0x150 -> (+0x28 count, +0x30 array)` checking LOD0 FIRST (`l = 0, 1, 2`)
+    /// with cached resource-region filtering and a per-root hop cap so extra CBBE/BBC drawables
+    /// NEVER starve the protagonist's LOD0 `0x4042` head blob!
     fn fm_ped_head(mgr: &mut MeshMgr, ped: usize) -> usize {
         if ped < 0x1_0000 {
             return 0;
@@ -1422,17 +1455,31 @@ mod runtime {
             return 0;
         }
 
+        // Seed cached resource regions for every known blob and drawable root (O(cnt), cached!).
+        for idx in 0..mgr.blobs.len() {
+            let at = mgr.blobs[idx].at;
+            cache_res_range_for(mgr, at);
+        }
+        for e in 0..(cnt as usize) {
+            for l in 0..3usize {
+                let res = el[e * 10 + l * 3] as usize;
+                cache_res_range_for(mgr, res);
+            }
+        }
+
         let mut a = [0u64; 128];
         let mut b = [0u64; 128];
         let mut roots: BTreeSet<usize> = BTreeSet::new();
         let mut seen: BTreeSet<usize> = BTreeSet::new();
-        let mut hops = 0usize;
         let faults0 = crate::safe_mem::faults();
-        const MAX_HOP_FAULTS: u64 = 24;
+        const MAX_HOP_FAULTS: u64 = 48;
+        const MAX_HOPS_PER_ROOT: usize = 64;
+        const MAX_SEEN_TOTAL: usize = 4096;
 
-        for e in 0..(cnt as usize) {
-            // Check highest detail (LOD0) first (`l = 2, 1, 0`) so story head is found in microseconds!
-            for l in [2usize, 1, 0] {
+        // Walk LOD0 (`l = 0`) across ALL pieces first, then LOD1 (`1`), then LOD2 (`2`) so the
+        // LOD0 head mesh is found immediately before any lower-LOD meshes are visited!
+        for l in [0usize, 1, 2] {
+            for e in 0..(cnt as usize) {
                 let res = el[e * 10 + l * 3] as usize;
                 if !plain_ptr(res) || !roots.insert(res) {
                     continue;
@@ -1442,19 +1489,21 @@ mod runtime {
                 }
                 seen.insert(res);
                 let na = read_node_u64s(res, &mut a);
+                let mut root_hops = 0usize;
                 for &va_u64 in &a[..na] {
                     let va = va_u64 as usize;
                     if check_or_register_head_blob(mgr, va) {
                         return va;
                     }
-                    if !plain_ptr(va)
-                        || hops >= 256
+                    if !in_cached_res(&mgr.res_ranges, va)
+                        || root_hops >= MAX_HOPS_PER_ROOT
+                        || seen.len() >= MAX_SEEN_TOTAL
                         || crate::safe_mem::faults().saturating_sub(faults0) >= MAX_HOP_FAULTS
                         || !seen.insert(va)
                     {
                         continue;
                     }
-                    hops += 1;
+                    root_hops += 1;
                     let nb = read_node_u64s(va, &mut b);
                     for &vb_u64 in &b[..nb] {
                         let vb = vb_u64 as usize;

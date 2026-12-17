@@ -86,15 +86,14 @@ pub const fn anchor_priority(kind: u32, bbc_safe_only: bool) -> Option<u8> {
         0xC612_EE21 => Some(1),               // anklets
         0xE42F_A6F7 | 0x192E_2C0B => Some(2), // bracelets / braceletleft
         0x7FE8_4E9E => Some(3),               // watches
-        0x284F_1925 => Some(4),               // necklaces
+        // NOTE: Never pick `necklaces` (`0x284F_1925`) or `bodychains` (`0x30A1_9102`) as
+        // automatic anchors — cross-rigged necklaces clip straight through the chest!
         0xEABE_0032 // gloves
-        | 0x30A1_9102 // bodychains
         | 0x2BBA_24D3 // beltbuckles
         | 0xF833_735A // pins
         | 0xF964_BFB7 // tags
         | 0x3F7F_3587 // badges
         | 0x5374_A87E // patches
-        | 0x5FC2_9285 // neckwear
         | 0xD49A_5421 // shades
         | 0xAA76_2282 // specs
         => Some(6),
@@ -189,22 +188,23 @@ impl AnchorMemory {
 pub const USUAL_VARIANT: u32 = 0x44E2_1C90;
 
 /// Verified always-resident base-game tiny anchor accessories from GTA VI 1.0.2.1 (`pieces.json`)
-/// so anti-reset anchor protection works immediately at frame 0 — even before the full wardrobe
-/// catalog (`self.pieces`) finishes indexing.
+/// strictly separated by skeleton gender (`_mr1_` male ONLY on Jason, `_fr1_` female ONLY on Lucia!)
+/// so a male earring NEVER floats away from Lucia's head!
 ///
 /// Each entry is `(piece_hash, variant_hash, bbc_safe)`:
-/// - `0x1C69_E1D1` / `0xD8BA_063D`: `piercinginvearlobesstud_mr1_000_regular_base_full` (`0xCC22_98F7`, bbc-safe)
-/// - `0x59BC_045A`: `bodypiercingsmulti_mr1_000_combo_ws00_full` (`0x8009_30D2`, bbc-safe)
-/// - `0x71FA_0D78`: `ankletsprison_fr1_000_large_ws00_full` (`0xC612_EE21`, bbc-safe)
-/// - `0x8F02_3C5E`: `piercingsmulti_fr1_010_combo_c_ws00_full` (standalone stud piercing)
+/// - Male (`_mr1_`):
+///   - `0x1C69_E1D1` / `0xD8BA_063D`: `piercinginvearlobesstud_mr1_000_regular_base_full` (`0xCC22_98F7`, bbc-safe)
+///   - `0x59BC_045A`: `bodypiercingsmulti_mr1_000_combo_ws00_full` (`0x8009_30D2`, bbc-safe)
+/// - Female (`_fr1_` ONLY — NEVER put `_mr1_` hashes here!):
+///   - `0x71FA_0D78`: `ankletsprison_fr1_000_large_ws00_full` (`0xC612_EE21`, bbc-safe)
+///   - `0x8F02_3C5E`: `piercingsmulti_fr1_010_combo_c_ws00_full` (standalone stud piercing)
 const RESIDENT_ANCHORS_MALE: [(u32, u32, bool); 3] = [
     (0x1C69_E1D1, USUAL_VARIANT, true),
     (0xD8BA_063D, USUAL_VARIANT, true),
     (0x59BC_045A, USUAL_VARIANT, true),
 ];
 
-const RESIDENT_ANCHORS_FEMALE: [(u32, u32, bool); 3] = [
-    (0x1C69_E1D1, USUAL_VARIANT, true),
+const RESIDENT_ANCHORS_FEMALE: [(u32, u32, bool); 2] = [
     (0x71FA_0D78, USUAL_VARIANT, true),
     (0x8F02_3C5E, USUAL_VARIANT, false),
 ];
@@ -393,22 +393,25 @@ mod tests {
     }
 
     #[test]
-    fn resident_fallback_anchor_works_before_catalog_loads_and_respects_refused() {
+    fn resident_fallback_anchor_is_strictly_gender_matched_and_never_equips_mr1_on_female() {
         let m1 = resident_fallback_anchor(true, true, &[]).expect("male resident stud");
         assert_eq!(m1.hash, 0x1C69_E1D1);
         let m2 = resident_fallback_anchor(true, true, &[m1]).expect("male second stud");
         assert_eq!(m2.hash, 0xD8BA_063D);
 
+        // Female MUST NEVER receive male `_mr1_` earlobe stud `0x1C69_E1D1` (which floats above Lucia's head!).
         let f1 = resident_fallback_anchor(false, true, &[]).expect("female resident bbc-safe anchor");
-        assert_eq!(f1.hash, 0x1C69_E1D1);
-        let f2 = resident_fallback_anchor(false, true, &[f1]).expect("female second bbc-safe anchor");
-        assert_eq!(f2.hash, 0x71FA_0D78);
-        // When both bbc-safe anchors are refused, bbc_safe_only must NOT fall back to non-bbc-safe piercing.
-        assert_eq!(resident_fallback_anchor(false, true, &[f1, f2]), None);
-        // Standalone allows the female stud piercing.
+        assert_eq!(f1.hash, 0x71FA_0D78);
+        assert_ne!(f1.hash, 0x1C69_E1D1);
+        // When female bbc-safe anchor is refused, bbc_safe_only must NOT fall back to non-bbc-safe piercing.
+        assert_eq!(resident_fallback_anchor(false, true, &[f1]), None);
+        // Standalone allows the female `_fr1_` stud piercing.
         assert_eq!(
-            resident_fallback_anchor(false, false, &[f1, f2]).map(|i| i.hash),
+            resident_fallback_anchor(false, false, &[f1]).map(|i| i.hash),
             Some(0x8F02_3C5E)
         );
+        // Chest-clipping necklaces must NEVER be selected as automatic anchors.
+        assert_eq!(anchor_priority(0x284F_1925, false), None);
+        assert_eq!(anchor_priority(0x284F_1925, true), None);
     }
 }

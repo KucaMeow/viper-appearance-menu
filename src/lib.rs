@@ -65,12 +65,13 @@ fn register(m: &mut Mod) {
     // Arm our zero-syscall leaf-asm VEH memory guard FIRST so every pointer walk in face_mesh,
     // face_sculpt, hair_hit, and fallback_guard runs with zero ReadProcessMemory/VirtualQuery cost.
     safe_mem::install();
-    // Before any save is loaded: saves may name custom pieces.
-    guard::start();
     // Native BBC Mods plugin host (`mods\bbc\*.dll`): loads real `bbc_mods.dll`, `vi_body.dll`,
-    // `mandy_overhaul.dll`, etc. cleanly BEFORE our own hooks probe/install (zero `xinput1_4.dll` needed!).
+    // `mandy_overhaul.dll`, `lucia_emotes.dll`, etc. FIRST — BEFORE `guard::start()` or any other
+    // hook touches `+0x65FB0` (`ItemDef`), so VISF (`intimacy`) always passes its entry-byte check!
     let load_bbc_plugins = m.setting_bool("load_bbc_plugins").unwrap_or(true);
     bbc_host::install(load_bbc_plugins);
+    // Before any save is loaded: saves may name custom pieces (leaves `+0x65FB0` pristine if 0 custom pieces!).
+    guard::start();
     // Settings: mods/viper_appearance_menu.toml, [keys] and [mod] (see viper_appearance_menu.ui.html).
     NOTIFY.store(m.setting_bool("notifications").unwrap_or(false), Ordering::Relaxed);
     let presets = (1..=20)
@@ -1210,6 +1211,10 @@ struct Wardrobe {
     watchdog_post_transition_until_ms: u64,
     watchdog_last_ext_gen: u32,
     watchdog_last_poll_ms: u64,
+    /// Pending `120 ms` debounced `mods\body_studio\live_preview.json` push `(slot, since_ms)` for `vi_body.dll`.
+    vi_body_preview_dirty: Option<(usize, u64)>,
+    /// Tracks whether the user has live unsaved slider edits active in `live_preview.json` for `[Jason, Lucia]`.
+    vi_body_live_edited: [bool; 2],
 }
 
 /// A section of the lists that is open in the menu.
@@ -2331,7 +2336,13 @@ impl Wardrobe {
             }
             Go::BodyAll => menu.push(self.tree_page(g, Group::Body, "", 0, "Body parts")),
             Go::BodyShape => menu.push(self.tree_page(g, Group::BodyShape, BODY_SHAPE, 0, BODY_SHAPE)),
-            Go::BodySliders => menu.push(self.body_sliders_page(g)),
+            Go::BodySliders => {
+                let slot = self.slider_slot(g);
+                if self.sliders.cbbe_yielding() && !self.vi_body_live_edited[slot] {
+                    let _ = self.sliders.hydrate_slot_from_vi_body(slot);
+                }
+                menu.push(self.body_sliders_page(g));
+            }
             Go::HeightScale => menu.push(self.height_edit_page(g)),
             Go::HeadScale => menu.push(self.head_scale_edit_page(g)),
             Go::FaceSculpt => menu.push(self.face_sculpt_page(g)),
@@ -3610,10 +3621,23 @@ impl Wardrobe {
     /// Returns `true` if `hash` belongs to an identity/appearance slot (Hair, Head/Face, Skin,
     /// Facial Hair, Eyebrows/Makeup, Body/Shape, Marks, Piercings, Nails, Tattoos) or is unknown.
     fn is_identity_hash(&self, hash: u32) -> bool {
-        self.by_hash.get(&hash).map_or(true, |&k| {
+        if let Some(&k) = self.by_hash.get(&hash) {
             let p = &self.pieces[k];
-            is_identity_piece(p.body, p.slot, p.kind)
-        })
+            return is_identity_piece(p.body, p.slot, p.kind);
+        }
+        // When `self.pieces` hasn't finished indexing yet (or for custom pieces outside `by_hash`),
+        // resolve the piece's kind hash in O(1) via `piece_kind_of` instead of blindly returning
+        // `true` (which misclassified every worn garment as body/identity and triggered false
+        // anti-reset anchor attachments onto fully clothed protagonists!).
+        let Some(kind_hash) = self.piece_kind_of(hash) else {
+            return false;
+        };
+        if let Some((_, place)) = kinds::find(kind_hash) {
+            return is_identity_section(place)
+                || under(place, BODY_SHAPE)
+                || under(place, "Body");
+        }
+        false
     }
 
     /// Returns `true` if `items` already includes at least one identity/body piece (false for a
@@ -4661,7 +4685,14 @@ impl Wardrobe {
                 continue;
             }
             if let Some(w) = want_who {
-                if p.who != w && p.who != Who::Anyone {
+                // Strictly require exact protagonist gender (`Who::Man` for Jason, `Who::Woman` for
+                // Lucia) on piercings/jewelry so a male `_mr1_` earring or cross-rigged jewelry
+                // piece NEVER floats away from Lucia's head or clips through her chest!
+                if anchor::is_piercing_kind(p.kind_hash) {
+                    if p.who != w {
+                        continue;
+                    }
+                } else if p.who != w && p.who != Who::Anyone {
                     continue;
                 }
             }
@@ -5789,10 +5820,34 @@ impl Wardrobe {
         self.sliders_dirty_since = Some(g.now_ms());
     }
 
-    /// Flushes debounced slider writes once 500 ms have elapsed since the last edit.
+    /// Marks `mods\body_studio\live_preview.json` dirty for a `120 ms` debounced atomic push so
+    /// `vi_body.dll`'s `200 ms` hot-reload watcher applies Appearance Menu's live slider edits!
+    fn mark_vi_body_preview_dirty(&mut self, g: &Game<'_>, slot: usize) {
+        if slot < 2 {
+            self.vi_body_live_edited[slot] = true;
+            self.vi_body_preview_dirty = Some((slot, g.now_ms()));
+        }
+    }
+
+    fn flush_vi_body_preview_now(&mut self, slot: usize) {
+        self.vi_body_preview_dirty = None;
+        if slot < 2 && self.sliders.cbbe_yielding() {
+            let preset = self.sliders.live_preview_preset(slot);
+            let _ = sliders::write_cbbe_live_preview_to_disk(slot, &preset);
+        }
+    }
+
+    /// Flushes debounced slider writes once 500 ms have elapsed since the last edit (and `120 ms`
+    /// debounced `live_preview.json` pushes to `vi_body.dll`).
     fn flush_sliders_if_due(&mut self, g: &Game<'_>) {
+        let now = g.now_ms();
+        if let Some((slot, since)) = self.vi_body_preview_dirty {
+            if now.saturating_sub(since) >= 120 {
+                self.flush_vi_body_preview_now(slot);
+            }
+        }
         if let Some(since) = self.sliders_dirty_since {
-            if g.now_ms().saturating_sub(since) >= 500 {
+            if now.saturating_sub(since) >= 500 {
                 self.write_sliders(g);
             }
         }
@@ -5800,6 +5855,9 @@ impl Wardrobe {
 
     /// Immediately flushes any pending debounced slider write (menu close / mod unload).
     fn flush_sliders_now(&mut self, g: &Game<'_>) {
+        if let Some((slot, _)) = self.vi_body_preview_dirty {
+            self.flush_vi_body_preview_now(slot);
+        }
         if self.sliders_dirty_since.is_some() {
             self.write_sliders(g);
         }
@@ -5879,7 +5937,13 @@ impl Wardrobe {
         let yielding = self.sliders.cbbe_yielding();
         let active_n = lead.values.len();
         let status_detail = if yielding {
-            String::from("Yielding to CBBE/vi_body")
+            if !lead.active_preset.is_empty() {
+                format!("{} (Live via vi_body)", lead.active_preset)
+            } else if active_n > 0 {
+                format!("{active_n} edited (Live via vi_body)")
+            } else {
+                String::from("Live via vi_body")
+            }
         } else if !lead.active_preset.is_empty() {
             lead.active_preset.clone()
         } else if active_n > 0 {
@@ -5891,7 +5955,7 @@ impl Wardrobe {
             Row::submenu("Starter presets (CBBE-compatible)")
                 .detail(status_detail)
                 .description(if yielding {
-                    "CBBE / External Body Mod compatibility is yielding body morphs. Switch compat to Off in Settings to drive sliders from Appearance Menu."
+                    "Synced live with vi_body.dll (Body Studio): edits stream via live_preview.json and saved presets appear directly in Safehouse Wardrobe."
                 } else {
                     "One-click CBBE-compatible body presets for Jason & Lucia, tuned cleanly inside GTA VI's native rig envelope."
                 }),
@@ -6019,6 +6083,12 @@ impl Wardrobe {
                 self.sliders.leads[slot].clear();
                 self.sliders.sync_atomics();
                 self.write_sliders(g);
+                self.vi_body_live_edited[slot] = false;
+                self.vi_body_preview_dirty = None;
+                if self.sliders.cbbe_yielding() {
+                    let _ = sliders::clear_cbbe_live_preview_on_disk();
+                    let _ = sliders::sync_cbbe_assignment_to_disk(slot, "");
+                }
                 let _ = self.apply_sliders_now(g, slot);
                 let who = if slot == 0 { "Jason" } else { "Lucia" };
                 say(g, &format!("Reset {who}'s body sliders to Stock"));
@@ -6054,6 +6124,9 @@ impl Wardrobe {
                 };
                 if sliders::save_cbbe_preset_to_disk(&preset).is_some() {
                     self.sliders.leads[slot].active_preset = name.clone();
+                    self.vi_body_live_edited[slot] = false;
+                    self.vi_body_preview_dirty = None;
+                    let _ = sliders::clear_cbbe_live_preview_on_disk();
                     let _ = sliders::sync_cbbe_assignment_to_disk(slot, &slug);
                     self.write_sliders(g);
                     say(g, &format!("Saved CBBE preset: {name} (synced to Wardrobe)"));
@@ -6069,6 +6142,9 @@ impl Wardrobe {
                 self.sliders.leads[slot].apply_disk_preset(&preset);
                 self.sliders.sync_atomics();
                 self.write_sliders(g);
+                self.vi_body_live_edited[slot] = false;
+                self.vi_body_preview_dirty = None;
+                let _ = sliders::clear_cbbe_live_preview_on_disk();
                 let synced_vi_body = sliders::sync_cbbe_assignment_to_disk(slot, &preset.slug);
                 let (e_ok, r_ok) = self.apply_sliders_now(g, slot);
                 if self.sliders.cbbe_yielding() {
@@ -6091,6 +6167,9 @@ impl Wardrobe {
                 self.sliders.leads[slot].apply_starter(preset);
                 self.sliders.sync_atomics();
                 self.write_sliders(g);
+                self.vi_body_live_edited[slot] = false;
+                self.vi_body_preview_dirty = None;
+                let _ = sliders::clear_cbbe_live_preview_on_disk();
                 let (e_ok, r_ok) = self.apply_sliders_now(g, slot);
                 if self.sliders.cbbe_yielding() {
                     let slug = sliders::vicbbe_starter_slug(preset.id);
@@ -7715,7 +7794,18 @@ impl Wardrobe {
                 } else {
                     self.write_sliders(g);
                 }
-                let _ = self.apply_sliders_now(g, slot);
+                if self.sliders.cbbe_yielding() {
+                    // Stream live slider edits straight to `vi_body.dll` via `live_preview.json`
+                    // (debounced 120 ms while scrubbing, immediate on single-step/reset)!
+                    if debounced {
+                        self.mark_vi_body_preview_dirty(g, slot);
+                    } else {
+                        self.vi_body_live_edited[slot] = true;
+                        self.flush_vi_body_preview_now(slot);
+                    }
+                } else {
+                    let _ = self.apply_sliders_now(g, slot);
+                }
             }
             HEIGHT_EDIT if row == 0 => {
                 self.set_height_value(g, slot, new_val, debounced);
@@ -10649,5 +10739,25 @@ FC5DB08D||clothes
         });
         assert!(slider_change.do_hair_refresh);
         assert!(!slider_change.do_world_scan);
+    }
+
+    #[test]
+    fn uncatalogued_pieces_do_not_falsely_classify_as_identity_and_never_trigger_clothed_anchor() {
+        // Simulates startup before `self.pieces` / `self.by_hash` is populated:
+        // unknown clothing hashes MUST return `is_identity_hash == false` so `has_anti_reset_item`
+        // recognizes clothed peds instead of slapping a floating anchor accessory onto them!
+        let w = Wardrobe::default();
+        assert!(!w.is_identity_hash(0xDEAD_BEEF));
+        let worn = vec![
+            Item { hash: 0xDEAD_0001, variant: 1 },
+            Item { hash: 0xDEAD_0002, variant: 1 },
+            Item { hash: 0xDEAD_0003, variant: 1 },
+            Item { hash: 0xDEAD_0004, variant: 1 },
+        ];
+        assert!(anchor::has_anti_reset_item(
+            &worn,
+            |h| w.piece_kind_of(h),
+            |h| w.is_identity_hash(h),
+        ));
     }
 }
