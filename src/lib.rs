@@ -1217,7 +1217,9 @@ struct Wardrobe {
     vi_body_live_edited: [bool; 2],
     /// Last resolved `vi_body.dll` `CharacterSlot` key (`"jason"`, `"lucia"`, `"mandy"`, `"vicky"`) per lead slot.
     vi_body_char_key: [Option<&'static str>; 2],
-    /// Rate-limit timestamp (ms) for `sliders: vi_body live_preview` diagnostic logs.
+    /// Last edited slider channel & value per lead slot for rich diagnostic logging.
+    last_slider_edit_ch: [Option<(&'static str, f32)>; 2],
+    /// Rate-limit timestamp (ms) for `sliders: vi_body sync` diagnostic logs.
     last_vi_body_preview_log_ms: u64,
     /// One-shot per-session auto-cleanup flag for stale `beta.43..beta.52` floating piercing anchors
     /// (`0x1C69_E1D1`, `0xD8BA_063D`, `0x59BC_045A`) on `[Jason, Lucia]`.
@@ -5869,14 +5871,29 @@ impl Wardrobe {
         self.vi_body_preview_dirty = None;
         if slot < 2 && self.sliders.cbbe_yielding() {
             let char_key = self.resolve_vi_body_char_key(g, slot);
-            let preset = self.sliders.live_preview_preset(slot);
+            let preset = self.sliders.live_preview_preset_for_char(slot, char_key);
             let ch_n = preset.values.len();
-            let (ok, path) = sliders::write_cbbe_live_preview_to_disk(char_key, &preset);
+            let base_json = self.sliders.vi_body_base_json[slot].as_deref();
+            let res = sliders::sync_cbbe_live_to_vi_body(char_key, &preset, base_json);
+            let (e_ok, r_ok) = self.apply_sliders_direct(g, slot);
             let now = g.now_ms();
-            if !ok || now.saturating_sub(self.last_vi_body_preview_log_ms) >= 1_000 {
+            let any_fail = !res.preset_ok || !res.assign_ok || !res.preview_ok;
+            if any_fail || now.saturating_sub(self.last_vi_body_preview_log_ms) >= 1_000 {
                 self.last_vi_body_preview_log_ms = now;
+                let ch_diag = match self.last_slider_edit_ch[slot] {
+                    Some((id, val)) => format!("{id}={val:+.3}"),
+                    None => String::from("none"),
+                };
                 viper::log!(
-                    "sliders: vi_body live_preview -> {path} (target={char_key}, channels={ch_n}, ok={ok})"
+                    "sliders: vi_body sync -> {} (target={char_key}, slug={}, name={:?}, gender={}, ch={ch_diag}, channels={ch_n}, bytes={}, preset_ok={}, assign_ok={}, preview_ok={}, direct=({e_ok},{r_ok}))",
+                    res.path,
+                    res.slug,
+                    preset.name,
+                    preset.gender.as_str(),
+                    res.bytes,
+                    res.preset_ok,
+                    res.assign_ok,
+                    res.preview_ok,
                 );
             }
         }
@@ -5923,35 +5940,58 @@ impl Wardrobe {
         self.last_lead_slot.min(1)
     }
 
+    /// Directly writes the active continuous sliders for `slot` (`0 = Jason`, `1 = Lucia`) onto
+    /// matching live peds via `RVA_SET_EXPR_FLOAT` (`0x04F8_2240`) + `RVA_SET_RIG_FLOAT`
+    /// (`0x04F9_5310`) at 60 FPS with zero outfit rebuild and zero hook collisions.
+    /// Used both for standalone mode AND for instant 0 ms live visual feedback while scrubbing
+    /// sliders in Studio UI alongside `vi_body.dll` (before `vi_body`'s 200 ms hot-reload tick).
+    pub(crate) fn apply_sliders_direct(&self, g: &Game<'_>, slot: usize) -> (bool, bool) {
+        let lead_model = if slot == 0 { LEAD_MAN } else { LEAD_WOMAN };
+        let target_model = self.lead_redirects[slot].unwrap_or(lead_model);
+        let is_male = slot == 0;
+        let profile = &self.sliders.leads[slot];
+        let mut applied = (false, false);
+        let mut subject_addr = 0usize;
+        if let Ok(subj) = self.subject(g) {
+            if subj.is_alive() {
+                subject_addr = subj.entity().address();
+                let res = sliders::apply_to_ped(subject_addr, is_male, self.sliders.uncapped, profile);
+                applied.0 |= res.0;
+                applied.1 |= res.1;
+            }
+        }
+        if let Ok(me) = g.player() {
+            let addr = me.entity().address();
+            if addr != subject_addr
+                && me.is_alive()
+                && me.model().ok().is_some_and(|m| m == lead_model || m == target_model)
+            {
+                let res = sliders::apply_to_ped(addr, is_male, self.sliders.uncapped, profile);
+                applied.0 |= res.0;
+                applied.1 |= res.1;
+            }
+        }
+        for ped in g.peds() {
+            let addr = ped.entity().address();
+            if addr == subject_addr || !ped.is_alive() {
+                continue;
+            }
+            if ped.model().ok().is_some_and(|m| m == lead_model || m == target_model) {
+                let res = sliders::apply_to_ped(addr, is_male, self.sliders.uncapped, profile);
+                applied.0 |= res.0;
+                applied.1 |= res.1;
+            }
+        }
+        applied
+    }
+
     /// Applies the active continuous sliders for `slot` (`0 = Jason`, `1 = Lucia`) directly onto
     /// any matching live ped (active player or spawned companion) at 60 FPS with zero outfit rebuild.
     pub(crate) fn apply_sliders_now(&self, g: &Game<'_>, slot: usize) -> (bool, bool) {
         if self.sliders.cbbe_yielding() {
             return (false, false);
         }
-        let lead_model = if slot == 0 { LEAD_MAN } else { LEAD_WOMAN };
-        let target_model = self.lead_redirects[slot].unwrap_or(lead_model);
-        let is_male = slot == 0;
-        let profile = &self.sliders.leads[slot];
-        let mut applied = (false, false);
-        if let Ok(me) = g.player() {
-            if me.is_alive() && me.model().ok().is_some_and(|m| m == lead_model || m == target_model) {
-                let res = sliders::apply_to_ped(me.entity().address(), is_male, self.sliders.uncapped, profile);
-                applied.0 |= res.0;
-                applied.1 |= res.1;
-            }
-        }
-        for ped in g.peds() {
-            if !ped.is_alive() {
-                continue;
-            }
-            if ped.model().ok().is_some_and(|m| m == lead_model || m == target_model) {
-                let res = sliders::apply_to_ped(ped.entity().address(), is_male, self.sliders.uncapped, profile);
-                applied.0 |= res.0;
-                applied.1 |= res.1;
-            }
-        }
-        applied
+        self.apply_sliders_direct(g, slot)
     }
 
     /// Periodic slider re-apply for live leads (covers transitions where `ApplyBodyshape` didn't fire).
@@ -6052,7 +6092,7 @@ impl Wardrobe {
 
         let mut seen_slugs: BTreeSet<String> = BTreeSet::new();
         for (idx, p) in self.sliders.cbbe_presets.iter().enumerate() {
-            if !p.compatible_with_slot(is_male) {
+            if !p.compatible_with_slot(is_male) || sliders::is_am_live_preset_slug(&p.slug) {
                 continue;
             }
             seen_slugs.insert(p.slug.clone());
@@ -6132,10 +6172,14 @@ impl Wardrobe {
                 self.vi_body_preview_dirty = None;
                 if self.sliders.cbbe_yielding() {
                     let char_key = self.resolve_vi_body_char_key(g, slot);
+                    self.sliders.vi_body_base_json[slot] = None;
                     let _ = sliders::clear_cbbe_live_preview_on_disk();
                     let _ = sliders::sync_cbbe_assignment_to_disk(char_key, "");
+                    let _ = sliders::clear_cbbe_live_preset_on_disk(char_key);
+                    let _ = self.apply_sliders_direct(g, slot);
+                } else {
+                    let _ = self.apply_sliders_now(g, slot);
                 }
-                let _ = self.apply_sliders_now(g, slot);
                 let who = if slot == 0 { "Jason" } else { "Lucia" };
                 say(g, &format!("Reset {who}'s body sliders to Stock"));
                 let updated = self.body_sliders_page(g);
@@ -6168,13 +6212,16 @@ impl Wardrobe {
                     values: self.sliders.leads[slot].values.clone(),
                     is_custom: true,
                 };
-                if sliders::save_cbbe_preset_to_disk(&preset).is_some() {
+                let base_json = self.sliders.vi_body_base_json[slot].as_deref();
+                if sliders::save_cbbe_preset_to_disk_with_base(&preset, base_json).is_some() {
                     let char_key = self.resolve_vi_body_char_key(g, slot);
                     self.sliders.leads[slot].active_preset = name.clone();
+                    self.sliders.vi_body_base_json[slot] = sliders::read_cbbe_preset_raw_json_from_disk(&slug);
                     self.vi_body_live_edited[slot] = false;
                     self.vi_body_preview_dirty = None;
                     let _ = sliders::clear_cbbe_live_preview_on_disk();
                     let _ = sliders::sync_cbbe_assignment_to_disk(char_key, &slug);
+                    let _ = sliders::clear_cbbe_live_preset_on_disk(char_key);
                     self.write_sliders(g);
                     say(g, &format!("Saved CBBE preset: {name} (synced to Wardrobe)"));
                 } else {
@@ -6188,13 +6235,15 @@ impl Wardrobe {
                     self.sliders.uncapped = true;
                 }
                 self.sliders.leads[slot].apply_disk_preset(&preset);
+                self.sliders.vi_body_base_json[slot] = sliders::read_cbbe_preset_raw_json_from_disk(&preset.slug);
                 self.sliders.sync_atomics();
                 self.write_sliders(g);
                 self.vi_body_live_edited[slot] = false;
                 self.vi_body_preview_dirty = None;
                 let _ = sliders::clear_cbbe_live_preview_on_disk();
                 let synced_vi_body = sliders::sync_cbbe_assignment_to_disk(char_key, &preset.slug);
-                let (e_ok, r_ok) = self.apply_sliders_now(g, slot);
+                let _ = sliders::clear_cbbe_live_preset_on_disk(char_key);
+                let (e_ok, r_ok) = self.apply_sliders_direct(g, slot);
                 if self.sliders.cbbe_yielding() {
                     if synced_vi_body {
                         say(g, &format!("Synced CBBE preset to Body Studio: {}", preset.name));
@@ -6219,10 +6268,12 @@ impl Wardrobe {
                 self.vi_body_live_edited[slot] = false;
                 self.vi_body_preview_dirty = None;
                 let _ = sliders::clear_cbbe_live_preview_on_disk();
-                let (e_ok, r_ok) = self.apply_sliders_now(g, slot);
+                let (e_ok, r_ok) = self.apply_sliders_direct(g, slot);
                 if self.sliders.cbbe_yielding() {
                     let slug = sliders::vicbbe_starter_slug(preset.id);
+                    self.sliders.vi_body_base_json[slot] = sliders::read_cbbe_preset_raw_json_from_disk(&slug);
                     if sliders::sync_cbbe_assignment_to_disk(char_key, &slug) {
+                        let _ = sliders::clear_cbbe_live_preset_on_disk(char_key);
                         say(g, &format!("Synced starter preset to Body Studio: {}", preset.name));
                     } else {
                         // Preset file wasn't on disk yet — export a compatible JSON so vi_body loads it on restart!
@@ -6244,6 +6295,7 @@ impl Wardrobe {
                         if sliders::save_cbbe_preset_to_disk(&disk_p).is_some()
                             && sliders::sync_cbbe_assignment_to_disk(char_key, &slug)
                         {
+                            let _ = sliders::clear_cbbe_live_preset_on_disk(char_key);
                             say(g, &format!("Exported & synced preset to Body Studio: {}", preset.name));
                         } else {
                             say(g, "Saved preset (CBBE compat is yielding — switch to Off to apply via AM)");
@@ -7854,15 +7906,20 @@ impl Wardrobe {
                 let clamped = new_val.clamp(lo, hi);
                 self.sliders.leads[slot].active_preset.clear();
                 self.sliders.leads[slot].set(ch.id, clamped);
+                self.last_slider_edit_ch[slot] = Some((ch.id, clamped));
                 self.sliders.sync_atomics();
                 if debounced {
                     self.mark_sliders_dirty(g);
                 } else {
                     self.write_sliders(g);
                 }
+                // Apply immediately at 60 FPS (0 ms latency) via RVA_SET_EXPR_FLOAT / RVA_SET_RIG_FLOAT!
+                let _ = self.apply_sliders_direct(g, slot);
                 if self.sliders.cbbe_yielding() {
-                    // Stream live slider edits straight to `vi_body.dll` via `live_preview.json`
-                    // (debounced 120 ms while scrubbing, immediate on single-step/reset)!
+                    // Sync live edits to `vi_body.dll` via dedicated `presets\am_live_<char>.json` +
+                    // `assignments.json` AND `live_preview.json` (debounced 120 ms while scrubbing,
+                    // immediate on single-step/reset) so `vi_body.dll`'s 200 ms hot-reload and
+                    // outfit-rebuild hooks keep the exact edited morphs and never revert them!
                     if debounced {
                         self.mark_vi_body_preview_dirty(g, slot);
                     } else {
@@ -7870,8 +7927,6 @@ impl Wardrobe {
                         self.vi_body_live_edited[slot] = true;
                         self.flush_vi_body_preview_now(g, slot);
                     }
-                } else {
-                    let _ = self.apply_sliders_now(g, slot);
                 }
             }
             HEIGHT_EDIT if row == 0 => {

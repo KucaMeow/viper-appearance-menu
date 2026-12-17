@@ -1460,10 +1460,168 @@ pub fn format_cbbe_preset_json(preset: &CbbeDiskPreset) -> String {
     out.push_str("    \"breast_bone_scale\": 1.0,\n");
     out.push_str("    \"butt_bone_scale\": 1.0,\n");
     out.push_str("    \"waist_bone_scale\": 1.0,\n");
-    out.push_str("    \"thigh_bone_scale\": 1.0\n");
+    out.push_str("    \"thigh_bone_scale\": 1.0,\n");
+    out.push_str("    \"calf_bone_scale\": 1.0\n");
     out.push_str("  }\n");
     out.push_str("}\n");
     out
+}
+
+/// Formats only the `"morphs"` JSON object `{ ... }` for a `CbbeDiskPreset`.
+fn format_morphs_object_json(values: &BTreeMap<String, f32>) -> String {
+    let mut out = String::new();
+    if values.is_empty() {
+        out.push_str("{}");
+        return out;
+    }
+    out.push_str("{\n");
+    let total = values.len();
+    for (idx, (k, &v)) in values.iter().enumerate() {
+        let comma = if idx + 1 < total { "," } else { "" };
+        out.push_str(&format!("    \"{}\": {:.3}{comma}\n", json_escape(k), v));
+    }
+    out.push_str("  }");
+    out
+}
+
+/// Losslessly merges Appearance Menu's edited `morphs`, `name`, `gender`, and `uncapped` into an
+/// existing VICBBE v1.4.x preset JSON string (if available), preserving 100% verbatim all extra
+/// `vi_body.dll` fields (`normal_tier`, `skin_wetness`, `normal_strength`, `custom_skin_normal`,
+/// `cbbe_sliders`, `bones`, `details` [pubic/armpit hair, cellulite, tanlines, facepaint, skin
+/// shade, ethnicity, eyes], `lips`, `grooming`). Falls back to `format_cbbe_preset_json` if
+/// `base_json` is `None` or malformed.
+pub fn merge_morphs_into_preset_json(base_json: Option<&str>, preset: &CbbeDiskPreset) -> String {
+    let Some(raw) = base_json else {
+        return format_cbbe_preset_json(preset);
+    };
+    let bytes = raw.as_bytes();
+    let mut i = skip_ws(bytes, 0);
+    if i >= bytes.len() || bytes[i] != b'{' {
+        return format_cbbe_preset_json(preset);
+    }
+    i += 1;
+    let mut entries: Vec<(String, String)> = Vec::new();
+    let mut valid = false;
+    while i < bytes.len() {
+        i = skip_ws(bytes, i);
+        if i >= bytes.len() {
+            break;
+        }
+        if bytes[i] == b'}' {
+            valid = true;
+            break;
+        }
+        let Some((key, after_k)) = parse_json_string(bytes, i) else {
+            valid = false;
+            break;
+        };
+        i = skip_ws(bytes, after_k);
+        if i >= bytes.len() || bytes[i] != b':' {
+            valid = false;
+            break;
+        }
+        let v_start = skip_ws(bytes, i + 1);
+        let Some(v_end) = skip_json_value(bytes, v_start) else {
+            valid = false;
+            break;
+        };
+        let raw_val = raw[v_start..v_end].trim();
+        entries.push((key, String::from(raw_val)));
+        i = skip_ws(bytes, v_end);
+        if i < bytes.len() && bytes[i] == b',' {
+            i += 1;
+        } else if i < bytes.len() && bytes[i] == b'}' {
+            valid = true;
+            break;
+        } else {
+            valid = false;
+            break;
+        }
+    }
+    if !valid || entries.is_empty() {
+        return format_cbbe_preset_json(preset);
+    }
+
+    let name_val = format!("\"{}\"", json_escape(&preset.name));
+    let gender_val = format!("\"{}\"", preset.gender.as_str());
+    let uncapped_val = String::from(if preset.uncapped { "true" } else { "false" });
+    let morphs_val = format_morphs_object_json(&preset.values);
+    let morphs_len = morphs_val.len();
+
+    let mut saw_name = false;
+    let mut saw_gender = false;
+    let mut saw_uncapped = false;
+    let mut saw_morphs = false;
+    for (k, v) in &mut entries {
+        match k.as_str() {
+            "name" => {
+                *v = name_val.clone();
+                saw_name = true;
+            }
+            "gender" => {
+                *v = gender_val.clone();
+                saw_gender = true;
+            }
+            "uncapped" => {
+                *v = uncapped_val.clone();
+                saw_uncapped = true;
+            }
+            "morphs" => {
+                *v = morphs_val.clone();
+                saw_morphs = true;
+            }
+            _ => {}
+        }
+    }
+    if !saw_name {
+        entries.push((String::from("name"), name_val));
+    }
+    if !saw_gender {
+        entries.push((String::from("gender"), gender_val));
+    }
+    if !saw_uncapped {
+        entries.push((String::from("uncapped"), uncapped_val));
+    }
+    if !saw_morphs {
+        entries.push((String::from("morphs"), morphs_val));
+    }
+
+    let mut out = String::with_capacity(raw.len() + morphs_len + 64);
+    out.push_str("{\n");
+    let total = entries.len();
+    for (idx, (k, v)) in entries.iter().enumerate() {
+        let comma = if idx + 1 < total { "," } else { "" };
+        out.push_str(&format!("  \"{}\": {v}{comma}\n", json_escape(k)));
+    }
+    out.push_str("}\n");
+    out
+}
+
+/// Canonical dedicated live-editing preset stem (`mods\body_studio\presets\am_live_<char>.json`)
+/// used to drive `vi_body.dll`'s battle-tested `presets/*.json` + `assignments.json` hot-reload
+/// path without ever mutating the user's saved preset files (e.g. `lucia_custom.json`).
+pub fn live_preset_slug(char_key: &str) -> &'static str {
+    match char_key {
+        "jason" => "am_live_jason",
+        "mandy" => "am_live_mandy",
+        "vicky" => "am_live_vicky",
+        _ => "am_live_lucia",
+    }
+}
+
+/// Human-readable display name for `live_preset_slug(char_key)`.
+pub fn live_preset_display_name(char_key: &str) -> &'static str {
+    match char_key {
+        "jason" => "Jason (AM Live)",
+        "mandy" => "Mandy (AM Live)",
+        "vicky" => "Vicky (AM Live)",
+        _ => "Lucia (AM Live)",
+    }
+}
+
+/// True if `slug` is one of Appearance Menu's internal `am_live_*` live-sync preset stems.
+pub fn is_am_live_preset_slug(slug: &str) -> bool {
+    slug.starts_with("am_live_")
 }
 
 /// Parses `characters[char_key]` (`"jason"` / `"lucia"`) from `mods\body_studio\assignments.json`.
@@ -1553,15 +1711,20 @@ pub fn detect_vi_body_char_key(slot: usize, model_hash: u64, worn_hashes: &[u32]
     "lucia"
 }
 
-/// Serializes a VICBBE `LivePreviewPayload` (`mods\body_studio\live_preview.json`) so `vi_body.dll`'s
-/// built-in `200 ms` `poll_hot_reload()` applies live Appearance Menu slider edits with zero hook conflicts!
+/// Serializes a VICBBE `LivePreviewPayload` (`mods\body_studio\live_preview.json`) using
+/// `merge_morphs_into_preset_json` so `vi_body.dll` preserves all extra VICBBE v1.4.x fields.
 /// `target` MUST match `vi_body.dll`'s resolved `CharacterSlot` (`"jason"`, `"lucia"`, `"mandy"`, or `"vicky"`).
-pub fn format_live_preview_json(target: &str, revision: u64, preset: &CbbeDiskPreset) -> String {
+pub fn format_live_preview_json_with_base(
+    target: &str,
+    revision: u64,
+    preset: &CbbeDiskPreset,
+    base_json: Option<&str>,
+) -> String {
     let target = match target {
         "jason" | "lucia" | "mandy" | "vicky" => target,
         _ => "lucia",
     };
-    let preset_json = format_cbbe_preset_json(preset);
+    let preset_json = merge_morphs_into_preset_json(base_json, preset);
     let mut out = String::with_capacity(preset_json.len() + 128);
     out.push_str("{\n");
     out.push_str("  \"active\": true,\n");
@@ -1573,13 +1736,22 @@ pub fn format_live_preview_json(target: &str, revision: u64, preset: &CbbeDiskPr
     out
 }
 
+/// Serializes a VICBBE `LivePreviewPayload` (`mods\body_studio\live_preview.json`) so `vi_body.dll`'s
+/// built-in `200 ms` `poll_hot_reload()` applies live Appearance Menu slider edits with zero hook conflicts!
+/// `target` MUST match `vi_body.dll`'s resolved `CharacterSlot` (`"jason"`, `"lucia"`, `"mandy"`, or `"vicky"`).
+pub fn format_live_preview_json(target: &str, revision: u64, preset: &CbbeDiskPreset) -> String {
+    format_live_preview_json_with_base(target, revision, preset, None)
+}
+
 /// Updates `mods\body_studio\assignments.json` cleanly, setting `characters[char_key] = slug` and
-/// bumping `revision += 1` so `vi_body.dll` hot-reloads the preset immediately in-game!
+/// bumping `revision += 1` so `vi_body.dll` hot-reloads the preset immediately in-game, while
+/// preserving VICBBE v1.4.x `"face_characters"` assignments verbatim!
 pub fn update_assignments_json(existing_json: Option<&str>, char_key: &str, slug: &str) -> String {
     let mut enabled = true;
     let mut apply_to_npcs = true;
     let mut revision: u64 = 0;
     let mut chars: BTreeMap<String, String> = BTreeMap::new();
+    let mut face_chars: BTreeMap<String, String> = BTreeMap::new();
     chars.insert(String::from("jason"), String::new());
     chars.insert(String::from("lucia"), String::new());
     chars.insert(String::from("mandy"), String::new());
@@ -1638,6 +1810,16 @@ pub fn update_assignments_json(existing_json: Option<&str>, char_key: &str, slug
                             break;
                         }
                     }
+                    "face_characters" => {
+                        if let Some((map, next)) = parse_json_string_map(bytes, v_start) {
+                            for (ck, cv) in map {
+                                face_chars.insert(ck, cv);
+                            }
+                            i = next;
+                        } else {
+                            break;
+                        }
+                    }
                     _ => {
                         let Some(next) = skip_json_value(bytes, v_start) else { break };
                         i = next;
@@ -1666,7 +1848,18 @@ pub fn update_assignments_json(existing_json: Option<&str>, char_key: &str, slug
         let comma = if idx + 1 < total { "," } else { "" };
         out.push_str(&format!("    \"{}\": \"{}\"{comma}\n", json_escape(k), json_escape(v)));
     }
-    out.push_str("  }\n");
+    if face_chars.is_empty() {
+        out.push_str("  }\n");
+    } else {
+        out.push_str("  },\n");
+        out.push_str("  \"face_characters\": {\n");
+        let ftotal = face_chars.len();
+        for (idx, (k, v)) in face_chars.iter().enumerate() {
+            let comma = if idx + 1 < ftotal { "," } else { "" };
+            out.push_str(&format!("    \"{}\": \"{}\"{comma}\n", json_escape(k), json_escape(v)));
+        }
+        out.push_str("  }\n");
+    }
     out.push_str("}\n");
     out
 }
@@ -2010,20 +2203,41 @@ mod cbbe_disk {
         found
     }
 
-    pub fn save_preset(preset: &CbbeDiskPreset) -> Option<String> {
+    pub fn save_preset_with_base(preset: &CbbeDiskPreset, base_json: Option<&str>) -> Option<String> {
         let fs = unsafe { resolve_fs() }?;
         let root = primary_root(&fs)?;
         let pdir = format!("{root}\\presets");
         ensure_dir_chain(&fs, &pdir);
         let slug = slugify_preset_name(&preset.slug);
         let path = format!("{pdir}\\{slug}.json");
-        let text = format_cbbe_preset_json(preset);
-        if write_utf8(&fs, &path, &text) {
+        let text = merge_morphs_into_preset_json(base_json, preset);
+        if write_utf8_atomic(&fs, &path, &text) {
             viper::log!("sliders: synced CBBE preset '{}' -> {}", preset.name, path);
             Some(path)
         } else {
             None
         }
+    }
+
+    pub fn read_preset_raw_json(slug: &str) -> Option<String> {
+        if slug.trim().is_empty() {
+            return None;
+        }
+        let fs = unsafe { resolve_fs() }?;
+        let norm = slugify_preset_name(slug);
+        for root in resolve_body_studio_roots(&fs) {
+            let exact = format!("{root}\\presets\\{slug}.json");
+            if let Some(text) = read_small_utf8(&fs, &exact) {
+                return Some(text);
+            }
+            if !norm.eq_ignore_ascii_case(slug) {
+                let slugged = format!("{root}\\presets\\{norm}.json");
+                if let Some(text) = read_small_utf8(&fs, &slugged) {
+                    return Some(text);
+                }
+            }
+        }
+        None
     }
 
     pub fn sync_assignment(char_key: &str, slug: &str) -> bool {
@@ -2067,19 +2281,98 @@ mod cbbe_disk {
         None
     }
 
-    pub fn write_live_preview(char_key: &str, preset: &CbbeDiskPreset) -> (bool, String) {
+    /// Dual-channel live sync to `vi_body.dll`:
+    /// 1. Atomically writes `mods\body_studio\presets\am_live_<char>.json` (preserving all extra
+    ///    VICBBE v1.4.x fields from `base_json` verbatim, never mutating the user's saved preset).
+    /// 2. Ensures `mods\body_studio\assignments.json` assigns `characters[char_key] = "am_live_<char>"`
+    ///    so `vi_body.dll`'s proven `presets/*.json` + `assignments.json` hot-reload path ALWAYS
+    ///    applies the live edited morphs on both `poll_hot_reload()` and outfit rebuilds (`0x0118_2D30`).
+    /// 3. Also writes `mods\body_studio\live_preview.json` with the exact same merged preset payload.
+    pub fn sync_live_to_vi_body(
+        char_key: &str,
+        preset: &CbbeDiskPreset,
+        base_json: Option<&str>,
+    ) -> ViBodyLiveSyncResult {
+        let slug = String::from(live_preset_slug(char_key));
         let Some(fs) = (unsafe { resolve_fs() }) else {
-            return (false, String::from("<no-k32-fs>"));
+            return ViBodyLiveSyncResult {
+                preset_ok: false,
+                assign_ok: false,
+                preview_ok: false,
+                slug,
+                path: String::from("<no-k32-fs>"),
+                bytes: 0,
+            };
         };
         let Some(root) = primary_root(&fs) else {
-            return (false, String::from("<no-body-studio-root>"));
+            return ViBodyLiveSyncResult {
+                preset_ok: false,
+                assign_ok: false,
+                preview_ok: false,
+                slug,
+                path: String::from("<no-body-studio-root>"),
+                bytes: 0,
+            };
         };
-        ensure_dir_chain(&fs, &root);
+        let pdir = format!("{root}\\presets");
+        ensure_dir_chain(&fs, &pdir);
+
+        // 1. Write dedicated live preset file (`presets\am_live_<char>.json`).
+        let merged_preset_json = merge_morphs_into_preset_json(base_json, preset);
+        let preset_path = format!("{pdir}\\{slug}.json");
+        let preset_ok = write_utf8_atomic(&fs, &preset_path, &merged_preset_json);
+
+        // 2. Ensure `assignments.json[char_key]` points to `am_live_<char>` (only write if changed!).
+        let assign_path = format!("{root}\\assignments.json");
+        let existing_assign = read_small_utf8(&fs, &assign_path);
+        let already_assigned = existing_assign
+            .as_deref()
+            .and_then(|t| parse_assignments_slot(t, char_key))
+            .is_some_and(|cur| cur.eq_ignore_ascii_case(&slug));
+        let assign_ok = if !preset_ok {
+            false
+        } else if already_assigned {
+            true
+        } else {
+            let updated = update_assignments_json(existing_assign.as_deref(), char_key, &slug);
+            write_utf8_atomic(&fs, &assign_path, &updated)
+        };
+
+        // 3. Also write `live_preview.json` with the exact same merged preset.
         let rev = LIVE_PREVIEW_REV.fetch_add(1, Ordering::Relaxed);
-        let json = format_live_preview_json(char_key, rev, preset);
-        let path = format!("{root}\\live_preview.json");
-        let ok = write_utf8_atomic(&fs, &path, &json);
-        (ok, path)
+        let preview_json = format_live_preview_json_with_base(char_key, rev, preset, base_json);
+        let preview_path = format!("{root}\\live_preview.json");
+        let preview_ok = write_utf8_atomic(&fs, &preview_path, &preview_json);
+
+        ViBodyLiveSyncResult {
+            preset_ok,
+            assign_ok,
+            preview_ok,
+            slug,
+            path: preset_path,
+            bytes: merged_preset_json.len(),
+        }
+    }
+
+    pub fn clear_live_preset(char_key: &str) -> bool {
+        let Some(fs) = (unsafe { resolve_fs() }) else {
+            return false;
+        };
+        let slug = live_preset_slug(char_key);
+        let mut removed = false;
+        for root in resolve_body_studio_roots(&fs) {
+            let path = format!("{root}\\presets\\{slug}.json");
+            if !file_exists(&fs, &path) {
+                continue;
+            }
+            if let Some(del) = fs.delete_file_w {
+                let w = wide_nul(&path);
+                if unsafe { del(w.as_ptr()) } != 0 {
+                    removed = true;
+                }
+            }
+        }
+        removed
     }
 
     pub fn clear_live_preview() -> bool {
@@ -2118,7 +2411,10 @@ mod cbbe_disk {
     pub fn scan_presets() -> Vec<CbbeDiskPreset> {
         Vec::new()
     }
-    pub fn save_preset(_preset: &CbbeDiskPreset) -> Option<String> {
+    pub fn save_preset_with_base(_preset: &CbbeDiskPreset, _base_json: Option<&str>) -> Option<String> {
+        None
+    }
+    pub fn read_preset_raw_json(_slug: &str) -> Option<String> {
         None
     }
     pub fn sync_assignment(_char_key: &str, _slug: &str) -> bool {
@@ -2127,12 +2423,36 @@ mod cbbe_disk {
     pub fn read_assigned_slug(_char_key: &str) -> Option<String> {
         None
     }
-    pub fn write_live_preview(_char_key: &str, _preset: &CbbeDiskPreset) -> (bool, String) {
-        (false, String::new())
+    pub fn sync_live_to_vi_body(
+        char_key: &str,
+        _preset: &CbbeDiskPreset,
+        _base_json: Option<&str>,
+    ) -> ViBodyLiveSyncResult {
+        ViBodyLiveSyncResult {
+            preset_ok: false,
+            assign_ok: false,
+            preview_ok: false,
+            slug: String::from(live_preset_slug(char_key)),
+            path: String::new(),
+            bytes: 0,
+        }
+    }
+    pub fn clear_live_preset(_char_key: &str) -> bool {
+        false
     }
     pub fn clear_live_preview() -> bool {
         false
     }
+}
+
+#[derive(Clone, Debug)]
+pub struct ViBodyLiveSyncResult {
+    pub preset_ok: bool,
+    pub assign_ok: bool,
+    pub preview_ok: bool,
+    pub slug: String,
+    pub path: String,
+    pub bytes: usize,
 }
 
 pub fn scan_cbbe_presets_from_disk() -> Vec<CbbeDiskPreset> {
@@ -2140,7 +2460,15 @@ pub fn scan_cbbe_presets_from_disk() -> Vec<CbbeDiskPreset> {
 }
 
 pub fn save_cbbe_preset_to_disk(preset: &CbbeDiskPreset) -> Option<String> {
-    cbbe_disk::save_preset(preset)
+    cbbe_disk::save_preset_with_base(preset, None)
+}
+
+pub fn save_cbbe_preset_to_disk_with_base(preset: &CbbeDiskPreset, base_json: Option<&str>) -> Option<String> {
+    cbbe_disk::save_preset_with_base(preset, base_json)
+}
+
+pub fn read_cbbe_preset_raw_json_from_disk(slug: &str) -> Option<String> {
+    cbbe_disk::read_preset_raw_json(slug)
 }
 
 pub fn sync_cbbe_assignment_to_disk(char_key: &str, slug: &str) -> bool {
@@ -2151,8 +2479,16 @@ pub fn read_cbbe_assigned_slug_from_disk(char_key: &str) -> Option<String> {
     cbbe_disk::read_assigned_slug(char_key)
 }
 
-pub fn write_cbbe_live_preview_to_disk(char_key: &str, preset: &CbbeDiskPreset) -> (bool, String) {
-    cbbe_disk::write_live_preview(char_key, preset)
+pub fn sync_cbbe_live_to_vi_body(
+    char_key: &str,
+    preset: &CbbeDiskPreset,
+    base_json: Option<&str>,
+) -> ViBodyLiveSyncResult {
+    cbbe_disk::sync_live_to_vi_body(char_key, preset, base_json)
+}
+
+pub fn clear_cbbe_live_preset_on_disk(char_key: &str) -> bool {
+    cbbe_disk::clear_live_preset(char_key)
 }
 
 pub fn clear_cbbe_live_preview_on_disk() -> bool {
@@ -2188,6 +2524,9 @@ pub struct SliderStore {
     pub toml_breast_jiggle: [Option<f32>; 2],
     /// Live-synced CBBE / VI Body Studio presets loaded from `mods\body_studio\presets\*.json`.
     pub cbbe_presets: Vec<CbbeDiskPreset>,
+    /// Raw JSON of the currently hydrated `vi_body.dll` preset per lead slot so live slider edits
+    /// preserve 100% of VICBBE v1.4.x fields (`normal_tier`, `bones`, `details`, `lips`, `grooming`).
+    pub vi_body_base_json: [Option<String>; 2],
     pub loaded: bool,
 }
 
@@ -2218,6 +2557,7 @@ impl Default for SliderStore {
             toml_head_scale: [None, None],
             toml_breast_jiggle: [None, None],
             cbbe_presets: Vec::new(),
+            vi_body_base_json: [None, None],
             loaded: false,
         }
     }
@@ -2285,6 +2625,7 @@ impl SliderStore {
                 toml_breast_jiggle[1].map(crate::height::clamp_jiggle),
             ],
             cbbe_presets: scan_cbbe_presets_from_disk(),
+            vi_body_base_json: [None, None],
             loaded: false,
         };
         crate::height::set_yield_in_intimacy(store.yield_scale_in_intimacy);
@@ -2327,30 +2668,36 @@ impl SliderStore {
         if preset.uncapped {
             self.uncapped = true;
         }
+        self.vi_body_base_json[slot] = read_cbbe_preset_raw_json_from_disk(&preset.slug)
+            .or_else(|| read_cbbe_preset_raw_json_from_disk(&assigned));
         self.leads[slot].apply_disk_preset(&preset);
         self.sync_atomics();
         viper::log!(
-            "sliders: hydrated slot={slot} ({char_key}) from vi_body assignment '{}' ({} channels)",
+            "sliders: hydrated slot={slot} ({char_key}) from vi_body assignment '{}' ({} channels, base_json={})",
             preset.name,
-            preset.values.len()
+            preset.values.len(),
+            self.vi_body_base_json[slot].is_some()
         );
         true
     }
 
-    /// Builds a `CbbeDiskPreset` snapshot of `leads[slot]` ready for `live_preview.json` streaming.
+    /// Builds a `CbbeDiskPreset` snapshot of `leads[slot]` ready for live `vi_body.dll` sync.
     pub fn live_preview_preset(&self, slot: usize) -> CbbeDiskPreset {
-        let is_male = slot == 0;
+        let char_key = if slot == 0 { "jason" } else { "lucia" };
+        self.live_preview_preset_for_char(slot, char_key)
+    }
+
+    /// Builds a `CbbeDiskPreset` snapshot of `leads[slot]` targeting exact `char_key`
+    /// (`"jason"`, `"lucia"`, `"mandy"`, or `"vicky"`).
+    pub fn live_preview_preset_for_char(&self, slot: usize, char_key: &str) -> CbbeDiskPreset {
+        let is_male = slot == 0 || char_key == "jason";
         let lead = &self.leads[slot.min(1)];
-        let name = if lead.active_preset.is_empty() {
-            String::from(if is_male { "Jason Live Edit" } else { "Lucia Live Edit" })
-        } else {
-            lead.active_preset.clone()
-        };
+        let name = String::from(live_preset_display_name(char_key));
         CbbeDiskPreset {
-            slug: slugify_preset_name(&name),
+            slug: String::from(live_preset_slug(char_key)),
             name,
             author: String::from("Appearance Menu (Live)"),
-            description: String::from("Live slider preview streamed from Appearance Menu to vi_body.dll."),
+            description: String::from("Live slider preset synced from Appearance Menu to vi_body.dll."),
             gender: if is_male { PresetGender::Male } else { PresetGender::Female },
             uncapped: self.uncapped,
             normal_tier: String::from("auto"),
@@ -3653,5 +4000,113 @@ mod tests {
         );
         assert_eq!(detect_vi_body_char_key(1, MANDY_MODEL_KEY, &[]), "mandy");
         assert_eq!(detect_vi_body_char_key(1, VICKI_MODEL_KEY, &[]), "vicky");
+        assert!(lucia_json.contains("\"calf_bone_scale\": 1.0"));
+    }
+
+    #[test]
+    fn merge_morphs_into_preset_json_preserves_all_vicbbe_v141_fields() {
+        let base = r#"{
+  "schema_version": 1,
+  "name": "Lucia Custom",
+  "author": "VI Body Studio",
+  "gender": "female",
+  "description": "My saved look",
+  "uncapped": false,
+  "normal_tier": "ripped",
+  "skin_wetness": 0.35,
+  "normal_strength": 1.25,
+  "morphs": {
+    "gcbreasts": 0.400,
+    "gcbutt": 0.200
+  },
+  "bones": {
+    "penis_length": 1.0,
+    "penis_girth": 1.0,
+    "penis_head": 1.0,
+    "scrotum_size": 1.0,
+    "breast_bone_scale": 1.15,
+    "butt_bone_scale": 1.20,
+    "waist_bone_scale": 0.95,
+    "thigh_bone_scale": 1.05,
+    "calf_bone_scale": 1.02
+  },
+  "details": {
+    "pubic_hair_style": "trimmed",
+    "facepaint_opacity": 0.6
+  },
+  "lips": {
+    "fullness": 0.45
+  },
+  "grooming": {
+    "0x12345678": "0xabcdef01:0x0"
+  }
+}"#;
+        let mut vals = BTreeMap::new();
+        vals.insert(String::from("gcbreasts"), 1.50);
+        vals.insert(String::from("gcbutt"), 0.90);
+        let live = CbbeDiskPreset {
+            slug: String::from("am_live_lucia"),
+            name: String::from("Lucia (AM Live)"),
+            author: String::from("Appearance Menu (Live)"),
+            description: String::from("Live edit"),
+            gender: PresetGender::Female,
+            uncapped: true,
+            normal_tier: String::from("auto"),
+            values: vals,
+            is_custom: true,
+        };
+        let merged = merge_morphs_into_preset_json(Some(base), &live);
+        assert!(merged.contains("\"name\": \"Lucia (AM Live)\""));
+        assert!(merged.contains("\"gender\": \"female\""));
+        assert!(merged.contains("\"uncapped\": true"));
+        assert!(merged.contains("\"gcbreasts\": 1.500"));
+        assert!(merged.contains("\"gcbutt\": 0.900"));
+        assert!(!merged.contains("0.400"));
+        // Extra VICBBE v1.4.1 fields MUST survive verbatim!
+        assert!(merged.contains("\"normal_tier\": \"ripped\""));
+        assert!(merged.contains("\"skin_wetness\": 0.35"));
+        assert!(merged.contains("\"normal_strength\": 1.25"));
+        assert!(merged.contains("\"breast_bone_scale\": 1.15"));
+        assert!(merged.contains("\"calf_bone_scale\": 1.02"));
+        assert!(merged.contains("\"pubic_hair_style\": \"trimmed\""));
+        assert!(merged.contains("\"fullness\": 0.45"));
+        assert!(merged.contains("\"0x12345678\": \"0xabcdef01:0x0\""));
+
+        // Round-trip back through our parser:
+        let reparsed = parse_cbbe_preset_json("am_live_lucia", &merged).expect("merged json must parse");
+        assert_eq!(reparsed.name, "Lucia (AM Live)");
+        assert_eq!(reparsed.normal_tier, "ripped");
+        assert!(reparsed.uncapped);
+        assert!((reparsed.values["gcbreasts"] - 1.50).abs() < 1e-4);
+        assert!((reparsed.values["gcbutt"] - 0.90).abs() < 1e-4);
+
+        // Live slug helpers cover all 4 VICBBE character slots:
+        assert_eq!(live_preset_slug("jason"), "am_live_jason");
+        assert_eq!(live_preset_slug("lucia"), "am_live_lucia");
+        assert_eq!(live_preset_slug("mandy"), "am_live_mandy");
+        assert_eq!(live_preset_slug("vicky"), "am_live_vicky");
+        assert!(is_am_live_preset_slug("am_live_lucia"));
+        assert!(!is_am_live_preset_slug("lucia_custom"));
+
+        // update_assignments_json preserves VICBBE v1.4.x face_characters!
+        let assign_in = r#"{
+  "schema_version": 1,
+  "enabled": true,
+  "apply_to_npcs": true,
+  "revision": 7,
+  "characters": {
+    "jason": "",
+    "lucia": "lucia_custom",
+    "mandy": "",
+    "vicky": ""
+  },
+  "face_characters": {
+    "lucia": "lucia_glam_face"
+  }
+}"#;
+        let assign_out = update_assignments_json(Some(assign_in), "lucia", "am_live_lucia");
+        assert!(assign_out.contains("\"lucia\": \"am_live_lucia\""));
+        assert!(assign_out.contains("\"face_characters\""));
+        assert!(assign_out.contains("\"lucia\": \"lucia_glam_face\""));
     }
 }
