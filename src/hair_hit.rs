@@ -184,7 +184,9 @@ pub fn scale_bound_in_place(
     } else {
         mul(buf, 0x70);
         mul(buf, 0x74);
-        if scale < 1.0 || (is_head && headwear_slot != 0) {
+        // Match Modmee `hairbound.inc:86-92`: keep bare hair/body capsule axial lengths (`+0x78`)
+        // untouched; only scale axial length on the head capsule when wearing a hat/helmet.
+        if is_head && headwear_slot != 0 {
             mul(buf, 0x78);
         }
     }
@@ -386,10 +388,22 @@ mod runtime {
             "push rdx",
             "push r8",
             "push r9",
-            "sub rsp, 0x20",
-            "lea rcx, [rsp + 0x20]",
+            "sub rsp, 0x80",
+            "movups [rsp + 0x20], xmm0",
+            "movups [rsp + 0x30], xmm1",
+            "movups [rsp + 0x40], xmm2",
+            "movups [rsp + 0x50], xmm3",
+            "movups [rsp + 0x60], xmm4",
+            "movups [rsp + 0x70], xmm5",
+            "lea rcx, [rsp + 0x80]",
             "call {cb}",
-            "add rsp, 0x20",
+            "movups xmm5, [rsp + 0x70]",
+            "movups xmm4, [rsp + 0x60]",
+            "movups xmm3, [rsp + 0x50]",
+            "movups xmm2, [rsp + 0x40]",
+            "movups xmm1, [rsp + 0x30]",
+            "movups xmm0, [rsp + 0x20]",
+            "add rsp, 0x80",
             "pop r9",
             "pop r8",
             "pop rdx",
@@ -414,10 +428,22 @@ mod runtime {
             "push rdx",
             "push r8",
             "push r9",
-            "sub rsp, 0x20",
-            "lea rcx, [rsp + 0x20]",
+            "sub rsp, 0x80",
+            "movups [rsp + 0x20], xmm0",
+            "movups [rsp + 0x30], xmm1",
+            "movups [rsp + 0x40], xmm2",
+            "movups [rsp + 0x50], xmm3",
+            "movups [rsp + 0x60], xmm4",
+            "movups [rsp + 0x70], xmm5",
+            "lea rcx, [rsp + 0x80]",
             "call {cb}",
-            "add rsp, 0x20",
+            "movups xmm5, [rsp + 0x70]",
+            "movups xmm4, [rsp + 0x60]",
+            "movups xmm3, [rsp + 0x50]",
+            "movups xmm2, [rsp + 0x40]",
+            "movups xmm1, [rsp + 0x30]",
+            "movups xmm0, [rsp + 0x20]",
+            "add rsp, 0x80",
             "pop r9",
             "pop r8",
             "pop rdx",
@@ -600,7 +626,7 @@ mod tests {
     }
 
     #[test]
-    fn capsule_gt_1_axial_headwear_only_and_lt_1_scales_all_axial_lengths() {
+    fn capsule_scales_radii_and_only_scales_head_axial_when_hatted() {
         // scale > 1.0 bare head capsule -> +0x78 stays untouched!
         let mut bare_tall = make_capsule(0.095, 0.0775, 0.080);
         assert!(scale_bound_in_place(&mut bare_tall, 2, 1.50, 1.00, 0));
@@ -612,12 +638,16 @@ mod tests {
         assert!(scale_bound_in_place(&mut hat_tall, 2, 1.50, 1.00, SLOT_HATS));
         assert!((read_f32(&hat_tall, 0x78) - 0.080 * 1.50).abs() < 1e-5);
 
-        // scale < 1.0 torso/shoulder capsule (even bare!) -> +0x78 MUST scale down so shrunken
-        // shoulders don't float long hair in mid-air!
+        // scale < 1.0 bare torso/shoulder capsule -> radii scale, +0x78 stays untouched (Modmee `hairbound.inc:89`)!
         let mut torso_small = make_capsule(0.120, 0.110, 0.250);
         assert!(scale_bound_in_place(&mut torso_small, 2, 0.65, 1.00, 0));
         assert!((read_f32(&torso_small, 0x70) - 0.120 * 0.65).abs() < 1e-5);
-        assert!((read_f32(&torso_small, 0x78) - 0.250 * 0.65).abs() < 1e-5);
+        assert!((read_f32(&torso_small, 0x78) - 0.250).abs() < 1e-6);
+
+        // scale < 1.0 hatted head capsule -> +0x78 scales!
+        let mut hat_small = make_capsule(0.095, 0.0775, 0.080);
+        assert!(scale_bound_in_place(&mut hat_small, 2, 0.85, 1.00, SLOT_HATS));
+        assert!((read_f32(&hat_small, 0x78) - 0.080 * 0.85).abs() < 1e-5);
 
         // Head capsule multiplies `desired * head_scale` cleanly!
         let mut head_combo = make_capsule(0.095, 0.0775, 0.080);

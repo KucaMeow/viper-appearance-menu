@@ -24,6 +24,47 @@ pub const MAX_FALLBACK_STRIKES: u8 = 3;
 /// Minimum cooldown between reactive fallback restores (ms).
 pub const FALLBACK_RESTORE_COOLDOWN_MS: u64 = 1_200;
 
+/// Streaming window after an external `0x0277_8520` (`S_APPLY_OUTFIT`) call during which a
+/// newly streamed-in forced fallback outfit (e.g. motel doorway clothing threshold) is still
+/// recognized and reverted (GTA VI streams fallback drawables asynchronously over ~150..800 ms!).
+pub const EXTERNAL_APPLY_WINDOW_MS: u64 = 2_500;
+
+/// Returns `true` for small accessories, jewelry, piercings, headwear, eyewear, gloves, and nails
+/// that GTA VI often KEEPS equipped across a motel-exit forced fallback swap.
+///
+/// Excluding these when comparing core clothing (`prev_core` vs `cur_core`) ensures that stripping
+/// naked while still wearing earrings/rings/piercings/anchors (`prev_core = []`) and walking out of
+/// the motel (`cur_core = [SHIRT, PANTS, SHOES]`) is ALWAYS caught as a forced fallback swap!
+pub const fn is_accessory_or_piercing_kind(kind: u32) -> bool {
+    if anchor::is_piercing_kind(kind) {
+        return true;
+    }
+    matches!(
+        kind,
+        0x7939_AA29 // rings
+            | 0xC612_EE21 // anklets
+            | 0xE42F_A6F7 // bracelets
+            | 0x192E_2C0B // bracelets_left
+            | 0x7FE8_4E9E // watches
+            | 0x284F_1925 // necklaces
+            | 0x30A1_9102 // bodychains
+            | 0xD49A_5421 // shades
+            | 0xAA76_2282 // specs / glasses
+            | 0x9925_C067 // hats
+            | 0x119F_1244 // helmets
+            | 0xB8F8_D0AE // headwear_shared
+            | 0xEABE_0032 // gloves
+            | 0x2BBA_24D3 // beltbuckles
+            | 0xF833_735A // pins
+            | 0xF964_BFB7 // tags
+            | 0x3F7F_3587 // badges
+            | 0x5374_A87E // patches
+            | 0x759F_6B52 // masks
+            | 0x560B_FB65 // fingernails
+            | 0xC8BC_4E01 // toenails
+    )
+}
+
 /// Returns `true` iff `items` looks like a complete protagonist outfit snapshot (Modmee `T-BB10`
 /// guard): at least `MIN_COMPLETE_SNAPSHOT_ITEMS` non-zero items AND at least one recognized core
 /// identity piece (head/body/hair) when `catalog_ready` is true.
@@ -103,6 +144,7 @@ struct LeadWatchState {
 pub struct FallbackWatchdog {
     leads: [LeadWatchState; 2],
     last_seen_ext_gen: u32,
+    last_ext_trigger_ms: u64,
 }
 
 impl FallbackWatchdog {
@@ -117,6 +159,7 @@ impl FallbackWatchdog {
     pub fn reset_all(&mut self) {
         self.leads = [LeadWatchState::default(), LeadWatchState::default()];
         self.last_seen_ext_gen = external_apply_gen();
+        self.last_ext_trigger_ms = 0;
     }
 
     /// Records a player-initiated or confirmed-valid outfit snapshot, resetting the strike counter.
@@ -179,7 +222,11 @@ impl FallbackWatchdog {
         let external_triggered = ext_gen != self.last_seen_ext_gen;
         if external_triggered {
             self.last_seen_ext_gen = ext_gen;
+            self.last_ext_trigger_ms = now_ms;
         }
+        let external_recent = external_triggered
+            || (self.last_ext_trigger_ms != 0
+                && now_ms.saturating_sub(self.last_ext_trigger_ms) <= EXTERNAL_APPLY_WINDOW_MS);
         // NEVER evaluate `AttachAnchor` or `RestoreLastValid` before the outfit catalog is loaded:
         // without `by_hash`, unknown clothing items could be misclassified as identity pieces,
         // falsely firing anchor attachments onto fully clothed protagonists!
@@ -197,7 +244,11 @@ impl FallbackWatchdog {
         let has_wearable = anchor::has_anti_reset_item(cur_items, &kind_of, &is_identity);
 
         // Case 1: 0-wearable bare outfit (prime trigger for GTA VI's jeans+tank fallback).
+        // Always record the bare state into `st.last_valid` first so stripping naked via BBC
+        // Undress NEVER leaves `st.last_valid` pointing at the old pre-undress clothed outfit!
         if !has_wearable {
+            st.last_valid = Some(cur_items.to_vec());
+            st.last_valid_had_wearables = false;
             if !keep_anchor || st.tripped {
                 return None;
             }
@@ -215,37 +266,46 @@ impl FallbackWatchdog {
             return Some(FallbackAction::AttachAnchor);
         }
 
-        // Case 2: Forced GTA VI stock fallback outfit (jeans + tank) via `0x0277_8520`:
+        // Case 2: Forced GTA VI stock fallback outfit (jeans + tank + shoes) via `0x0277_8520`:
         // - Transition exits (`just_exited_wardrobe_or_scene`: Wardrobe / motel camera / character
         //   switch / cutscene), OR
-        // - Seamless freeroam motel-doorway clothing threshold (`external_triggered == true` when
-        //   no external outfit-lock mod like `Outfit Tools` is already guarding `0x0277_8520`!).
-        // Never fires on `bbc-mods` Character Swaps (`same_body_identity` guard) or `bbc-mods`
-        // Undress (`all_disjoint && cur_wearables >= 2` guard).
+        // - Seamless freeroam motel-doorway clothing threshold (`external_recent` within 2.5 s of
+        //   `0x0277_8520` when no external outfit-lock mod like `Outfit Tools` is already guarding!).
+        // Compare **core clothing items** (excluding jewelry/earrings/piercings/headwear/gloves):
+        // when GTA VI forces clothes onto a naked protagonist walking out of a motel, she keeps her
+        // earrings/rings/anchors (`prev_core = []` -> `cur_core = [SHIRT, PANTS, SHOES]`), which
+        // previously defeated naive full-wearable disjointness!
         let check_fallback = !st.tripped
             && (just_exited_wardrobe_or_scene
-                || (external_triggered && !external_outfit_mod_active));
+                || (external_recent && !external_outfit_mod_active));
         if check_fallback {
             if let Some(prev) = st.last_valid.as_ref() {
                 if same_body_identity(prev, cur_items, &is_identity) {
-                    let prev_wearables: Vec<u32> = prev
+                    let prev_core: Vec<u32> = prev
                         .iter()
-                        .filter(|i| i.hash != 0 && (!is_identity(i.hash) || kind_of(i.hash).is_some_and(anchor::is_piercing_kind)))
+                        .filter(|i| {
+                            i.hash != 0
+                                && !is_identity(i.hash)
+                                && !kind_of(i.hash).is_some_and(is_accessory_or_piercing_kind)
+                        })
                         .map(|i| i.hash)
                         .collect();
-                    let cur_wearables: Vec<u32> = cur_items
+                    let cur_core: Vec<u32> = cur_items
                         .iter()
-                        .filter(|i| i.hash != 0 && (!is_identity(i.hash) || kind_of(i.hash).is_some_and(anchor::is_piercing_kind)))
+                        .filter(|i| {
+                            i.hash != 0
+                                && !is_identity(i.hash)
+                                && !kind_of(i.hash).is_some_and(is_accessory_or_piercing_kind)
+                        })
                         .map(|i| i.hash)
                         .collect();
-                    let prev_was_minimal = prev_wearables.len() <= 1;
-                    let all_disjoint = cur_wearables.len() >= 2
-                        && prev_wearables.iter().all(|h| !cur_wearables.contains(h));
-                    let sudden_clothed_swap = all_disjoint
-                        && (prev_was_minimal
-                            || (keep_anchor
-                                && cur_wearables.len() >= prev_wearables.len().min(2)));
-                    if sudden_clothed_swap {
+                    let naked_to_clothed = prev_core.is_empty() && cur_core.len() >= 2;
+                    let disjoint_core_swap = !prev_core.is_empty()
+                        && cur_core.len() >= 2
+                        && prev_core.iter().all(|h| !cur_core.contains(h))
+                        && (prev_core.len() <= 1
+                            || (keep_anchor && cur_core.len() >= prev_core.len().min(2)));
+                    if naked_to_clothed || disjoint_core_swap {
                         if st.last_restore_ms != 0
                             && now_ms.saturating_sub(st.last_restore_ms) < FALLBACK_RESTORE_COOLDOWN_MS
                         {
@@ -410,7 +470,7 @@ mod hook_rt {
                 let target = viper_rt::link::game_base().saturating_add(RVA_APPLY_OUTFIT as usize);
                 if target != 0 {
                     let mut buf = [0u8; 8];
-                    if unsafe { crate::safe_mem::try_read_bytes(target, &mut buf[..5]) } {
+                    if crate::safe_mem::try_read_bytes(target, &mut buf[..5]) {
                         INSTALLED_ENTRY_5B.store(u64::from_le_bytes(buf), Ordering::Release);
                         TARGET_ADDR.store(target, Ordering::Release);
                     }
@@ -435,7 +495,7 @@ mod hook_rt {
             return false;
         }
         let mut buf = [0u8; 8];
-        if !unsafe { crate::safe_mem::try_read_bytes(target, &mut buf[..5]) } {
+        if !crate::safe_mem::try_read_bytes(target, &mut buf[..5]) {
             return false;
         }
         u64::from_le_bytes(buf) != expected
@@ -686,5 +746,90 @@ mod tests {
             is_identity,
         );
         assert_eq!(act_mandy, None);
+    }
+
+    #[test]
+    fn watchdog_catches_motel_exit_naked_with_earring_to_clothed_fallback() {
+        let mut wd = FallbackWatchdog::default();
+        const RING: u32 = 0x4001;
+        let kind_ext = |h: u32| -> Option<u32> {
+            if h == RING {
+                Some(0x7939_AA29) // rings
+            } else {
+                kind_of(h)
+            }
+        };
+        let naked_with_ring = vec![it(BODY_UP), it(BODY_LO), it(HEAD), it(HAIR), it(RING)];
+        let fallback_keeping_ring = vec![
+            it(BODY_UP),
+            it(BODY_LO),
+            it(HEAD),
+            it(HAIR),
+            it(RING),
+            it(JEANS),
+            it(TANK),
+        ];
+
+        // 1. Lucia stripped naked (keeping her ring/earring -> 0 core clothing items).
+        wd.record_valid_outfit(1, 0xABCD, &naked_with_ring, true, kind_ext, is_identity);
+
+        // 2. Motel doorway fires `0x0277_8520` (`ext_gen = 1`) at t=10_000ms while fallback clothes
+        //    are still streaming in (cur_items still naked at t=10_050ms -> no-op, arms 2.5 s window).
+        let mid_stream = wd.evaluate(
+            1,
+            0xABCD,
+            &naked_with_ring,
+            true,
+            1,
+            false,
+            false,
+            10_050,
+            true,
+            kind_ext,
+            is_identity,
+        );
+        assert_eq!(mid_stream, None);
+
+        // 3. 450 ms later (still within `EXTERNAL_APPLY_WINDOW_MS`, `ext_gen` unchanged at 1),
+        //    streamed-in Jeans + Tank land while keeping her ring -> MUST restore naked state!
+        let act = wd.evaluate(
+            1,
+            0xABCD,
+            &fallback_keeping_ring,
+            true,
+            1,
+            false,
+            false,
+            10_500,
+            true,
+            kind_ext,
+            is_identity,
+        );
+        assert_eq!(act, Some(FallbackAction::RestoreLastValid(naked_with_ring.clone())));
+
+        // 4. Case 1 (`0` wearables with `keep_anchor = false`) still updates `last_valid` to naked
+        //    so a subsequent motel-exit fallback restores naked instead of an old clothed outfit!
+        let mut wd2 = FallbackWatchdog::default();
+        let old_clothed = vec![it(BODY_UP), it(BODY_LO), it(HEAD), it(HAIR), it(JEANS), it(TANK)];
+        let bare = vec![it(BODY_UP), it(BODY_LO), it(HEAD), it(HAIR)];
+        wd2.record_valid_outfit(1, 0xABCD, &old_clothed, true, kind_ext, is_identity);
+        assert_eq!(
+            wd2.evaluate(1, 0xABCD, &bare, true, 0, false, false, 2_000, false, kind_ext, is_identity),
+            None
+        );
+        let act2 = wd2.evaluate(
+            1,
+            0xABCD,
+            &fallback_keeping_ring,
+            true,
+            1,
+            false,
+            false,
+            4_000,
+            false,
+            kind_ext,
+            is_identity,
+        );
+        assert_eq!(act2, Some(FallbackAction::RestoreLastValid(bare)));
     }
 }

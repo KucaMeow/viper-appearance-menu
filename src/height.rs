@@ -416,19 +416,23 @@ pub fn parse_jiggle_value(s: &str) -> Option<f32> {
 /// ground contact on both Jason and Lucia (eliminates floating feet AND minimal floor clipping).
 pub const Z_SOLE_LOCAL: f32 = -0.925;
 
-/// Computes the exact local-skeleton Z shift (`dz_local`) so that a ped scaled by `mult` around
-/// its pelvis/capsule origin plants its feet cleanly on the ground instead of walking in the air
-/// (`mult < 1.0`) or sinking into the floor (`mult > 1.0`):
-///
-/// `WorldZ_sole = ped.z + (natural * mult) * (Z_SOLE_LOCAL + dz_local) == ped.z + natural * Z_SOLE_LOCAL`
-/// `=> dz_local = Z_SOLE_LOCAL * (1.0 / mult - 1.0)`.
+/// Computes the local-skeleton Z shift (`dz_local`) so that extreme scales plant feet cleanly on
+/// the ground:
+/// - `[0.90x ..= 1.00x]`: returns `0.0`! GTA VI's native foot IK already plants feet cleanly across
+///   normal slightly-shorter scales (e.g. Lucia `0.94x..0.98x`, matching Modmee `jiggle.inc:143`)
+///   without needing any root Z shift that could fight hair/cloth simulation.
+/// - `< 0.90x`: gentle downward `obj[]`-only grounding relative to the `0.90x` native IK reach.
+/// - `> 1.00x`: exact positive upward lift `Z_SOLE_LOCAL * (1.0 / m - 1.0)` so tall/giant peds
+///   never sink into the floor.
 #[inline]
 pub fn foot_ground_local_dz(mult: f32) -> f32 {
     let m = clamp(mult);
-    if is_vanilla(m) {
+    if is_vanilla(m) || (0.90..=1.00).contains(&m) {
         0.0
+    } else if m < 0.90 {
+        (Z_SOLE_LOCAL * (0.90 / m - 1.0)).clamp(-1.05, 0.0)
     } else {
-        (Z_SOLE_LOCAL * (1.0 / m - 1.0)).clamp(-1.05, 0.55)
+        (Z_SOLE_LOCAL * (1.0 / m - 1.0)).clamp(0.0, 0.55)
     }
 }
 
@@ -917,8 +921,12 @@ impl FrameShiftTracker {
     }
 
     /// Reconciles `PoseAndUpdateFused(skel, frame_data, map)`:
+    /// - Strictly restricted to **positive lifts** (`0.002 ..= 0.50`, matching Modmee
+    ///   `jiggle.inc:804 & 841`)! Feeding negative shifts into GTA VI's persistent `crFrame`
+    ///   buffers caused Role-3 strip (`vt - had`) to add upward `+Z` drift onto hair/cloth state
+    ///   frames when double-buffered work frames rotated or outfits swapped.
     /// - Returns `(obj_delta_z, Some(new_frame_z))` so `obj[]` NEVER double-shifts when `frame_data`
-    ///   was already shifted, while updating `frame_data` so lashes/brows/face match the grounded pose!
+    ///   was already shifted, while updating `frame_data` for tall `> 1.00x` lifts.
     pub fn on_pose_update(
         &self,
         frame: usize,
@@ -929,33 +937,40 @@ impl FrameShiftTracker {
             return (desired_shift_z, None);
         }
         self.note_work(frame);
-        let pre = self.get_shift(frame, cur_z);
+        let pre = self.get_shift(frame, cur_z).max(0.0);
         let base_z = cur_z - pre;
-        let obj_delta_z = desired_shift_z - pre;
-        if desired_shift_z.abs() > 1e-4 && desired_shift_z.abs() <= 1.20 {
+        let want_pos = desired_shift_z >= 0.002 && desired_shift_z <= 0.50;
+        if want_pos {
+            let obj_delta_z = desired_shift_z - pre;
             let new_z = base_z + desired_shift_z;
             self.set_shift(frame, new_z, desired_shift_z);
             self.last_written_frame_z
                 .store(new_z.to_bits(), Ordering::Release);
             let write = (new_z - cur_z).abs() > 1e-6;
             (obj_delta_z, write.then_some(new_z))
-        } else if pre.abs() > 1e-4 {
+        } else if pre > 1e-4 {
+            // Returning from a positive lift to vanilla or `< 1.0x`: strip the old positive lift
+            // cleanly back to `base_z`!
             self.set_shift(frame, base_z, 0.0);
             self.last_written_frame_z
                 .store(f32::NAN.to_bits(), Ordering::Release);
-            (obj_delta_z, Some(base_z))
+            (desired_shift_z - pre, Some(base_z))
         } else {
+            // Never write negative shifts into `crFrame`; caller applies any `< 0.90x` `obj[]` shift
+            // directly onto rendered `obj[]` without mutating persistent `crFrame` buffers.
             self.last_written_frame_z
                 .store(f32::NAN.to_bits(), Ordering::Release);
-            (0.0, None)
+            (desired_shift_z, None)
         }
     }
 
     /// Handles one `0x048A_DB00` animation frame copy (`from -> to`, size `lim`):
-    /// - Role 3 (`state -> work` input): strips any previously recorded shift so movement physics
-    ///   NEVER sink or drift!
-    /// - Role 1/2 (output copies to hair/lashes/brows/cloth & stored state): applies exact signed
-    ///   `desired_shift_z` once (inheriting without double-shifting if `from` already held it!).
+    /// - Strictly restricted to **positive lifts** (`0.002 ..= 0.50`, `had > 1e-4`, matching Modmee
+    ///   `jiggle.inc:804 & 841`) so `clean = vt - had` can NEVER inject upward `+Z` drift!
+    /// - Role 3 (`state -> work` input): strips any previously recorded positive lift so movement
+    ///   physics NEVER drift!
+    /// - Role 1/2 (output copies to hair/lashes/brows/cloth & stored state): applies positive
+    ///   `desired_shift_z` once (inheriting without double-shifting if `from` already held it).
     pub fn on_copy_job(
         &self,
         to: usize,
@@ -968,6 +983,7 @@ impl FrameShiftTracker {
         if to == 0 || from == 0 || to == from || lim < 16 || !vt.is_finite() || !vf.is_finite() {
             return None;
         }
+        let want_pos = desired_shift_z >= 0.002 && desired_shift_z <= 0.50;
         let same_bits = vt.to_bits() == vf.to_bits();
         let known = self.is_work(to);
         let state = self.state_frame.load(Ordering::Acquire);
@@ -988,7 +1004,7 @@ impl FrameShiftTracker {
         if role == 3 {
             self.note_work(to);
             let had = if same_bits { self.get_shift(from, vf) } else { 0.0 };
-            if had.abs() > 1e-4 {
+            if had > 1e-4 {
                 let clean = vt - had;
                 self.set_shift(to, clean, 0.0);
                 return Some(clean);
@@ -1004,8 +1020,8 @@ impl FrameShiftTracker {
         }
 
         let had = if same_bits { self.get_shift(from, vf) } else { 0.0 };
-        if had.abs() > 1e-4 {
-            if desired_shift_z.abs() > 1e-4 && desired_shift_z.abs() <= 1.20 {
+        if had > 1e-4 {
+            if want_pos {
                 if (desired_shift_z - had).abs() > 1e-4 {
                     let adjusted = (vt - had) + desired_shift_z;
                     self.set_shift(to, adjusted, desired_shift_z);
@@ -1015,12 +1031,12 @@ impl FrameShiftTracker {
                 self.set_shift(to, vt, had);
                 None
             } else {
-                // Returning to vanilla while source still carried a previous shift -> strip cleanly!
+                // Returning to vanilla / `< 1.0x` while source still carried a positive lift -> strip cleanly!
                 let clean = vt - had;
                 self.set_shift(to, clean, 0.0);
                 Some(clean)
             }
-        } else if desired_shift_z.abs() > 1e-4 && desired_shift_z.abs() <= 1.20 {
+        } else if want_pos {
             let shifted = vt + desired_shift_z;
             self.set_shift(to, shifted, desired_shift_z);
             Some(shifted)
@@ -2378,6 +2394,9 @@ pub fn set_slot_scales(slot: usize, mult: f32, head_mult: f32, jiggle_mult: f32)
             TRACKED_JIGGLE_X100[i].store(jx, Ordering::Release);
         }
     }
+    if is_vanilla(mult) {
+        runtime::note_slot_vanilla_height(slot);
+    }
 }
 
 #[allow(dead_code)]
@@ -2874,6 +2893,18 @@ mod runtime {
             SECMO_SAVED_PTR[slot][k].store(0, Ordering::Release);
         }
         SKEL_REFRESH_NEEDED.store(true, Ordering::Release);
+    }
+
+    pub fn note_slot_vanilla_height(slot: usize) {
+        if slot >= 2 {
+            return;
+        }
+        SLOT_GROUND_Z_BITS[slot].store(0, Ordering::Release);
+        for ax in 0..3 {
+            SLOT_LAST_SHIFT_MM[slot][ax].store(0, Ordering::Release);
+        }
+        GROOM_NEEDS_RESET[slot].store(true, Ordering::Release);
+        refresh_frame_sync_active();
     }
 
     pub fn invalidate_for_ped(ped_addr: usize) {
@@ -3498,14 +3529,22 @@ mod runtime {
         SLOT_LAST_SHIFT_MM[slot][0].store((shift_x * 1000.0) as i32, Ordering::Release);
         SLOT_LAST_SHIFT_MM[slot][1].store((shift_y * 1000.0) as i32, Ordering::Release);
         SLOT_LAST_SHIFT_MM[slot][2].store((shift_z * 1000.0) as i32, Ordering::Release);
-        SLOT_GROUND_Z_BITS[slot].store(shift_z.to_bits(), Ordering::Release);
-        if shift_z.is_finite() && shift_z.abs() > 1e-4 {
+        // Only publish strictly positive lifts (`>= 2 mm`, `<= 50 cm`, matching Modmee
+        // `jiggle.inc:804 & 841`) into `crFrame` / `CopyJob`! Negative `< 0.90x` shifts stay
+        // strictly on `obj[]` so persistent hair/cloth `crFrame` buffers can NEVER drift upward.
+        let frame_shift_z = if shift_z.is_finite() && shift_z >= 0.002 {
+            shift_z.min(0.50)
+        } else {
+            0.0
+        };
+        SLOT_GROUND_Z_BITS[slot].store(frame_shift_z.to_bits(), Ordering::Release);
+        if frame_shift_z >= 0.002 {
             FRAME_SYNC_ACTIVE.store(true, Ordering::Release);
         } else if FRAME_SYNC_ACTIVE.load(Ordering::Acquire) {
             refresh_frame_sync_active();
         }
 
-        // Sync signed foot-grounding `shift_z` across ALL THREE pose layers simultaneously:
+        // Sync positive lifts (`> 1.00x`) across ALL THREE pose layers simultaneously:
         //   1. `frame_data` root Z (read by eyelashes/brows/face & subsequent `CopyJob`s)
         //   2. `local[root_sl].z` (matches Modmee `jiggle.inc:1035` so any later `crSkeleton::Update`
         //      from GTA VI IK/cloth/hair, `vi_body.dll`, or `face_sculpt` keeps exact grounded Z!)
@@ -3529,11 +3568,15 @@ mod runtime {
                             .map_or(true, |lz| lz.is_finite() && (cur_z - lz).abs() < 1e-4);
                         if root_matches {
                             let tr = &FRAME_TRACKERS[slot];
-                            let (dz, write_z) = tr.on_pose_update(frame_data, cur_z, shift_z);
+                            let (dz, write_z) = tr.on_pose_update(frame_data, cur_z, frame_shift_z);
                             let last_fz = tr.last_written_frame_z();
                             LAST_WRITTEN_FRAME_Z_BITS[slot]
                                 .store(last_fz.to_bits(), Ordering::Release);
-                            obj_shift_z = dz;
+                            obj_shift_z = if frame_shift_z >= 0.002 {
+                                dz
+                            } else {
+                                shift_z + dz
+                            };
                             if let Some(nz) = write_z {
                                 wr_f32(zptr, nz);
                                 if let Some(lza) = root_local_z_addr {
@@ -3543,17 +3586,17 @@ mod runtime {
                         }
                     }
                 }
-            } else {
+            } else if frame_shift_z >= 0.002 {
                 // Invoked from `hook_skel_update` (`0x04DA_4DB0`) after `PoseAndUpdateFused`:
-                // if `local[root_sl].z` already holds our written grounded Z, `orig_skel_update`
-                // already propagated the exact Z shift into `obj[]` — do NOT double-shift!
+                // if `local[root_sl].z` already holds our written positive lift Z, `orig_skel_update`
+                // already propagated the exact Z lift into `obj[]` — do NOT double-shift!
                 let last_fz = f32::from_bits(LAST_WRITTEN_FRAME_Z_BITS[slot].load(Ordering::Acquire));
                 if let Some(lz) = local_root_z {
                     if last_fz.is_finite() && (lz - last_fz).abs() <= 2e-4 {
                         obj_shift_z = 0.0;
-                    } else if lz.is_finite() && obj_shift_z.abs() > 1e-4 {
+                    } else if lz.is_finite() {
                         if let Some(lza) = root_local_z_addr {
-                            let nz = lz + obj_shift_z;
+                            let nz = lz + frame_shift_z;
                             wr_f32(lza, nz);
                             LAST_WRITTEN_FRAME_Z_BITS[slot].store(nz.to_bits(), Ordering::Release);
                         }
@@ -4098,6 +4141,7 @@ mod runtime {
     /// restored 5 µs later before async cloth worker jobs run! Cleanly restores the original weight
     /// the instant the character returns to vanilla `1.00x` or on `shutdown()`.
     /// NEVER mutates `[secmo + 0x1F0]` or `[secmo + 0x184/+0x188]` (0% teardown crash risk!).
+    #[allow(dead_code)]
     unsafe extern "win64" fn hook_anim_dir_update_motion(anim_dir: usize, dt: f32, arg2: usize) {
         let orig = ORIG_ANIM_DIR_UPDATE_MOTION.load(Ordering::Acquire);
         if orig == 0 {
@@ -4378,14 +4422,10 @@ mod runtime {
                 &ORIG_SMH_BUILD_SIM_DISPATCH,
             )
         };
-        let m_cloth = unsafe {
-            crate::wardrobe_native::detour_or_chain_rva(
-                RVA_ANIM_DIR_UPDATE_MOTION,
-                PROLOGUE_ANIM_DIR_UPDATE_MOTION,
-                hook_anim_dir_update_motion as *const () as usize,
-                &ORIG_ANIM_DIR_UPDATE_MOTION,
-            )
-        };
+        // Keep GTA VI's native `secmo` cloth sim 100% untouched (never mutate `[secmo + 0x18C] = 0.0`
+        // without the full 4-field `SyncNodeFlags` override, which broke cloth weighting & stuck shirts
+        // upward after returning to 1.00x). Matches Modmee Character Editor's clean scaling path.
+        let m_cloth: Result<&'static str, String> = Ok("native-secmo");
         let m_pjob = unsafe {
             crate::wardrobe_native::detour_or_chain_rva(
                 RVA_POSE_JOB,
@@ -4995,6 +5035,7 @@ mod runtime {
     }
 
     pub fn note_fast_pose_skel(_slot: usize, _skel: usize) {}
+    pub fn note_slot_vanilla_height(_slot: usize) {}
 
     pub fn invalidate_slot_outfit_caches(_slot: usize) {}
 
@@ -5218,16 +5259,18 @@ mod tests {
 
     #[test]
     fn foot_ground_offset_plants_feet_at_all_scales() {
-        // Vanilla 1.00x -> exact 0.0 offset.
+        // Vanilla 1.00x and normal slightly-shorter scales [0.90..=1.00] -> exact 0.0 offset
+        // (GTA VI's native foot IK handles [0.90..=1.00] cleanly without shifting hair/cloth Z!).
         assert_eq!(foot_ground_local_dz(1.00), 0.0);
-        // 0.60x smaller ped shifts down in local space so world foot Z equals vanilla ground Z!
+        assert_eq!(foot_ground_local_dz(0.96), 0.0);
+        assert_eq!(foot_ground_local_dz(0.90), 0.0);
+        // Extreme < 0.90x ped shifts gently down relative to the 0.90x native IK reach.
         let dz60 = foot_ground_local_dz(0.60);
         let world_z_60 = 0.60 * (Z_SOLE_LOCAL + dz60);
-        assert!((world_z_60 - Z_SOLE_LOCAL).abs() < 1e-4, "0.60x world foot z={world_z_60}");
-        // 0.70x smaller ped plants cleanly on ground!
+        assert!((world_z_60 - 0.90 * Z_SOLE_LOCAL).abs() < 1e-4, "0.60x world foot z={world_z_60}");
         let dz70 = foot_ground_local_dz(0.70);
         let world_z_70 = 0.70 * (Z_SOLE_LOCAL + dz70);
-        assert!((world_z_70 - Z_SOLE_LOCAL).abs() < 1e-4, "0.70x world foot z={world_z_70}");
+        assert!((world_z_70 - 0.90 * Z_SOLE_LOCAL).abs() < 1e-4, "0.70x world foot z={world_z_70}");
         // 1.50x giant ped shifts up so feet don't sink into the floor!
         let dz150 = foot_ground_local_dz(1.50);
         let world_z_150 = 1.50 * (Z_SOLE_LOCAL + dz150);
@@ -5422,14 +5465,17 @@ mod tests {
             ActiveContact::None
         );
 
-        // 2. Pelvis <-> Pelvis pose (pelvises 0.25 m apart): lifts 0.60x Lucia by +0.394 m to meet 1.00x partner!
+        // 2. Pelvis <-> Pelvis pose (pelvises 0.25 m apart): lifts 0.60x Lucia cleanly to meet 1.00x partner!
         //    Even if a hand rests closer (0.18 m) on partner's hip/waist, Pelvis <-> Pelvis MUST win!
         let a_pel = base_rig([0.0, 0.0, 10.0], 0.60, [0.0, 0.0, 0.65], [0.0, 0.18, 0.0]);
         let b_pel = base_rig([0.0, 0.25, 10.0], 1.00, [0.0, 0.0, 0.65], [0.25, 0.10, 0.0]);
         let c_pel = classify_intimacy_contact(&a_pel, &b_pel, AlignContactMode::Auto, ActiveContact::None, 0.0, 0.0, None);
         assert_eq!(c_pel, ActiveContact::PelvisToPelvis);
         let d_pel = compute_contact_alignment_world(&a_pel, &b_pel, c_pel);
-        assert!(d_pel[2] > 0.35 && d_pel[2] < 0.45, "expected ~+0.394 m lift, got {:?}", d_pel);
+        let van_pel = a_pel.vanilla_world(a_pel.pelvis_local);
+        let scl_pel = a_pel.scaled_world(a_pel.pelvis_local);
+        assert!(((scl_pel[2] + d_pel[2]) - van_pel[2]).abs() < 1e-4);
+        assert!(d_pel[2] > 0.25 && d_pel[2] < 0.35, "expected ~+0.278 m lift, got {:?}", d_pel);
 
         // 3. Oral pose (Lucia kneeling so her Head is at partner's Pelvis height while her Pelvis is lower/back):
         let a_oral = base_rig([0.0, -0.45, 9.65], 0.60, [0.0, 0.35, 0.35], [0.25, 0.20, 0.0]);
@@ -5627,7 +5673,7 @@ mod tests {
     }
 
     #[test]
-    fn frame_shift_tracker_syncs_negative_lt_1_grounding_to_hair_cloth_copies_without_physics_drift() {
+    fn frame_shift_tracker_syncs_positive_lifts_and_never_drifts_on_negative_shifts() {
         let tr = FrameShiftTracker::new();
         let owner = 0xAAAA_0000usize;
         let map = 0xBBBB_0000usize;
@@ -5635,12 +5681,20 @@ mod tests {
         let work = 0x2000_0000usize;
         let hair_out = 0x3000_0000usize;
         let cloth_out = 0x4000_0000usize;
-        let dz = foot_ground_local_dz(0.85); // negative shift (~ -0.163 m!)
-        assert!(dz < -0.15);
+        let dz = foot_ground_local_dz(1.25); // positive lift (~ +0.185 m!)
+        assert!(dz > 0.15 && dz < 0.30);
 
         tr.note_pose_job(owner, map, work);
 
-        // 1. Fresh unshifted work frame posed in PoseAndUpdateFused -> full dz applied to obj[] & frame!
+        // 0. Regression guard: negative shifts (`< 0.0`, e.g. `-0.039 m` at 0.96x or `-0.20 m`)
+        //    MUST NEVER write to `crFrame` or accumulate upward `+Z` drift on hair/cloth buffers!
+        let (neg_obj_dz, neg_wr) = tr.on_pose_update(work, 0.0, -0.039);
+        assert!((neg_obj_dz - (-0.039)).abs() < 1e-6);
+        assert!(neg_wr.is_none(), "negative shift must never write to crFrame");
+        assert!(tr.on_copy_job(hair_out, work, 0x400, 0.0, 0.0, -0.039).is_none());
+        assert!(!tr.has_recorded_shift(), "negative shift must never leave recorded crFrame state");
+
+        // 1. Fresh unshifted work frame posed in PoseAndUpdateFused -> full positive dz applied!
         let (obj_dz1, wr_z1) = tr.on_pose_update(work, 0.0, dz);
         assert!((obj_dz1 - dz).abs() < 1e-5);
         assert!((wr_z1.unwrap() - dz).abs() < 1e-5);
@@ -5651,11 +5705,10 @@ mod tests {
         assert!(wr_z2.is_none());
 
         // 3. Copy job: state -> work (role 3 input) discovers state frame; work -> hair_out (output)
-        //    inherits shift cleanly when source already shifted, OR applies dz when fresh!
+        //    applies exact positive lift dz!
         assert!(tr.on_copy_job(work, state, 0x400, 0.0, 0.0, dz).is_none());
         assert_eq!(tr.state_frame(), state);
 
-        // Fresh unshifted work -> hair_out & cloth_out -> receives exact signed negative dz!
         let hair_z = tr.on_copy_job(hair_out, work, 0x400, 0.0, 0.0, dz).unwrap();
         assert!((hair_z - dz).abs() < 1e-5);
         let cloth_z = tr.on_copy_job(cloth_out, work, 0x400, 0.0, 0.0, dz).unwrap();
@@ -5665,7 +5718,7 @@ mod tests {
         let st_z = tr.on_copy_job(state, work, 0x400, 0.0, 0.0, dz).unwrap();
         assert!((st_z - dz).abs() < 1e-5);
         let work_clean = tr.on_copy_job(work, state, 0x400, st_z, st_z, dz).unwrap();
-        assert!(work_clean.abs() < 1e-5, "input copy must strip shift back to 0.0, got {work_clean}");
+        assert!(work_clean.abs() < 1e-5, "input copy must strip positive lift back to 0.0, got {work_clean}");
 
         // 4. Preserving groom[+0xAB] colliders when Live Physics + hair_hit active!
         assert!(!should_clear_groom_colliders(false, true));
@@ -5673,16 +5726,13 @@ mod tests {
         assert!(should_clear_groom_colliders(false, false));
 
         // 5. Rotating scratch frame (`state -> fresh_work2`, then partial `fresh_work2 -> hair/cloth`
-        //    with `lim = 0x180 < state_bytes` BEFORE `PoseJob` ever sees `fresh_work2`!) MUST STILL
-        //    receive `dz` on frame 1 so hair & shirt NEVER flicker on alternating scratch buffers!
+        //    with `lim = 0x180 < state_bytes` BEFORE `PoseJob` ever sees `fresh_work2`).
         let fresh_work2 = 0x2000_8000usize;
         let hair_out2 = 0x3000_8000usize;
         let cloth_out2 = 0x4000_8000usize;
-        // Role 3 (`state -> fresh_work2`): strips previous shift & registers `fresh_work2` as active work!
         let clean2 = tr.on_copy_job(fresh_work2, state, 0x400, st_z, st_z, dz).unwrap();
-        assert!(clean2.abs() < 1e-5, "rotating input must strip shift back to 0.0");
+        assert!(clean2.abs() < 1e-5, "rotating input must strip lift back to 0.0");
         assert!(tr.is_work(fresh_work2), "rotating input must be immediately marked as work frame");
-        // Partial Role 1 copies (`lim = 0x180 < 0x400`) run BEFORE PoseJob — MUST get exact `dz`!
         let hair_z2 = tr.on_copy_job(hair_out2, fresh_work2, 0x180, 0.0, 0.0, dz).unwrap();
         assert!((hair_z2 - dz).abs() < 1e-5, "partial hair copy on rotating work frame must get dz");
         let cloth_z2 = tr.on_copy_job(cloth_out2, fresh_work2, 0x120, 0.0, 0.0, dz).unwrap();
@@ -5691,7 +5741,7 @@ mod tests {
         // Live height slider change (`dz -> dz_new`) while copying an already-shifted source must
         // immediately update destination to `dz_new` instead of holding stale `dz`!
         let _ = tr.on_pose_update(work, 0.0, dz);
-        let dz_new = foot_ground_local_dz(0.80);
+        let dz_new = foot_ground_local_dz(1.40);
         let updated_hair = tr
             .on_copy_job(hair_out, work, 0x180, dz, dz, dz_new)
             .unwrap();
@@ -5706,10 +5756,8 @@ mod tests {
         tr.note_pose_job(owner, new_map, new_work);
         assert!(!tr.is_work(work), "old outfit work address must be evicted on map change");
         assert_eq!(tr.state_frame(), 0, "old outfit state_frame must be cleared on map change");
-        // Discover new outfit's state_frame + state_bytes cleanly:
         assert!(tr.on_copy_job(new_work, new_state, 0x520, 0.0, 0.0, dz).is_none());
         assert_eq!(tr.state_frame(), new_state);
-        // New outfit's hair/cloth buffer happens to reuse old outfit's `work` heap address!
         let recycled_hair_z = tr.on_copy_job(work, new_work, 0x200, 0.0, 0.0, dz).unwrap();
         assert!(
             (recycled_hair_z - dz).abs() < 1e-5,
@@ -5723,9 +5771,12 @@ mod tests {
         assert_eq!(tr.state_frame(), 0);
         assert!(!tr.is_work(new_work));
 
-        // 7. `has_recorded_shift()` tracks whether any residual frame shift remains to strip.
+        // 7. Returning to vanilla `0.0` cleanly strips a previously written positive lift!
         let _ = tr.on_pose_update(new_work, 0.0, dz);
         assert!(tr.has_recorded_shift());
+        let (strip_obj, strip_wr) = tr.on_pose_update(new_work, dz, 0.0);
+        assert!((strip_obj + dz).abs() < 1e-5);
+        assert!(strip_wr.unwrap().abs() < 1e-5);
         tr.reset();
         assert!(!tr.has_recorded_shift());
     }

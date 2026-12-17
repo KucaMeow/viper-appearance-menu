@@ -5991,13 +5991,13 @@ impl Wardrobe {
             let base_json = self.sliders.vi_body_base_json[slot]
                 .as_deref()
                 .or(disk_base.as_deref());
-            if let Some(saved_slug) = sliders::save_cbbe_preset_to_disk_with_base(&preset, base_json) {
-                let assigned_ok = sliders::sync_cbbe_assignment_to_disk(char_key, &saved_slug);
+            if let Some(_saved_path) = sliders::save_cbbe_preset_to_disk_with_base(&preset, base_json) {
+                let assigned_ok = sliders::sync_cbbe_assignment_to_disk(char_key, &target_slug);
                 self.sliders.vi_body_base_json[slot] =
-                    sliders::read_cbbe_preset_raw_json_from_disk(&saved_slug);
+                    sliders::read_cbbe_preset_raw_json_from_disk(&target_slug);
                 self.sliders.leads[slot].active_preset = target_name.clone();
                 viper::log!(
-                    "sliders: committed live edits for slot={slot} ({char_key}) -> preset '{}' (slug={saved_slug}, assign_ok={assigned_ok}) and cleared live_preview.json",
+                    "sliders: committed live edits for slot={slot} ({char_key}) -> preset '{}' (slug={target_slug}, assign_ok={assigned_ok}) and cleared live_preview.json",
                     target_name,
                 );
                 any_committed = true;

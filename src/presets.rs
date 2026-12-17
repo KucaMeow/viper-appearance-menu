@@ -2031,12 +2031,16 @@ impl Wardrobe {
 
         let ext_gen = crate::fallback_guard::external_apply_gen();
         let ext_changed = ext_gen != self.watchdog_last_ext_gen;
+        let last_ext_ms = crate::fallback_guard::last_external_apply_ms();
+        let ext_streaming_window =
+            last_ext_ms != 0 && now.saturating_sub(last_ext_ms) <= 3_000;
         let in_post_transition =
             self.watchdog_was_in_transition || now <= self.watchdog_post_transition_until_ms;
         let just_exited = in_post_transition;
         if !ext_changed
             && !self.watchdog_was_in_transition
-            && now.saturating_sub(self.watchdog_last_poll_ms) < if in_post_transition { 250 } else { 1_500 }
+            && now.saturating_sub(self.watchdog_last_poll_ms)
+                < if in_post_transition || ext_streaming_window { 250 } else { 1_500 }
         {
             return;
         }
