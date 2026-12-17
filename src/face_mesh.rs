@@ -1652,6 +1652,10 @@ mod runtime {
         {
             mgr.quiet_until_ms = now_ms.saturating_add(QUIET_WINDOW_MS);
         }
+        // Reset scan backoff whenever the active ped or character slot changes.
+        if mgr.last_slot != slot {
+            mgr.next_scan_ms = 0;
+        }
         mgr.last_tick_ms = now_ms;
         mgr.last_slot = slot;
 
@@ -1686,9 +1690,15 @@ mod runtime {
                 if mgr.heads[slot].at != 0 {
                     mgr.heads[slot].clear();
                 }
-                // Only fall back to <= 2 ms/tick scan if direct 2-hop walk missed.
+                // Only fall back to <= 2 ms/tick scan if direct 2-hop walk missed, with exponential
+                // backoff (15s -> 60s -> 300s) so non-matching outfits NEVER loop full-address scans!
                 if any && now_ms >= mgr.next_scan_ms && !mgr.scanner.active {
-                    mgr.next_scan_ms = now_ms.saturating_add(15_000);
+                    let delay = match mgr.scanner.scan_gen {
+                        0 => 15_000,
+                        1 => 60_000,
+                        _ => 300_000,
+                    };
+                    mgr.next_scan_ms = now_ms.saturating_add(delay);
                     start_scan(mgr);
                     step_scan(mgr);
                 }

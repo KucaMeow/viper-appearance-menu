@@ -6331,7 +6331,65 @@ impl Wardrobe {
         }
         applied
     }
+}
 
+/// Pure input snapshot for `plan_world_scans`, eliminating periodic `CPedPool` (`g.peds()`) walks
+/// during driving and freeroam movement while keeping instant intimacy auto-align precision.
+#[derive(Clone, Copy, Debug)]
+struct WorldScanInput {
+    now_ms: u64,
+    last_world_ms: u64,
+    last_align_ms: u64,
+    player_changed: bool,
+    hair_sig_changed: bool,
+    needs_companion_scan: bool,
+    need_any_auto_align: bool,
+    player_on_foot: bool,
+    player_speed: f32,
+    has_scene_hint: bool,
+    has_active_contact: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct WorldScanPlan {
+    do_world_scan: bool,
+    do_align_scan: bool,
+    do_hair_refresh: bool,
+}
+
+#[inline]
+fn plan_world_scans(inp: WorldScanInput) -> WorldScanPlan {
+    let stationary_on_foot = inp.player_on_foot && inp.player_speed <= 0.15;
+    let driving_fast = !inp.player_on_foot && inp.player_speed > 3.0;
+
+    let do_world_scan = if !inp.needs_companion_scan {
+        false
+    } else if inp.last_world_ms == 0 || inp.player_changed {
+        true
+    } else if driving_fast {
+        false
+    } else {
+        inp.now_ms.saturating_sub(inp.last_world_ms) >= 2_000
+    };
+
+    let do_align_scan = if !inp.need_any_auto_align || !stationary_on_foot {
+        false
+    } else if inp.has_scene_hint || inp.has_active_contact {
+        inp.last_align_ms == 0 || inp.now_ms.saturating_sub(inp.last_align_ms) >= 100
+    } else {
+        inp.last_align_ms == 0 || inp.now_ms.saturating_sub(inp.last_align_ms) >= 1_000
+    };
+
+    let do_hair_refresh = do_world_scan || inp.player_changed || inp.hair_sig_changed;
+
+    WorldScanPlan {
+        do_world_scan,
+        do_align_scan,
+        do_hair_refresh,
+    }
+}
+
+impl Wardrobe {
     /// Per-frame (`g.every(0)`) scale keeper: O(1) no-op when both protagonists are at vanilla
     /// height (`1.00x`), head (`100%`), and breast jiggle (`100%`). Keeps `TRACKED_PEDS` /
     /// `skel_addr` registered for our real-time `CPed::SetMatrix`, `ApplyScale`, and `crSkeleton`
@@ -6386,34 +6444,15 @@ impl Wardrobe {
         if self.sliders.auto_align_intimacy && !height::auto_align_enabled() {
             height::set_auto_align_config(true, self.sliders.align_contact_mode);
         }
-        // Strictly gate intimacy log polling (up to 2 MB file read every 250 ms) to when height or
-        // alignment is actually non-vanilla — ZERO log polling when only Face Morphs are active!
-        let height_or_align_active = !height::is_vanilla(s0.0)
-            || !height::is_vanilla(s1.0)
-            || height::has_align_offset(0)
-            || height::has_align_offset(1)
-            || height::get_auto_align_mm(0) != [0, 0, 0]
-            || height::get_auto_align_mm(1) != [0, 0, 0]
-            || self.align_hud;
-        if height_or_align_active && now_ms.saturating_sub(self.bbc_log_poll_ms) >= 250 {
-            self.bbc_log_poll_ms = now_ms;
-            if let Some(tail) = height::poll_bbc_log_text(&mut self.bbc_log_stamp) {
-                self.bbc_anim_hints[0] = height::parse_bbc_log_tail(&tail, true);
-                self.bbc_anim_hints[1] = height::parse_bbc_log_tail(&tail, false);
-            }
-            if let Some(tail) = height::poll_hotcofvie_log_text(now_ms, &mut self.hotcofvie_log_stamp) {
-                self.hc_tracker.update_from_tail(&tail, now_ms);
-            }
-        }
         // Passive read-only `SHOP_MENU` UIApp (`0x4CE0_2008`) check (ZERO `SHOP_MENU` hooks).
         let in_wardrobe_ui = height::is_shop_menu_active();
         if !in_wardrobe_ui {
             self.wardrobe_open_pos = None;
         }
 
-        // Snapshot `g.player()` ONCE (O(1)) and schedule at most ONE shared `g.peds()` world-pool
-        // scan every 500 ms (or 100 ms ONLY when body height != 1.00x + `auto_align_intimacy`),
-        // cutting 8x per-frame `g.peds()` scans down to ZERO on ~98% of frames!
+        // Snapshot `g.player()` ONCE (O(1)) BEFORE deciding whether ANY `g.peds()` world-pool walk
+        // or log poll is needed — eliminating the 100 ms & 500 ms freeroam/driving `CPedPool` scans
+        // that caused visible traffic micro-hitches whenever `body != 1.00x`!
         let player_info: Option<(usize, Option<Model>, [f32; 3], bool, f32)> = g
             .player()
             .ok()
@@ -6427,6 +6466,43 @@ impl Wardrobe {
         let cur_player_addr = player_info.map_or(0, |p| p.0);
         let player_changed = cur_player_addr != self.cached_player_addr;
         self.cached_player_addr = cur_player_addr;
+        let player_slot = player_info.and_then(|p| p.1).and_then(|m| self.active_lead_slot(m));
+        let player_on_foot = player_info.map_or(false, |p| p.3);
+        let player_speed = player_info.map_or(0.0, |p| p.4);
+
+        let has_scene_hint = self.hc_tracker.is_active(now_ms)
+            || self.bbc_anim_hints[0].is_some()
+            || self.bbc_anim_hints[1].is_some();
+        let has_active_contact =
+            height::active_auto_contact(0) != height::ActiveContact::None
+                || height::active_auto_contact(1) != height::ActiveContact::None
+                || height::get_auto_align_mm(0) != [0, 0, 0]
+                || height::get_auto_align_mm(1) != [0, 0, 0];
+
+        // Strictly gate intimacy log tail polling (`<= 16 KiB` seek-to-end only!): 250 ms during
+        // active/stationary intimacy, 1000 ms during normal movement/driving, 0 when vanilla!
+        let height_or_align_active = !height::is_vanilla(s0.0)
+            || !height::is_vanilla(s1.0)
+            || height::has_align_offset(0)
+            || height::has_align_offset(1)
+            || height::get_auto_align_mm(0) != [0, 0, 0]
+            || height::get_auto_align_mm(1) != [0, 0, 0]
+            || self.align_hud;
+        let log_period = if has_scene_hint || has_active_contact || (player_on_foot && player_speed <= 0.15) {
+            250
+        } else {
+            1_000
+        };
+        if height_or_align_active && now_ms.saturating_sub(self.bbc_log_poll_ms) >= log_period {
+            self.bbc_log_poll_ms = now_ms;
+            if let Some(tail) = height::poll_bbc_log_text(&mut self.bbc_log_stamp) {
+                self.bbc_anim_hints[0] = height::parse_bbc_log_tail(&tail, true);
+                self.bbc_anim_hints[1] = height::parse_bbc_log_tail(&tail, false);
+            }
+            if let Some(tail) = height::poll_hotcofvie_log_text(now_ms, &mut self.hotcofvie_log_stamp) {
+                self.hc_tracker.update_from_tail(&tail, now_ms);
+            }
+        }
 
         let hair_sig = [
             (u64::from(height::to_x100(s0.0)) << 32)
@@ -6437,19 +6513,31 @@ impl Wardrobe {
                 | u64::from(height::slot_yielding_active(1)),
         ];
         let hair_sig_changed = hair_sig != self.cached_hair_sig;
-        let do_world_scan = self.world_ped_poll_ms == 0
-            || player_changed
-            || hair_sig_changed
-            || now_ms.saturating_sub(self.world_ped_poll_ms) >= 500;
+        let needs_companion_scan = (scale_active0 && player_slot != Some(0))
+            || (scale_active1 && player_slot != Some(1))
+            || face_any;
         let need_any_auto_align = self.sliders.auto_align_intimacy
             && !in_wardrobe_ui
             && !self.hc_tracker.is_in_car_scene()
             && !self.hc_tracker.cuddle_active
             && ((!height::is_vanilla(s0.0) && !height::slot_yielding_active(0))
                 || (!height::is_vanilla(s1.0) && !height::slot_yielding_active(1)));
-        let do_align_scan = need_any_auto_align
-            && (self.auto_align_poll_ms == 0
-                || now_ms.saturating_sub(self.auto_align_poll_ms) >= 100);
+        let plan = plan_world_scans(WorldScanInput {
+            now_ms,
+            last_world_ms: self.world_ped_poll_ms,
+            last_align_ms: self.auto_align_poll_ms,
+            player_changed,
+            hair_sig_changed,
+            needs_companion_scan,
+            need_any_auto_align,
+            player_on_foot,
+            player_speed,
+            has_scene_hint: has_scene_hint || self.align_hud,
+            has_active_contact,
+        });
+        let do_world_scan = plan.do_world_scan;
+        let do_align_scan = plan.do_align_scan;
+        let do_hair_refresh = plan.do_hair_refresh;
         if do_world_scan {
             self.world_ped_poll_ms = now_ms.max(1);
         }
@@ -6736,9 +6824,10 @@ impl Wardrobe {
             );
         }
 
-        // Publish live scaled protagonist/companion targets to `hair_hit` on the 500 ms shared
-        // scan (or immediately on player/scale change) — ZERO per-frame `g.peds()` scans!
-        if do_world_scan {
+        // Publish live scaled protagonist/companion targets to `hair_hit` immediately on
+        // player/scale change (using `player_info` in O(1) without needing `g.peds()`!) or when
+        // a companion world scan runs.
+        if do_hair_refresh {
             self.cached_hair_sig = hair_sig;
             let mut hair_targets: Vec<(usize, f32, f32)> = Vec::new();
             for (slot, (desired, head_m, _)) in [(0usize, s0), (1usize, s1)] {
@@ -10454,5 +10543,111 @@ FC5DB08D||clothes
             }
             other => panic!("expected Piece second, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn plan_world_scans_eliminates_freeroam_and_driving_ped_pool_scans() {
+        // 1. Driving in traffic with Lucia scaled (`0.82x`, Jason vanilla, no face morphs):
+        //    ZERO `g.peds()` world or align scans!
+        let driving = plan_world_scans(WorldScanInput {
+            now_ms: 10_000,
+            last_world_ms: 9_000,
+            last_align_ms: 9_000,
+            player_changed: false,
+            hair_sig_changed: false,
+            needs_companion_scan: false,
+            need_any_auto_align: true,
+            player_on_foot: false,
+            player_speed: 18.0,
+            has_scene_hint: false,
+            has_active_contact: false,
+        });
+        assert!(!driving.do_world_scan);
+        assert!(!driving.do_align_scan);
+        assert!(!driving.do_hair_refresh);
+
+        // 2. Walking/running in freeroam (`speed = 1.8 m/s`): ZERO `g.peds()` scans!
+        let walking = plan_world_scans(WorldScanInput {
+            now_ms: 10_500,
+            last_world_ms: 9_000,
+            last_align_ms: 9_000,
+            player_changed: false,
+            hair_sig_changed: false,
+            needs_companion_scan: false,
+            need_any_auto_align: true,
+            player_on_foot: true,
+            player_speed: 1.8,
+            has_scene_hint: false,
+            has_active_contact: false,
+        });
+        assert!(!walking.do_world_scan);
+        assert!(!walking.do_align_scan);
+
+        // 3. Standing still on foot in freeroam with NO intimacy hint: passive 1000 ms check (NOT 100 ms!).
+        let idle_150 = plan_world_scans(WorldScanInput {
+            now_ms: 10_150,
+            last_world_ms: 10_000,
+            last_align_ms: 10_000,
+            player_changed: false,
+            hair_sig_changed: false,
+            needs_companion_scan: false,
+            need_any_auto_align: true,
+            player_on_foot: true,
+            player_speed: 0.0,
+            has_scene_hint: false,
+            has_active_contact: false,
+        });
+        assert!(!idle_150.do_align_scan);
+        let idle_1100 = plan_world_scans(WorldScanInput {
+            now_ms: 11_100,
+            ..WorldScanInput {
+                now_ms: 10_150,
+                last_world_ms: 10_000,
+                last_align_ms: 10_000,
+                player_changed: false,
+                hair_sig_changed: false,
+                needs_companion_scan: false,
+                need_any_auto_align: true,
+                player_on_foot: true,
+                player_speed: 0.0,
+                has_scene_hint: false,
+                has_active_contact: false,
+            }
+        });
+        assert!(idle_1100.do_align_scan);
+
+        // 4. Active intimacy scene hint while stationary on foot: full 100 ms precision tracking!
+        let intimacy = plan_world_scans(WorldScanInput {
+            now_ms: 10_120,
+            last_world_ms: 10_000,
+            last_align_ms: 10_000,
+            player_changed: false,
+            hair_sig_changed: false,
+            needs_companion_scan: false,
+            need_any_auto_align: true,
+            player_on_foot: true,
+            player_speed: 0.0,
+            has_scene_hint: true,
+            has_active_contact: false,
+        });
+        assert!(intimacy.do_align_scan);
+
+        // 5. Height/head slider changed while only player is scaled: refreshes `hair_hit` in O(1)
+        //    WITHOUT triggering a `g.peds()` world scan!
+        let slider_change = plan_world_scans(WorldScanInput {
+            now_ms: 10_120,
+            last_world_ms: 10_000,
+            last_align_ms: 10_000,
+            player_changed: false,
+            hair_sig_changed: true,
+            needs_companion_scan: false,
+            need_any_auto_align: false,
+            player_on_foot: true,
+            player_speed: 0.0,
+            has_scene_hint: false,
+            has_active_contact: false,
+        });
+        assert!(slider_change.do_hair_refresh);
+        assert!(!slider_change.do_world_scan);
     }
 }

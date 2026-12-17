@@ -331,10 +331,11 @@ mod runtime {
             return;
         };
         let rbx = regs.rbx as usize;
-        let pool = SCRATCH_POOL.load(Ordering::Acquire);
-        if rbx < 0x1_0000 || pool == 0 {
+        if rbx < 0x1_0000 {
             return;
         }
+        // Reject non-tracked NPCs & traffic drivers immediately before loading SCRATCH_POOL or
+        // touching any secondary pointers!
         let Some(ped) = crate::safe_mem::try_read::<usize>(rbx + 0x48).filter(|&p| p >= 0x1_0000) else {
             return;
         };
@@ -346,6 +347,10 @@ mod runtime {
             }
         }
         if matched_idx == usize::MAX {
+            return;
+        }
+        let pool = SCRATCH_POOL.load(Ordering::Acquire);
+        if pool == 0 {
             return;
         }
         let Some(handler) = crate::safe_mem::try_read::<usize>(ped + 0x28).filter(|&h| h >= 0x1_0000) else {

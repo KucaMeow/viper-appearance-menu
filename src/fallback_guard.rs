@@ -304,6 +304,12 @@ mod hook_rt {
     static DETECTOR_ACTIVE: AtomicBool = AtomicBool::new(false);
 
     unsafe extern "win64" fn observe_apply_outfit(ped: usize) {
+        if ped != 0 {
+            // Immediately invalidate stale `crFrame` / `groom` / `secmo` caches on ANY outfit
+            // swap (own apply, Wardrobe, `bbc_mods`, VISF, or Hot-CofVIe) so newly allocated
+            // cloth/hair buffers start clean on frame 0 with zero post-swap warmup flicker!
+            crate::height::invalidate_for_ped(ped);
+        }
         if DETECTOR_ACTIVE.load(Ordering::Acquire)
             && ped != 0
             && ped == PLAYER_PED_ADDR.load(Ordering::Relaxed)

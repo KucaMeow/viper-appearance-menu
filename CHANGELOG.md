@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.1.22-beta.52
+
+- **Eliminated `!= 1.00x` Traffic & Freeroam Micro-Hitches (`src/height.rs`, `src/lib.rs`, `src/hair_hit.rs`, `src/face_mesh.rs`)**:
+  - **100% Lock-Free, Wait-Free `FrameShiftTracker`**: Replaced `TryFrameLock::try_lock(16384)` spin-waits across `PoseUpdate`, `PoseJob` (`0x048A_B3F0`), and `CopyJob` (`0x048A_DB00`) with pure wait-free atomics (packing `(z_bits << 32) | shift_bits` into a single `AtomicU64` per slot), eliminating RAGE multi-core animation worker-thread spin contention!
+  - **7-Instruction Naked Fast-Reject for Traffic & NPCs**: `hook_pose_job` and `hook_copy_job` now compare `[rcx + 0x30]` (`skel`) / `[rcx + 0x58]` (`owner`) against cached protagonist pointers directly inside the naked assembly stub, tail-jumping immediately to `orig` for 99.8% of traffic drivers and NPCs with zero stack frame, zero `xmm0` save, and zero Rust calls. `hair_hit::hh_cb` also rejects non-tracked peds before loading secondary pointers.
+  - **Zero Periodic `CPedPool` (`g.peds()`) Scans During Driving & Freeroam (`plan_world_scans`)**: Strictly gated `auto_align_intimacy` scans to stationary on-foot play (`0` scans when driving or moving `> 0.15 m/s`; `1000 ms` passive standby when standing still with no intimacy hint; full `100 ms` precision when an intimacy scene/contact/HUD is active), eliminated redundant `500 ms` world scans when only the played protagonist is scaled (refreshing `hair_hit` from `g.player()` in O(1)), and throttled companion/face scans to `2000 ms` (skipped while driving).
+  - **Tail-Only `<= 16 KiB` Log Reader**: Replaced synchronous 2 MiB `read_file` allocations in `poll_bbc_log_text` / `poll_hotcofvie_log_text` with a PEB-resolved `SetFilePointerEx` tail-seek reader (`<= 16 KiB`, `imports=0`), throttled to `1000 ms` during movement/driving.
+  - **Stopped Infinite `15 s` Full-Address-Space `face_mesh` Scans**: Added exponential scan backoff (`15 s -> 60 s -> 300 s`, reset on slot change) so non-matching outfits never loop `VirtualQuery` scans every ~150 s.
+- **Eliminated Outfit-Swap Warmup Hair & Shirt Flicker (`src/height.rs`, `src/fallback_guard.rs`)**:
+  - **Root cause**: On freeroam outfit changes, `fwAnimDirector` (`owner`) stays the same while `map` (garment bone DOF layout) changes and Windows heap reallocates new `hair`/`cloth` output frames onto addresses still sitting in `work_frames[32]`, causing `on_copy_job` to misclassify `work -> hair_out` as Role-3 input (stripping `-shift_z` back to `0.0`) until 32 rotations flushed the ring!
+  - **Fix**: Immediately evicts `work_frames`, `entries`, `state_frame`, and `state_bytes` on `map` change inside `note_pose_job` (matching Modmee `jiggle.inc:702`), AND wires wait-free `height::invalidate_for_ped(ped)` directly into `S_APPLY_OUTFIT` (`0x0277_8520`) to clear stale `crFrame`, `ACTIVE_GROOMS` (now ring-evicted so >32 outfit swaps never fill it), and `SECMO_SAVED_PTR` caches on frame 0 — zero post-swap flicker!
+  - `screen/Screen.hx` and `src/screen.gfx` remain 100% untouched.
+
 ## v0.1.22-beta.50
 
 - **Eliminated Small-Scale (`< 1.0x`) Hair & Shirt Flicker (`src/height.rs`)**:

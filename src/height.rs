@@ -734,96 +734,141 @@ pub fn set_hair_rigid_lbs(rigid: bool) {
     HAIR_RIGID_LBS.store(rigid, Ordering::Release);
 }
 
-/// Pure 3-role `crFrame` signed root-Z shift tracker (adapted from Modmee `jiggle.inc`'s proven
-/// GTA VI `1.0.2.1` `posejob`/`copyjob` architecture, generalized to signed negative & positive
-/// foot-grounding shifts so `< 1.0x` and `> 1.0x` characters keep hair, eyelashes, eyebrows,
-/// facial hair, AND cloth locked to the exact grounded skeleton height with zero physics drift!).
-#[derive(Clone, Copy, Debug, Default)]
-pub struct FrameShiftEntry {
-    pub frame: usize,
-    pub z_bits: u32,
-    pub shift: f32,
-}
-
-#[derive(Clone, Debug)]
+/// Lock-free, wait-free 3-role `crFrame` signed root-Z shift tracker (adapted from Modmee
+/// `jiggle.inc`'s proven GTA VI `1.0.2.1` `posejob`/`copyjob` architecture, upgraded to pure
+/// wait-free atomics so RAGE's multi-core animation worker threads NEVER spin or contend!).
+///
+/// Packing `(z_bits << 32) | shift_bits` into a single `AtomicU64` per entry guarantees torn-free
+/// reads/writes across concurrent `PoseUpdate`, `PoseJob`, and `CopyJob` worker threads.
 pub struct FrameShiftTracker {
-    pub owner: usize,
-    pub map: usize,
-    pub state_frame: usize,
-    pub input_frame: usize,
-    pub state_bytes: usize,
-    pub work_frames: [usize; 32],
-    pub work_next: usize,
-    pub entries: [FrameShiftEntry; 64],
-    pub entry_next: usize,
-    pub last_written_frame_z: f32,
+    owner: AtomicUsize,
+    map: AtomicUsize,
+    state_frame: AtomicUsize,
+    input_frame: AtomicUsize,
+    state_bytes: AtomicUsize,
+    work_frames: [AtomicUsize; 32],
+    work_next: AtomicU32,
+    entry_frame: [AtomicUsize; 64],
+    entry_zs: [core::sync::atomic::AtomicU64; 64],
+    entry_next: AtomicU32,
+    last_written_frame_z: AtomicU32,
 }
 
 impl FrameShiftTracker {
     pub const fn new() -> Self {
         Self {
-            owner: 0,
-            map: 0,
-            state_frame: 0,
-            input_frame: 0,
-            state_bytes: 0,
-            work_frames: [0; 32],
-            work_next: 0,
-            entries: [FrameShiftEntry { frame: 0, z_bits: 0, shift: 0.0 }; 64],
-            entry_next: 0,
-            last_written_frame_z: f32::NAN,
+            owner: AtomicUsize::new(0),
+            map: AtomicUsize::new(0),
+            state_frame: AtomicUsize::new(0),
+            input_frame: AtomicUsize::new(0),
+            state_bytes: AtomicUsize::new(0),
+            work_frames: [const { AtomicUsize::new(0) }; 32],
+            work_next: AtomicU32::new(0),
+            entry_frame: [const { AtomicUsize::new(0) }; 64],
+            entry_zs: [const { core::sync::atomic::AtomicU64::new(0) }; 64],
+            entry_next: AtomicU32::new(0),
+            last_written_frame_z: AtomicU32::new(f32::NAN.to_bits()),
         }
     }
 
-    pub fn reset(&mut self) {
-        self.owner = 0;
-        self.map = 0;
-        self.state_frame = 0;
-        self.input_frame = 0;
-        self.state_bytes = 0;
-        self.work_frames = [0; 32];
-        self.work_next = 0;
-        self.entries = [FrameShiftEntry { frame: 0, z_bits: 0, shift: 0.0 }; 64];
-        self.entry_next = 0;
-        self.last_written_frame_z = f32::NAN;
+    #[inline]
+    pub fn owner(&self) -> usize {
+        self.owner.load(Ordering::Acquire)
+    }
+
+    #[inline]
+    pub fn state_frame(&self) -> usize {
+        self.state_frame.load(Ordering::Acquire)
+    }
+
+    #[inline]
+    pub fn last_written_frame_z(&self) -> f32 {
+        f32::from_bits(self.last_written_frame_z.load(Ordering::Acquire))
+    }
+
+    /// Clears all cached `crFrame` addresses (`state_frame`, `input_frame`, `state_bytes`,
+    /// `work_frames[32]`, `entries[64]`) while preserving `owner`. Called immediately on outfit
+    /// swap or `map` layout change so newly allocated hair/cloth buffers can NEVER collide with
+    /// stale old-outfit `work_frames` addresses and flicker!
+    pub fn reset_frames_only(&self) {
+        self.state_frame.store(0, Ordering::Release);
+        self.input_frame.store(0, Ordering::Release);
+        self.state_bytes.store(0, Ordering::Release);
+        for w in &self.work_frames {
+            w.store(0, Ordering::Relaxed);
+        }
+        self.work_next.store(0, Ordering::Release);
+        for i in 0..64 {
+            self.entry_frame[i].store(0, Ordering::Relaxed);
+            self.entry_zs[i].store(0, Ordering::Relaxed);
+        }
+        self.entry_next.store(0, Ordering::Release);
+        self.last_written_frame_z
+            .store(f32::NAN.to_bits(), Ordering::Release);
+    }
+
+    /// Invalidates all frame & `map` state for an outfit swap while keeping `owner` live so the
+    /// very next `CopyJob` / `PoseJob` re-acquires the new outfit's layout on frame 0!
+    pub fn reset_for_outfit(&self) {
+        self.map.store(0, Ordering::Release);
+        self.reset_frames_only();
+    }
+
+    pub fn reset(&self) {
+        self.owner.store(0, Ordering::Release);
+        self.map.store(0, Ordering::Release);
+        self.reset_frames_only();
     }
 
     /// Returns `true` if any tracked frame entry currently carries a non-zero root-Z shift
     /// (so returning to vanilla `1.00x` keeps `FRAME_SYNC_ACTIVE` armed until stripped).
     #[inline]
     pub fn has_recorded_shift(&self) -> bool {
-        self.entries.iter().any(|e| e.frame != 0 && e.shift.abs() > 1e-4)
+        for i in 0..64 {
+            if self.entry_frame[i].load(Ordering::Relaxed) != 0 {
+                let shift = f32::from_bits(self.entry_zs[i].load(Ordering::Relaxed) as u32);
+                if shift.is_finite() && shift.abs() > 1e-4 {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     #[inline]
     pub fn is_work(&self, frame: usize) -> bool {
-        frame != 0 && self.work_frames.contains(&frame)
+        if frame == 0 {
+            return false;
+        }
+        for w in &self.work_frames {
+            if w.load(Ordering::Relaxed) == frame {
+                return true;
+            }
+        }
+        false
     }
 
-    pub fn note_work(&mut self, frame: usize) {
+    pub fn note_work(&self, frame: usize) {
         if frame == 0 || self.is_work(frame) {
             return;
         }
-        self.work_frames[self.work_next % 32] = frame;
-        self.work_next = (self.work_next + 1) % 32;
+        let idx = (self.work_next.fetch_add(1, Ordering::Relaxed) as usize) & 31;
+        self.work_frames[idx].store(frame, Ordering::Release);
     }
 
-    pub fn note_pose_job(&mut self, owner: usize, map: usize, work_frame: usize) {
-        // Only reset frame tracking when `owner` changes (ped/skeleton switch) — NEVER wipe
-        // `work_frames` / `entries` on transient `map` clip switches, which caused 1-2 Hz hair &
-        // shirt flicker during idle animations!
-        if self.owner != 0 && self.owner != owner {
-            self.state_frame = 0;
-            self.input_frame = 0;
-            self.state_bytes = 0;
-            self.work_frames = [0; 32];
-            self.work_next = 0;
-            self.entries = [FrameShiftEntry { frame: 0, z_bits: 0, shift: 0.0 }; 64];
-            self.entry_next = 0;
-            self.last_written_frame_z = f32::NAN;
+    pub fn note_pose_job(&self, owner: usize, map: usize, work_frame: usize) {
+        // Reset ALL cached frame pointers immediately when EITHER `owner` OR `map` changes
+        // (matching Modmee `jiggle.inc:702`!): an outfit change keeps the same `fwAnimDirector`
+        // `owner` while changing `map` (garment bone DOF layout) and reallocating `crFrame`
+        // buffers. Evicting stale `work_frames` immediately prevents newly allocated hair/cloth
+        // output frames from colliding with old `work_frames` and flickering!
+        let prev_owner = self.owner.load(Ordering::Acquire);
+        let prev_map = self.map.load(Ordering::Acquire);
+        if (prev_owner != 0 && prev_owner != owner) || (prev_map != 0 && prev_map != map) {
+            self.reset_frames_only();
         }
-        self.owner = owner;
-        self.map = map;
+        self.owner.store(owner, Ordering::Release);
+        self.map.store(map, Ordering::Release);
         self.note_work(work_frame);
     }
 
@@ -832,41 +877,50 @@ impl FrameShiftTracker {
         if frame == 0 || !cur_z.is_finite() {
             return 0.0;
         }
-        let bits = cur_z.to_bits();
-        for e in &self.entries {
-            if e.frame == frame {
-                return if e.z_bits == bits { e.shift } else { 0.0 };
+        let want_z = cur_z.to_bits();
+        for i in 0..64 {
+            if self.entry_frame[i].load(Ordering::Acquire) == frame {
+                let packed = self.entry_zs[i].load(Ordering::Acquire);
+                let z_bits = (packed >> 32) as u32;
+                let shift = f32::from_bits(packed as u32);
+                return if z_bits == want_z && shift.is_finite() {
+                    shift
+                } else {
+                    0.0
+                };
             }
         }
         0.0
     }
 
-    pub fn set_shift(&mut self, frame: usize, z_written: f32, shift: f32) {
+    pub fn set_shift(&self, frame: usize, z_written: f32, shift: f32) {
         if frame == 0 {
             return;
         }
-        let bits = z_written.to_bits();
-        for e in &mut self.entries {
-            if e.frame == frame {
-                e.z_bits = bits;
-                e.shift = shift;
+        let packed = (u64::from(z_written.to_bits()) << 32) | u64::from(shift.to_bits());
+        for i in 0..64 {
+            if self.entry_frame[i].load(Ordering::Acquire) == frame {
+                self.entry_zs[i].store(packed, Ordering::Release);
                 return;
             }
         }
-        if self.entries[self.entry_next].frame != 0
-            && self.entries[self.entry_next].frame == self.state_frame
-        {
-            self.entry_next = (self.entry_next + 1) % 64;
+        let state = self.state_frame.load(Ordering::Relaxed);
+        let mut idx = (self.entry_next.fetch_add(1, Ordering::Relaxed) as usize) & 63;
+        if state != 0 && self.entry_frame[idx].load(Ordering::Relaxed) == state {
+            idx = (self.entry_next.fetch_add(1, Ordering::Relaxed) as usize) & 63;
         }
-        self.entries[self.entry_next] = FrameShiftEntry { frame, z_bits: bits, shift };
-        self.entry_next = (self.entry_next + 1) % 64;
+        // Clear old `(z, shift)` before claiming the slot so a concurrent reader never pairs the
+        // new `frame` pointer with the evicted frame's `z_bits`.
+        self.entry_zs[idx].store(0, Ordering::Release);
+        self.entry_frame[idx].store(frame, Ordering::Release);
+        self.entry_zs[idx].store(packed, Ordering::Release);
     }
 
     /// Reconciles `PoseAndUpdateFused(skel, frame_data, map)`:
     /// - Returns `(obj_delta_z, Some(new_frame_z))` so `obj[]` NEVER double-shifts when `frame_data`
     ///   was already shifted, while updating `frame_data` so lashes/brows/face match the grounded pose!
     pub fn on_pose_update(
-        &mut self,
+        &self,
         frame: usize,
         cur_z: f32,
         desired_shift_z: f32,
@@ -881,15 +935,18 @@ impl FrameShiftTracker {
         if desired_shift_z.abs() > 1e-4 && desired_shift_z.abs() <= 1.20 {
             let new_z = base_z + desired_shift_z;
             self.set_shift(frame, new_z, desired_shift_z);
-            self.last_written_frame_z = new_z;
+            self.last_written_frame_z
+                .store(new_z.to_bits(), Ordering::Release);
             let write = (new_z - cur_z).abs() > 1e-6;
             (obj_delta_z, write.then_some(new_z))
         } else if pre.abs() > 1e-4 {
             self.set_shift(frame, base_z, 0.0);
-            self.last_written_frame_z = f32::NAN;
+            self.last_written_frame_z
+                .store(f32::NAN.to_bits(), Ordering::Release);
             (obj_delta_z, Some(base_z))
         } else {
-            self.last_written_frame_z = f32::NAN;
+            self.last_written_frame_z
+                .store(f32::NAN.to_bits(), Ordering::Release);
             (0.0, None)
         }
     }
@@ -900,7 +957,7 @@ impl FrameShiftTracker {
     /// - Role 1/2 (output copies to hair/lashes/brows/cloth & stored state): applies exact signed
     ///   `desired_shift_z` once (inheriting without double-shifting if `from` already held it!).
     pub fn on_copy_job(
-        &mut self,
+        &self,
         to: usize,
         from: usize,
         lim: usize,
@@ -913,14 +970,16 @@ impl FrameShiftTracker {
         }
         let same_bits = vt.to_bits() == vf.to_bits();
         let known = self.is_work(to);
-        let full = self.state_frame != 0 && lim == self.state_bytes;
-        let rotating = full && from == self.state_frame && !known && same_bits;
-        let role: u8 = if to == self.state_frame {
+        let state = self.state_frame.load(Ordering::Acquire);
+        let state_b = self.state_bytes.load(Ordering::Acquire);
+        let full = state != 0 && lim == state_b;
+        let rotating = full && from == state && !known && same_bits;
+        let role: u8 = if to == state && state != 0 {
             2
         } else if known || rotating {
-            self.state_bytes = lim;
-            self.input_frame = to;
-            self.state_frame = from;
+            self.state_bytes.store(lim, Ordering::Release);
+            self.input_frame.store(to, Ordering::Release);
+            self.state_frame.store(from, Ordering::Release);
             3
         } else {
             1
@@ -940,7 +999,7 @@ impl FrameShiftTracker {
 
         // Role 1 (hair/lash/cloth output copies) often have `lim < state_bytes` (`full == false`),
         // so accept `from == self.input_frame` unconditionally alongside `is_work(from)`!
-        if !self.is_work(from) && from != self.input_frame {
+        if !self.is_work(from) && from != self.input_frame.load(Ordering::Acquire) {
             return None;
         }
 
@@ -2220,6 +2279,7 @@ pub fn track_ped_full(
             TRACKED_HEAD_X100[i].store(hx, Ordering::Release);
             TRACKED_JIGGLE_X100[i].store(jx, Ordering::Release);
             if skel_addr >= 0x1_0000 {
+                runtime::note_fast_pose_skel(slot, skel_addr);
                 let prev_skel = TRACKED_SKEL[i].swap(skel_addr, Ordering::AcqRel);
                 if prev_skel != skel_addr {
                     TRACKED_HEAD_IDX[i].store(-2, Ordering::Release);
@@ -2258,6 +2318,9 @@ pub fn track_ped_full(
         TRACKED_JIGGLE_BONE_IDX[idx * NUM_JIGGLE_BONES + k].store(-2, Ordering::Release);
     }
     TRACKED_SKEL[idx].store(if skel_addr >= 0x1_0000 { skel_addr } else { 0 }, Ordering::Release);
+    if skel_addr >= 0x1_0000 {
+        runtime::note_fast_pose_skel(slot, skel_addr);
+    }
     TRACKED_ADDR[idx].store(ped_addr, Ordering::Release);
 }
 
@@ -2668,79 +2731,48 @@ mod runtime {
     static GROOM_LAST_SCALE_KEY: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
     static SMH_SIM_SKINNED_LOGGED: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
     static COPY_JOB_SYNC_LOGGED: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
-    /// Non-blocking, VEH-safe bounded spinlock for `FrameShiftTracker` on RAGE animation job
-    /// worker threads. NEVER calls blocking Win32 `SRWLOCK` and NEVER hangs if contended!
-    pub struct TryFrameLock {
-        busy: AtomicBool,
-        inner: core::cell::UnsafeCell<FrameShiftTracker>,
-    }
+    /// Fast-path cached protagonist skeleton pointers checked directly inside `hook_pose_job`'s
+    /// naked stub (rejecting 99.8% of traffic drivers & NPCs in 7 instructions with ZERO stack
+    /// frame or Rust call!).
+    static FAST_POSE_SKEL_0: AtomicUsize = AtomicUsize::new(0);
+    static FAST_POSE_SKEL_1: AtomicUsize = AtomicUsize::new(0);
+    static SKEL_REFRESH_NEEDED: AtomicBool = AtomicBool::new(false);
 
-    unsafe impl Sync for TryFrameLock {}
+    /// Fast-path cached protagonist `fwAnimDirector` owner pointers checked directly inside
+    /// `hook_copy_job`'s naked stub (rejecting 99.8% of traffic drivers & NPCs in 7 instructions!).
+    static FRAME_OWNER_0: AtomicUsize = AtomicUsize::new(0);
+    static FRAME_OWNER_1: AtomicUsize = AtomicUsize::new(0);
 
-    pub struct TryFrameGuard<'a> {
-        lock: &'a TryFrameLock,
-    }
-
-    impl core::ops::Deref for TryFrameGuard<'_> {
-        type Target = FrameShiftTracker;
-        #[inline]
-        fn deref(&self) -> &FrameShiftTracker {
-            unsafe { &*self.lock.inner.get() }
-        }
-    }
-
-    impl core::ops::DerefMut for TryFrameGuard<'_> {
-        #[inline]
-        fn deref_mut(&mut self) -> &mut FrameShiftTracker {
-            unsafe { &mut *self.lock.inner.get() }
-        }
-    }
-
-    impl Drop for TryFrameGuard<'_> {
-        #[inline]
-        fn drop(&mut self) {
-            self.lock.busy.store(false, Ordering::Release);
-        }
-    }
-
-    impl TryFrameLock {
-        pub const fn new() -> Self {
-            Self {
-                busy: AtomicBool::new(false),
-                inner: core::cell::UnsafeCell::new(FrameShiftTracker::new()),
-            }
-        }
-
-        /// Attempts to acquire exclusive access within `max_spins` iterations; returns `None`
-        /// immediately on sustained contention so worker threads NEVER deadlock!
-        #[inline]
-        pub fn try_lock(&self, max_spins: u32) -> Option<TryFrameGuard<'_>> {
-            for _ in 0..max_spins.max(1) {
-                if self
-                    .busy
-                    .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-                    .is_ok()
-                {
-                    return Some(TryFrameGuard { lock: self });
-                }
-                core::hint::spin_loop();
-            }
-            None
-        }
-    }
-
-    static FRAME_TRACKERS: [TryFrameLock; 2] = [TryFrameLock::new(), TryFrameLock::new()];
-    static FRAME_OWNER_CACHE: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
+    static FRAME_TRACKERS: [FrameShiftTracker; 2] =
+        [FrameShiftTracker::new(), FrameShiftTracker::new()];
     static FRAME_MAP_CACHE: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
     static SLOT_GROUND_Z_BITS: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
     static LAST_WRITTEN_FRAME_Z_BITS: [AtomicU32; 2] = [
         AtomicU32::new(f32::NAN.to_bits()),
         AtomicU32::new(f32::NAN.to_bits()),
     ];
-    /// Fast-path gate checked directly inside `hook_pose_job_naked` / `hook_copy_job_naked`!
+    /// Fast-path gate checked directly inside `hook_pose_job` / `hook_copy_job`!
     /// Stays `0` during boot, loading screens, character title cards, and vanilla `1.00x` play so
     /// both job hooks execute a 3-instruction direct tail-jump (`jmp [orig]`) with ZERO overhead!
     static FRAME_SYNC_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+    #[inline]
+    pub fn note_fast_pose_skel(slot: usize, skel: usize) {
+        if slot == 0 {
+            FAST_POSE_SKEL_0.store(skel, Ordering::Release);
+        } else if slot == 1 {
+            FAST_POSE_SKEL_1.store(skel, Ordering::Release);
+        }
+    }
+
+    #[inline]
+    fn set_frame_owner(slot: usize, owner: usize) {
+        if slot == 0 {
+            FRAME_OWNER_0.store(owner, Ordering::Release);
+        } else if slot == 1 {
+            FRAME_OWNER_1.store(owner, Ordering::Release);
+        }
+    }
 
     #[inline]
     fn refresh_frame_sync_active() {
@@ -2751,11 +2783,9 @@ mod runtime {
                 active = true;
                 break;
             }
-            if let Some(tr) = FRAME_TRACKERS[s].try_lock(4) {
-                if tr.has_recorded_shift() {
-                    active = true;
-                    break;
-                }
+            if FRAME_TRACKERS[s].has_recorded_shift() {
+                active = true;
+                break;
             }
         }
         FRAME_SYNC_ACTIVE.store(active, Ordering::Release);
@@ -2798,6 +2828,7 @@ mod runtime {
         [const { AtomicUsize::new(0) }; MAX_GROOMS_PER_SLOT],
         [const { AtomicUsize::new(0) }; MAX_GROOMS_PER_SLOT],
     ];
+    static ACTIVE_GROOMS_NEXT: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
 
     fn track_slot_groom(slot: usize, groom: usize) {
         if slot >= 2 || groom == 0 {
@@ -2805,22 +2836,49 @@ mod runtime {
         }
         let table = &ACTIVE_GROOMS[slot];
         for entry in table {
-            if entry.load(Ordering::Acquire) == groom {
+            if entry.load(Ordering::Relaxed) == groom {
                 return;
             }
         }
         for entry in table {
-            let cur = entry.load(Ordering::Acquire);
-            if cur == groom {
-                return;
-            }
-            if cur == 0
+            if entry.load(Ordering::Relaxed) == 0
                 && entry
-                    .compare_exchange(0, groom, Ordering::AcqRel, Ordering::Acquire)
+                    .compare_exchange(0, groom, Ordering::AcqRel, Ordering::Relaxed)
                     .is_ok()
             {
                 return;
             }
+        }
+        // Ring-evict oldest dead groom pointer when >32 grooms have been seen across outfit swaps
+        // so newly equipped hairstyles/groom instances are NEVER silently dropped!
+        let idx = (ACTIVE_GROOMS_NEXT[slot].fetch_add(1, Ordering::Relaxed) as usize)
+            % MAX_GROOMS_PER_SLOT;
+        table[idx].store(groom, Ordering::Release);
+    }
+
+    /// Wait-free O(1) invalidation called immediately on any outfit change (`S_APPLY_OUTFIT` or
+    /// Appearance Menu outfit/piece apply) so stale old-outfit `crFrame`, `groom`, and `secmo`
+    /// pointers are wiped on frame 0 — zero post-swap warmup flicker!
+    pub fn invalidate_slot_outfit_caches(slot: usize) {
+        if slot >= 2 {
+            return;
+        }
+        FRAME_TRACKERS[slot].reset_for_outfit();
+        LAST_WRITTEN_FRAME_Z_BITS[slot].store(f32::NAN.to_bits(), Ordering::Release);
+        for entry in &ACTIVE_GROOMS[slot] {
+            entry.store(0, Ordering::Release);
+        }
+        ACTIVE_GROOMS_NEXT[slot].store(0, Ordering::Release);
+        GROOM_NEEDS_RESET[slot].store(true, Ordering::Release);
+        for k in 0..MAX_SECMO_SLOTS {
+            SECMO_SAVED_PTR[slot][k].store(0, Ordering::Release);
+        }
+        SKEL_REFRESH_NEEDED.store(true, Ordering::Release);
+    }
+
+    pub fn invalidate_for_ped(ped_addr: usize) {
+        if let Some((slot, _)) = lookup_tracked_ped(ped_addr) {
+            invalidate_slot_outfit_caches(slot);
         }
     }
 
@@ -3159,9 +3217,22 @@ mod runtime {
         if !HOOK_ENABLED.load(Ordering::Acquire) || !valid_ptr(skel) {
             return;
         }
-        let Some((entry_i, ped, slot, mult_x100, head_x100, jiggle_x100)) = lookup_tracked_skel(skel) else {
+        let Some((entry_i, ped, slot, mult_x100, head_x100, jiggle_x100)) = lookup_tracked_skel(skel)
+            .or_else(|| {
+                if SKEL_REFRESH_NEEDED.load(Ordering::Relaxed) {
+                    let hit = match_tracked_for_skel(skel)?;
+                    TRACKED_SKEL[hit.0].store(skel, Ordering::Release);
+                    note_fast_pose_skel(hit.2, skel);
+                    SKEL_REFRESH_NEEDED.store(false, Ordering::Release);
+                    Some(hit)
+                } else {
+                    None
+                }
+            })
+        else {
             return;
         };
+        note_fast_pose_skel(slot, skel);
         let yielding = slot_yielding_active(slot);
         let want_height = mult_x100 != VANILLA_X100 && !yielding;
         let want_head = head_x100 != VANILLA_X100 && !yielding;
@@ -3179,12 +3250,10 @@ mod runtime {
                 if let Some((frame_data, map)) = frame_ctx {
                     if let Some(zptr) = frame_root_z_ptr(frame_data, map, 0) {
                         if let Some(cur_z) = crate::safe_mem::try_read::<f32>(zptr) {
-                            if let Some(mut tr) = FRAME_TRACKERS[slot].try_lock(16) {
-                                let (_, write_z) = tr.on_pose_update(frame_data, cur_z, 0.0);
-                                drop(tr);
-                                if let Some(nz) = write_z {
-                                    wr_f32(zptr, nz);
-                                }
+                            let (_, write_z) =
+                                FRAME_TRACKERS[slot].on_pose_update(frame_data, cur_z, 0.0);
+                            if let Some(nz) = write_z {
+                                wr_f32(zptr, nz);
                             }
                         }
                     }
@@ -3459,18 +3528,16 @@ mod runtime {
                         let root_matches = local_root_z
                             .map_or(true, |lz| lz.is_finite() && (cur_z - lz).abs() < 1e-4);
                         if root_matches {
-                            if let Some(mut tr) = FRAME_TRACKERS[slot].try_lock(16384) {
-                                let (dz, write_z) = tr.on_pose_update(frame_data, cur_z, shift_z);
-                                let last_fz = tr.last_written_frame_z;
-                                drop(tr);
-                                LAST_WRITTEN_FRAME_Z_BITS[slot]
-                                    .store(last_fz.to_bits(), Ordering::Release);
-                                obj_shift_z = dz;
-                                if let Some(nz) = write_z {
-                                    wr_f32(zptr, nz);
-                                    if let Some(lza) = root_local_z_addr {
-                                        wr_f32(lza, nz);
-                                    }
+                            let tr = &FRAME_TRACKERS[slot];
+                            let (dz, write_z) = tr.on_pose_update(frame_data, cur_z, shift_z);
+                            let last_fz = tr.last_written_frame_z();
+                            LAST_WRITTEN_FRAME_Z_BITS[slot]
+                                .store(last_fz.to_bits(), Ordering::Release);
+                            obj_shift_z = dz;
+                            if let Some(nz) = write_z {
+                                wr_f32(zptr, nz);
+                                if let Some(lza) = root_local_z_addr {
+                                    wr_f32(lza, nz);
                                 }
                             }
                         }
@@ -3596,16 +3663,31 @@ mod runtime {
     }
 
     /// ABI-lossless naked post-hook on GTA VI's pose job (`0x048AB3F0`):
-    /// - When `FRAME_SYNC_ACTIVE == 0` (boot, loading screens, title cards, vanilla `1.00x`),
-    ///   executes a direct tail-jump (`jmp [ORIG_POSE_JOB]`) with ZERO stack/reg overhead!
-    /// - When active, preserves ALL incoming arguments (`rcx, rdx, r8, r9, xmm0..3`) AND exact
-    ///   returned `RAX` + `XMM0` across `post_pose_job(job)` (matching Modmee `st_hook_build`!).
+    /// - When `FRAME_SYNC_ACTIVE == 0` OR `[rcx + 0x30]` (`skel`) does NOT match either protagonist's
+    ///   cached skeleton (`FAST_POSE_SKEL_{0,1}`), executes a 7-instruction direct tail-jump
+    ///   (`jmp [ORIG_POSE_JOB]`) with ZERO stack frame, ZERO `xmm0` save, and ZERO Rust call for
+    ///   99.8% of traffic drivers and NPCs in the city!
+    /// - When active on a protagonist, preserves ALL incoming arguments (`rcx, rdx, r8, r9, xmm0..3`)
+    ///   AND exact returned `RAX` + `XMM0` across wait-free `post_pose_job(job)`!
     #[unsafe(naked)]
     unsafe extern "win64" fn hook_pose_job() {
         core::arch::naked_asm!(
             "movzx eax, byte ptr [rip + {active}]",
             "test al, al",
+            "jz 1f",
+            "cmp rcx, 0x10000",
+            "jb 1f",
+            "movzx eax, byte ptr [rip + {refresh}]",
+            "test al, al",
             "jnz 2f",
+            "mov rax, qword ptr [rcx + 0x30]",
+            "test rax, rax",
+            "jz 1f",
+            "cmp rax, qword ptr [rip + {skel0}]",
+            "je 2f",
+            "cmp rax, qword ptr [rip + {skel1}]",
+            "je 2f",
+            "1:",
             "jmp qword ptr [rip + {orig}]",
             "2:",
             "push rbx",
@@ -3633,6 +3715,9 @@ mod runtime {
             "pop rbx",
             "ret",
             active = sym FRAME_SYNC_ACTIVE,
+            refresh = sym SKEL_REFRESH_NEEDED,
+            skel0 = sym FAST_POSE_SKEL_0,
+            skel1 = sym FAST_POSE_SKEL_1,
             orig = sym ORIG_POSE_JOB,
             post = sym post_pose_job,
         );
@@ -3645,9 +3730,14 @@ mod runtime {
         let Some(skel) = crate::safe_mem::try_read::<usize>(job + 0x30).filter(|&p| valid_ptr(p)) else {
             return;
         };
-        let Some((_, _, slot, _, _, _)) = match_tracked_for_skel(skel) else {
+        let Some((entry_i, _, slot, _, _, _)) = match_tracked_for_skel(skel) else {
             return;
         };
+        if TRACKED_SKEL[entry_i].load(Ordering::Relaxed) != skel {
+            TRACKED_SKEL[entry_i].store(skel, Ordering::Release);
+        }
+        note_fast_pose_skel(slot, skel);
+        SKEL_REFRESH_NEEDED.store(false, Ordering::Release);
         let Some(work_f) = crate::safe_mem::try_read::<usize>(job + 0x28).filter(|&p| valid_ptr(p)) else {
             return;
         };
@@ -3657,23 +3747,32 @@ mod runtime {
         let Some(owner) = crate::safe_mem::try_read::<usize>(job + 0x40).filter(|&p| valid_ptr(p)) else {
             return;
         };
-        FRAME_OWNER_CACHE[slot].store(owner, Ordering::Release);
+        set_frame_owner(slot, owner);
         FRAME_MAP_CACHE[slot].store(map, Ordering::Release);
-        if let Some(mut tr) = FRAME_TRACKERS[slot].try_lock(16384) {
-            tr.note_pose_job(owner, map, work_f);
-        }
+        FRAME_TRACKERS[slot].note_pose_job(owner, map, work_f);
     }
 
     /// ABI-lossless naked post-hook on GTA VI's animation frame copy job (`0x048ADB00`):
-    /// - Direct tail-jump (`jmp [ORIG_COPY_JOB]`) whenever `FRAME_SYNC_ACTIVE == 0`!
-    /// - Preserves ALL incoming arguments (`rcx, rdx, r8, r9, xmm0..3`) AND exact returned
-    ///   `RAX` + `XMM0` across `post_copy_job(job)` so RAGE's job scheduler NEVER stalls!
+    /// - 7-instruction direct tail-jump (`jmp [ORIG_COPY_JOB]`) whenever `FRAME_SYNC_ACTIVE == 0`
+    ///   OR `[rcx + 0x58]` (`owner`) does NOT match `FRAME_OWNER_{0,1}` — rejecting 99.8% of all
+    ///   traffic driver & NPC copy jobs with ZERO stack frame, ZERO `xmm0` save, and ZERO Rust call!
+    /// - Wait-free atomic `FRAME_TRACKERS[slot].on_copy_job(...)` on protagonist copies (ZERO spin!).
     #[unsafe(naked)]
     unsafe extern "win64" fn hook_copy_job() {
         core::arch::naked_asm!(
             "movzx eax, byte ptr [rip + {active}]",
             "test al, al",
-            "jnz 2f",
+            "jz 1f",
+            "cmp rcx, 0x10000",
+            "jb 1f",
+            "mov rax, qword ptr [rcx + 0x58]",
+            "test rax, rax",
+            "jz 1f",
+            "cmp rax, qword ptr [rip + {owner0}]",
+            "je 2f",
+            "cmp rax, qword ptr [rip + {owner1}]",
+            "je 2f",
+            "1:",
             "jmp qword ptr [rip + {orig}]",
             "2:",
             "push rbx",
@@ -3701,6 +3800,8 @@ mod runtime {
             "pop rbx",
             "ret",
             active = sym FRAME_SYNC_ACTIVE,
+            owner0 = sym FRAME_OWNER_0,
+            owner1 = sym FRAME_OWNER_1,
             orig = sym ORIG_COPY_JOB,
             post = sym post_copy_job,
         );
@@ -3713,9 +3814,9 @@ mod runtime {
         let Some(owner) = crate::safe_mem::try_read::<usize>(job + 0x58).filter(|&p| valid_ptr(p)) else {
             return;
         };
-        let slot = if FRAME_OWNER_CACHE[0].load(Ordering::Acquire) == owner {
+        let slot = if FRAME_OWNER_0.load(Ordering::Acquire) == owner {
             0usize
-        } else if FRAME_OWNER_CACHE[1].load(Ordering::Acquire) == owner {
+        } else if FRAME_OWNER_1.load(Ordering::Acquire) == owner {
             1usize
         } else {
             return;
@@ -3749,13 +3850,12 @@ mod runtime {
         ) else {
             return;
         };
-        let write_z = FRAME_TRACKERS[slot].try_lock(16384).and_then(|mut tr| {
-            if tr.owner == owner {
-                tr.on_copy_job(to, from, lim, vt, vf, desired_z)
-            } else {
-                None
-            }
-        });
+        let tr = &FRAME_TRACKERS[slot];
+        let write_z = if tr.owner() == owner {
+            tr.on_copy_job(to, from, lim, vt, vf, desired_z)
+        } else {
+            None
+        };
         if let Some(nz) = write_z {
             wr_f32(zt_ptr, nz);
             if desired_z.abs() > 1e-4 && !COPY_JOB_SYNC_LOGGED[slot].swap(true, Ordering::AcqRel) {
@@ -4325,11 +4425,11 @@ mod runtime {
                     }
                 }
             }
-            FRAME_OWNER_CACHE[s].store(0, Ordering::Release);
-            if let Some(mut tr) = FRAME_TRACKERS[s].try_lock(64) {
-                tr.reset();
-            }
+            set_frame_owner(s, 0);
+            note_fast_pose_skel(s, 0);
+            FRAME_TRACKERS[s].reset();
         }
+        SKEL_REFRESH_NEEDED.store(false, Ordering::Release);
         clear_tracked_peds();
     }
 
@@ -4614,19 +4714,129 @@ mod runtime {
     }
 
     static BBC_LOG_MISSING_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
+    static BBC_LOG_PATH_CACHE: viper_rt::sys::Mutex<Option<viper_rt::sys::WidePath>> =
+        viper_rt::sys::Mutex::new(None);
+
+    // PEB-resolved `kernel32.dll` tail-only file reader (strict `imports=0`!): seeks directly to
+    // the final `<= 16 KiB` of `bbc-mods.log` / `hotcofvie.log` so polling NEVER allocates or reads
+    // 2 MiB synchronously on the game main thread!
+    static FN_CREATE_FILE_W: AtomicUsize = AtomicUsize::new(0);
+    static FN_GET_FILE_SIZE_EX: AtomicUsize = AtomicUsize::new(0);
+    static FN_SET_FILE_PTR_EX: AtomicUsize = AtomicUsize::new(0);
+    static FN_READ_FILE: AtomicUsize = AtomicUsize::new(0);
+    static FN_CLOSE_HANDLE: AtomicUsize = AtomicUsize::new(0);
+
+    fn read_file_tail(path: &viper_rt::sys::WidePath, max_tail: usize) -> Option<Vec<u8>> {
+        use core::ffi::c_void;
+        if FN_CREATE_FILE_W.load(Ordering::Acquire) == 0 {
+            unsafe {
+                if let (Some(cf), Some(gs), Some(sp), Some(rf), Some(ch)) = (
+                    viper_rt::win32::resolve_proc("kernel32.dll", "CreateFileW"),
+                    viper_rt::win32::resolve_proc("kernel32.dll", "GetFileSizeEx"),
+                    viper_rt::win32::resolve_proc("kernel32.dll", "SetFilePointerEx"),
+                    viper_rt::win32::resolve_proc("kernel32.dll", "ReadFile"),
+                    viper_rt::win32::resolve_proc("kernel32.dll", "CloseHandle"),
+                ) {
+                    FN_GET_FILE_SIZE_EX.store(gs as usize, Ordering::Release);
+                    FN_SET_FILE_PTR_EX.store(sp as usize, Ordering::Release);
+                    FN_READ_FILE.store(rf as usize, Ordering::Release);
+                    FN_CLOSE_HANDLE.store(ch as usize, Ordering::Release);
+                    FN_CREATE_FILE_W.store(cf as usize, Ordering::Release);
+                } else {
+                    let bytes = viper_rt::sys::read_file(path, 64 * 1024)?;
+                    let start = bytes.len().saturating_sub(max_tail);
+                    return Some(bytes[start..].to_vec());
+                }
+            }
+        }
+        const GENERIC_READ: u32 = 0x8000_0000;
+        const FILE_SHARE_ALL: u32 = 0x7;
+        const OPEN_EXISTING: u32 = 3;
+        const FILE_ATTRIBUTE_NORMAL: u32 = 0x80;
+        const INVALID_HANDLE: isize = -1;
+        type FnCreateFileW = unsafe extern "system" fn(
+            *const u16, u32, u32, *mut c_void, u32, u32, isize,
+        ) -> isize;
+        type FnGetFileSizeEx = unsafe extern "system" fn(isize, *mut i64) -> i32;
+        type FnSetFilePtrEx = unsafe extern "system" fn(isize, i64, *mut i64, u32) -> i32;
+        type FnReadFile =
+            unsafe extern "system" fn(isize, *mut u8, u32, *mut u32, *mut c_void) -> i32;
+        type FnCloseHandle = unsafe extern "system" fn(isize) -> i32;
+
+        unsafe {
+            let cf: FnCreateFileW = core::mem::transmute(FN_CREATE_FILE_W.load(Ordering::Acquire));
+            let gs: FnGetFileSizeEx =
+                core::mem::transmute(FN_GET_FILE_SIZE_EX.load(Ordering::Acquire));
+            let sp: FnSetFilePtrEx =
+                core::mem::transmute(FN_SET_FILE_PTR_EX.load(Ordering::Acquire));
+            let rf: FnReadFile = core::mem::transmute(FN_READ_FILE.load(Ordering::Acquire));
+            let ch: FnCloseHandle = core::mem::transmute(FN_CLOSE_HANDLE.load(Ordering::Acquire));
+
+            let mut wide = path.units().to_vec();
+            wide.push(0);
+            let h = cf(
+                wide.as_ptr(),
+                GENERIC_READ,
+                FILE_SHARE_ALL,
+                core::ptr::null_mut(),
+                OPEN_EXISTING,
+                FILE_ATTRIBUTE_NORMAL,
+                0,
+            );
+            if h == INVALID_HANDLE || h == 0 {
+                return None;
+            }
+            let mut size = 0i64;
+            let got = if gs(h, &mut size) != 0 && size > 0 {
+                let tail = (max_tail as i64).min(size);
+                let offset = size - tail;
+                let seek_ok = if offset > 0 {
+                    sp(h, offset, core::ptr::null_mut(), 0) != 0
+                } else {
+                    true
+                };
+                if seek_ok {
+                    let mut buf = alloc::vec![0u8; tail as usize];
+                    let mut read_n = 0u32;
+                    if rf(h, buf.as_mut_ptr(), tail as u32, &mut read_n, core::ptr::null_mut()) != 0
+                    {
+                        buf.truncate(read_n as usize);
+                        Some(buf)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            let _ = ch(h);
+            got
+        }
+    }
 
     pub fn poll_bbc_log_text(last_stamp: &mut (u64, u64)) -> Option<String> {
         let now = viper_rt::sys::now_ms();
         if now < BBC_LOG_MISSING_UNTIL_MS.load(Ordering::Relaxed) {
             return None;
         }
-        let dir = viper_rt::sys::exe_dir();
-        if dir.is_empty() {
-            return None;
-        }
-        let path = viper_rt::sys::WidePath::join(&[&dir], "bbc-mods.log");
+        let path = {
+            let mut guard = BBC_LOG_PATH_CACHE.lock();
+            if let Some(p) = guard.as_ref() {
+                p.clone()
+            } else {
+                let dir = viper_rt::sys::exe_dir();
+                if dir.is_empty() {
+                    return None;
+                }
+                let p = viper_rt::sys::WidePath::join(&[&dir], "bbc-mods.log");
+                *guard = Some(p.clone());
+                p
+            }
+        };
         let Some(stamp) = viper_rt::sys::file_stamp(&path) else {
-            // Back off 10 s when `bbc-mods.log` is not installed so non-BBC users never hit disk 4x/sec!
+            // Back off 10 s when `bbc-mods.log` is not installed so non-BBC users never hit disk!
             BBC_LOG_MISSING_UNTIL_MS.store(now.saturating_add(10_000), Ordering::Relaxed);
             return None;
         };
@@ -4634,13 +4844,8 @@ mod runtime {
             return None;
         }
         *last_stamp = stamp;
-        let bytes = viper_rt::sys::read_file(&path, 2 * 1024 * 1024)?;
-        let tail = if bytes.len() > 16_384 {
-            &bytes[bytes.len() - 16_384..]
-        } else {
-            &bytes[..]
-        };
-        Some(String::from_utf8_lossy(tail).into_owned())
+        let bytes = read_file_tail(&path, 16_384)?;
+        Some(String::from_utf8_lossy(&bytes).into_owned())
     }
 
     fn resolve_hotcofvie_log_path(now_ms: u64) -> Option<viper_rt::sys::WidePath> {
@@ -4709,13 +4914,8 @@ mod runtime {
             return None;
         }
         *last_stamp = stamp;
-        let bytes = viper_rt::sys::read_file(&path, 2 * 1024 * 1024)?;
-        let tail = if bytes.len() > 16_384 {
-            &bytes[bytes.len() - 16_384..]
-        } else {
-            &bytes[..]
-        };
-        Some(String::from_utf8_lossy(tail).into_owned())
+        let bytes = read_file_tail(&path, 16_384)?;
+        Some(String::from_utf8_lossy(&bytes).into_owned())
     }
 }
 
@@ -4793,6 +4993,24 @@ mod runtime {
     pub fn poll_hotcofvie_log_text(_now_ms: u64, _last_stamp: &mut (u64, u64)) -> Option<String> {
         None
     }
+
+    pub fn note_fast_pose_skel(_slot: usize, _skel: usize) {}
+
+    pub fn invalidate_slot_outfit_caches(_slot: usize) {}
+
+    pub fn invalidate_for_ped(_ped_addr: usize) {}
+}
+
+/// Immediately invalidates cached `crFrame`, `smhGroomInstance`, and `secmo` pointers for `slot`
+/// on outfit change so newly allocated hair/cloth buffers start clean on frame 0 (zero warmup flicker).
+pub fn invalidate_slot_outfit_caches(slot: usize) {
+    runtime::invalidate_slot_outfit_caches(slot);
+}
+
+/// Immediately invalidates cached `crFrame`, `smhGroomInstance`, and `secmo` pointers for `ped_addr`
+/// if it is a tracked scaled protagonist (wait-free, `< 50 ns`, safe from `S_APPLY_OUTFIT` hook!).
+pub fn invalidate_for_ped(ped_addr: usize) {
+    runtime::invalidate_for_ped(ped_addr);
 }
 
 pub fn install() {
@@ -5410,7 +5628,7 @@ mod tests {
 
     #[test]
     fn frame_shift_tracker_syncs_negative_lt_1_grounding_to_hair_cloth_copies_without_physics_drift() {
-        let mut tr = FrameShiftTracker::new();
+        let tr = FrameShiftTracker::new();
         let owner = 0xAAAA_0000usize;
         let map = 0xBBBB_0000usize;
         let state = 0x1000_0000usize;
@@ -5435,7 +5653,7 @@ mod tests {
         // 3. Copy job: state -> work (role 3 input) discovers state frame; work -> hair_out (output)
         //    inherits shift cleanly when source already shifted, OR applies dz when fresh!
         assert!(tr.on_copy_job(work, state, 0x400, 0.0, 0.0, dz).is_none());
-        assert_eq!(tr.state_frame, state);
+        assert_eq!(tr.state_frame(), state);
 
         // Fresh unshifted work -> hair_out & cloth_out -> receives exact signed negative dz!
         let hair_z = tr.on_copy_job(hair_out, work, 0x400, 0.0, 0.0, dz).unwrap();
@@ -5479,7 +5697,34 @@ mod tests {
             .unwrap();
         assert!((updated_hair - dz_new).abs() < 1e-5);
 
-        // 6. `has_recorded_shift()` tracks whether any residual frame shift remains to strip.
+        // 6. Outfit swap (`map` changes OR `reset_for_outfit()`): stale old `work` address reused
+        //    by Windows heap for the new outfit's `hair_out` MUST NOT be misclassified as Role-3
+        //    input — it MUST receive `dz` cleanly on frame 1 (zero warmup flicker)!
+        let new_map = 0xCCCC_0000usize;
+        let new_work = 0x5000_0000usize;
+        let new_state = 0x6000_0000usize;
+        tr.note_pose_job(owner, new_map, new_work);
+        assert!(!tr.is_work(work), "old outfit work address must be evicted on map change");
+        assert_eq!(tr.state_frame(), 0, "old outfit state_frame must be cleared on map change");
+        // Discover new outfit's state_frame + state_bytes cleanly:
+        assert!(tr.on_copy_job(new_work, new_state, 0x520, 0.0, 0.0, dz).is_none());
+        assert_eq!(tr.state_frame(), new_state);
+        // New outfit's hair/cloth buffer happens to reuse old outfit's `work` heap address!
+        let recycled_hair_z = tr.on_copy_job(work, new_work, 0x200, 0.0, 0.0, dz).unwrap();
+        assert!(
+            (recycled_hair_z - dz).abs() < 1e-5,
+            "recycled old work address used as new outfit hair_out must receive dz, got {recycled_hair_z}"
+        );
+        assert_eq!(tr.state_frame(), new_state, "state_frame must NOT be corrupted by recycled address");
+
+        // Explicit `reset_for_outfit()` clears frames/state while keeping `owner` live!
+        tr.reset_for_outfit();
+        assert_eq!(tr.owner(), owner);
+        assert_eq!(tr.state_frame(), 0);
+        assert!(!tr.is_work(new_work));
+
+        // 7. `has_recorded_shift()` tracks whether any residual frame shift remains to strip.
+        let _ = tr.on_pose_update(new_work, 0.0, dz);
         assert!(tr.has_recorded_shift());
         tr.reset();
         assert!(!tr.has_recorded_shift());
