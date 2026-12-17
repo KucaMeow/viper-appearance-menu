@@ -53,8 +53,8 @@ const MAX_HEIGHT: f32 = 0.85;
 const SHOWN_MS: u64 = 700;
 const STICK_DEAD_ZONE: f32 = 0.20;
 const TRIGGER_DEAD_ZONE: f32 = 0.08;
-/// Exponential damping rates (1/sec): fast `16.0` for direct orbit/zoom, silky `10.0` for preset transitions.
-const DAMP_ORBIT_ZOOM: f32 = 16.0;
+/// Exponential damping rates (1/sec): responsive `18.0` for direct orbit/zoom, silky `10.0` for preset transitions.
+const DAMP_ORBIT_ZOOM: f32 = 18.0;
 const DAMP_PRESET: f32 = 10.0;
 
 /// Fast `no_std` exponential decay `exp(-x)` for `x >= 0` (accurate to `< 1e-5` across `[0, 12]`).
@@ -738,10 +738,15 @@ static XINPUT_LAST_PROBE_MS: AtomicU64 = AtomicU64::new(0);
 static GAMEINPUT_MISS_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
 
 #[inline]
-fn poll_xinput_and_gameinput_fast(now_ms: u64, mut out: UnifiedPad) -> UnifiedPad {
+fn poll_xinput_and_gameinput_fast(
+    now_ms: u64,
+    mut out: UnifiedPad,
+    allow_disconnected_reprobe: bool,
+) -> UnifiedPad {
     if viper_rt::win32::focused_window().is_some() {
         let last_probe = XINPUT_LAST_PROBE_MS.load(Ordering::Relaxed);
-        let probe_all = last_probe == 0 || now_ms.saturating_sub(last_probe) >= 2_000;
+        let probe_period = if allow_disconnected_reprobe { 2_000 } else { 30_000 };
+        let probe_all = last_probe == 0 || now_ms.saturating_sub(last_probe) >= probe_period;
         let mask = if probe_all {
             XINPUT_LAST_PROBE_MS.store(now_ms.max(1), Ordering::Relaxed);
             0xFu32
@@ -784,7 +789,7 @@ fn poll_xinput_and_gameinput_fast(now_ms: u64, mut out: UnifiedPad) -> UnifiedPa
             };
             out = combine_unified_pad(out, pad);
         } else {
-            GAMEINPUT_MISS_UNTIL_MS.store(now_ms.saturating_add(5_000), Ordering::Relaxed);
+            GAMEINPUT_MISS_UNTIL_MS.store(now_ms.saturating_add(30_000), Ordering::Relaxed);
         }
     }
     out
@@ -802,7 +807,7 @@ pub fn read_unified_pad(now_ms: u64, keyboard_busy: bool) -> UnifiedPad {
     out.buttons |= gp_state.buttons;
     out.lt = out.lt.max(f32::from(gp_state.left_trigger) / 255.0);
     out.rt = out.rt.max(f32::from(gp_state.right_trigger) / 255.0);
-    out = poll_xinput_and_gameinput_fast(now_ms, out);
+    out = poll_xinput_and_gameinput_fast(now_ms, out, true);
     if !keyboard_busy {
         out = combine_unified_pad(out, read_game_device_unified());
     }
@@ -818,7 +823,7 @@ fn read_unified_pad_60hz(now_ms: u64, keyboard_busy: bool) -> UnifiedPad {
     } else {
         UnifiedPad::default()
     };
-    poll_xinput_and_gameinput_fast(now_ms, out)
+    poll_xinput_and_gameinput_fast(now_ms, out, false)
 }
 
 impl State {
@@ -873,11 +878,19 @@ impl State {
         let front = *self.front.get_or_insert(heading);
         self.hold(g);
 
-        // Publish subject anchor & focus to the true 60–240 Hz `S_CAM_FINAL_SET` render hook!
-        // When `S_CAM_FINAL_SET` is hooked, ALL controller/keyboard/mouse orbit, height, and zoom
-        // integration runs directly on EVERY display frame (zero script-tick micro-stepping!), and
-        // we mirror its pose back to `cam.look_at` so game culling/streaming stays 100% aligned.
+        // Publish subject anchor & focus to the true 60–240 Hz `S_CAM_FINAL_SET` + `S_CAM_TO_VIEW`
+        // dual render hooks! When BOTH hooks are active, NO script camera (`g.create_camera` /
+        // `cam.look_at`) is created (matching Modmee `creator.inc:4206`), eliminating 100 ms
+        // script-camera fights and delivering true display-refresh-rate silky orbit/zoom/pan!
         render_hook::publish_anchor(pos, front, focus, self.focus_gen);
+
+        if render_hook::has_direct_view_override(now_us) {
+            if let Some(old) = self.cam.take() {
+                let _ = g.stop_rendering_cameras(0);
+                old.destroy();
+            }
+            return Ok(());
+        }
 
         let hook_live = render_hook::is_firing(now_us);
         let (from, target) = if hook_live {
@@ -937,9 +950,11 @@ impl State {
 }
 
 // =================================================================================================
-// Per-Render-Frame Studio Camera & DOF Focus Lock (`0x05DB_2BD0` `S_CAM_FINAL_SET`)
-// Adapted from `Modmee/modmee-character-editor` (`creator.inc:4205-4485`, GPL-3.0-or-later).
-// Active ONLY while Studio Camera is open; cleanly skips if another mod already owns `0x05DB_2BD0`.
+// Dual Per-Render-Frame Studio Camera & DOF Focus Lock:
+//   1. `0x05DB_2BD0` (`S_CAM_FINAL_SET`) — game camera manager -> `CV_FINAL_RVA` (`0x0A02_CF40`)
+//   2. `0x00A8_1B08` (`S_CAM_TO_VIEW`)   — `CV_FINAL_RVA` handed to renderer on EVERY display frame
+// Adapted from `Modmee/modmee-character-editor` (`creator.inc:4205-4562`, GPL-3.0-or-later).
+// Active ONLY while Studio Camera is open; cleanly skips if another mod already owns either site.
 // =================================================================================================
 
 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
@@ -952,12 +967,22 @@ mod render_hook {
     const PROLOGUE_CAM_FINAL_SET: &[u8] = &[
         0x48, 0x89, 0xCA, 0x48, 0x8D, 0x0D, 0x66, 0xA3, 0x27, 0x04, 0xE9, 0xD1, 0xCC, 0x5F, 0xFF,
     ];
+    /// Mid-function site where GTA VI hands `0x0A02_CF40` (`CV_FINAL_RVA`) to the renderer each frame:
+    /// `lea rdx, [rip+0x095ab431] ; mov rcx, rdi ; call 0x053AF8B0` (15 bytes -> resumes at `+15`).
+    const RVA_CAM_TO_VIEW: u32 = 0x00A8_1B08;
+    const PROLOGUE_CAM_TO_VIEW: &[u8] = &[
+        0x48, 0x8D, 0x15, 0x31, 0xB4, 0x5A, 0x09, 0x48, 0x89, 0xF9, 0xE8, 0x99, 0xDD, 0x92, 0x04,
+    ];
     const CV_FINAL_RVA: usize = 0x0A02_CF40;
     const CV_COPY_RVA: usize = 0x053A_F8B0;
 
     static HOOK_INSTALLED: AtomicBool = AtomicBool::new(false);
+    static HOOK2_INSTALLED: AtomicBool = AtomicBool::new(false);
     static ACTIVE: AtomicBool = AtomicBool::new(false);
     static GAME_BASE: AtomicUsize = AtomicUsize::new(0);
+    static CV_FINAL_ADDR: AtomicUsize = AtomicUsize::new(0);
+    static CV_COPY_ADDR: AtomicUsize = AtomicUsize::new(0);
+    static CAM_TO_VIEW_RESUME: AtomicUsize = AtomicUsize::new(0);
 
     // Seqlock: script thread -> render thread (subject anchor & focus).
     static ANCHOR_SEQ: AtomicU32 = AtomicU32::new(0);
@@ -970,7 +995,7 @@ mod render_hook {
     static FOCUS_BEHIND: AtomicU32 = AtomicU32::new(0);
     static FOCUS_GEN: AtomicU32 = AtomicU32::new(0);
 
-    // Seqlock: render thread -> script thread (mirrored live camera pose for `cam.look_at`).
+    // Seqlock: render thread -> script thread (mirrored live camera pose for fallback `cam.look_at`).
     static MIRROR_SEQ: AtomicU32 = AtomicU32::new(0);
     static MIRROR_VALID: AtomicBool = AtomicBool::new(false);
     static MIRROR_FX: AtomicU32 = AtomicU32::new(0);
@@ -980,8 +1005,16 @@ mod render_hook {
     static MIRROR_TY: AtomicU32 = AtomicU32::new(0);
     static MIRROR_TZ: AtomicU32 = AtomicU32::new(0);
 
+    // Seqlock: cached orthonormal studio camera frame shared safely between `S_CAM_FINAL_SET` and
+    // `S_CAM_TO_VIEW` so concurrent or same-frame callbacks NEVER double-step `RENDER_RIG`!
+    static STAMP_SEQ: AtomicU32 = AtomicU32::new(0);
+    static STAMP_VALID: AtomicBool = AtomicBool::new(false);
+    static STAMP_DATA: [AtomicU32; 13] = [const { AtomicU32::new(0) }; 13];
+    static IN_CAM_STEP: AtomicBool = AtomicBool::new(false);
+    static LAST_STEP_US: AtomicU64 = AtomicU64::new(0);
+
     static LAST_HOOK_US: AtomicU64 = AtomicU64::new(0);
-    static LAST_RENDER_US: AtomicU64 = AtomicU64::new(0);
+    static LAST_HOOK2_US: AtomicU64 = AtomicU64::new(0);
     static mut RENDER_RIG: Rig = Rig { orbit: 0.0, height_offset: 0.0, zoom: 1.0, at: None };
     static mut LAST_FOCUS_GEN: u32 = 0;
     static mut SMOOTH_POS: [f32; 3] = [0.0; 3];
@@ -1001,18 +1034,33 @@ mod render_hook {
 
     #[inline]
     pub fn is_installed() -> bool {
-        HOOK_INSTALLED.load(Ordering::Acquire)
+        HOOK_INSTALLED.load(Ordering::Acquire) || HOOK2_INSTALLED.load(Ordering::Acquire)
     }
 
-    /// Returns `true` only when `S_CAM_FINAL_SET` (`0x05DB_2BD0`) is installed AND actively firing
-    /// (heartbeat updated within the last `250 ms`), guaranteeing automatic script fallback if ever silent!
+    /// Returns `true` when either `S_CAM_FINAL_SET` or `S_CAM_TO_VIEW` is installed and actively
+    /// firing (heartbeat updated within the last `250 ms`).
     #[inline]
     pub fn is_firing(now_us: u64) -> bool {
-        if !HOOK_INSTALLED.load(Ordering::Acquire) {
+        let h1 = HOOK_INSTALLED.load(Ordering::Acquire) && {
+            let t = LAST_HOOK_US.load(Ordering::Acquire);
+            t != 0 && now_us.saturating_sub(t) <= 250_000
+        };
+        let h2 = HOOK2_INSTALLED.load(Ordering::Acquire) && {
+            let t = LAST_HOOK2_US.load(Ordering::Acquire);
+            t != 0 && now_us.saturating_sub(t) <= 250_000
+        };
+        h1 || h2
+    }
+
+    /// Returns `true` when BOTH `S_CAM_FINAL_SET` and `S_CAM_TO_VIEW` are installed and `S_CAM_TO_VIEW`
+    /// is actively firing on display frames -> NO script camera (`g.create_camera`) is needed!
+    #[inline]
+    pub fn has_direct_view_override(now_us: u64) -> bool {
+        if !HOOK_INSTALLED.load(Ordering::Acquire) || !HOOK2_INSTALLED.load(Ordering::Acquire) {
             return false;
         }
-        let last = LAST_HOOK_US.load(Ordering::Acquire);
-        last != 0 && now_us.saturating_sub(last) <= 250_000
+        let t2 = LAST_HOOK2_US.load(Ordering::Acquire);
+        t2 != 0 && now_us.saturating_sub(t2) <= 250_000
     }
 
     pub fn publish_anchor(pos: Vec3, front: f32, focus: Focus, focus_gen: u32) {
@@ -1060,11 +1108,213 @@ mod render_hook {
     pub fn set_inactive() {
         ACTIVE.store(false, Ordering::Release);
         MIRROR_VALID.store(false, Ordering::Release);
-        LAST_RENDER_US.store(0, Ordering::Relaxed);
-        unsafe {
-            RENDER_RIG.at = None;
-            LAST_FOCUS_GEN = 0;
-            SMOOTH_POS_INIT = false;
+        STAMP_VALID.store(false, Ordering::Release);
+        LAST_STEP_US.store(0, Ordering::Relaxed);
+        if IN_CAM_STEP
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_ok()
+        {
+            unsafe {
+                RENDER_RIG.at = None;
+                LAST_FOCUS_GEN = 0;
+                SMOOTH_POS_INIT = false;
+            }
+            IN_CAM_STEP.store(false, Ordering::Release);
+        }
+    }
+
+    #[inline]
+    fn write_stamp_cache(right: [f32; 3], fwd: [f32; 3], up: [f32; 3], from: Vec3, dist: f32) {
+        let vals = [
+            right[0], right[1], right[2],
+            fwd[0], fwd[1], fwd[2],
+            up[0], up[1], up[2],
+            from.x, from.y, from.z,
+            dist,
+        ];
+        STAMP_SEQ.fetch_add(1, Ordering::AcqRel);
+        for (i, &v) in vals.iter().enumerate() {
+            STAMP_DATA[i].store(v.to_bits(), Ordering::Relaxed);
+        }
+        STAMP_SEQ.fetch_add(1, Ordering::Release);
+        STAMP_VALID.store(true, Ordering::Release);
+    }
+
+    #[inline]
+    fn read_stamp_cache() -> Option<([f32; 3], [f32; 3], [f32; 3], [f32; 3], f32)> {
+        if !STAMP_VALID.load(Ordering::Acquire) {
+            return None;
+        }
+        let s0 = STAMP_SEQ.load(Ordering::Acquire);
+        if (s0 & 1) != 0 {
+            return None;
+        }
+        let mut vals = [0.0f32; 13];
+        for (i, slot) in vals.iter_mut().enumerate() {
+            *slot = f32::from_bits(STAMP_DATA[i].load(Ordering::Relaxed));
+        }
+        if STAMP_SEQ.load(Ordering::Acquire) != s0 {
+            return None;
+        }
+        Some((
+            [vals[0], vals[1], vals[2]],
+            [vals[3], vals[4], vals[5]],
+            [vals[6], vals[7], vals[8]],
+            [vals[9], vals[10], vals[11]],
+            vals[12],
+        ))
+    }
+
+    /// Thread-safe, zero-double-step Studio Camera integrator & `0x0A02_CF40` writer shared by
+    /// BOTH `S_CAM_FINAL_SET` (`0x05DB_2BD0`) and `S_CAM_TO_VIEW` (`0x00A8_1B08`).
+    unsafe fn step_and_stamp_frame(
+        final_frame: usize,
+        now_us: u64,
+        now_ms: u64,
+        cached_pad: Option<UnifiedPad>,
+    ) {
+        if !ACTIVE.load(Ordering::Acquire) {
+            return;
+        }
+
+        // Advance `RENDER_RIG` at most once per display frame (`>= 1.5 ms` = up to 666 Hz!) and
+        // serialize cleanly if `S_CAM_FINAL_SET` and `S_CAM_TO_VIEW` ever run on different threads.
+        let prev_step = LAST_STEP_US.load(Ordering::Acquire);
+        let need_step = prev_step == 0 || now_us.saturating_sub(prev_step) >= 1_500 || !STAMP_VALID.load(Ordering::Acquire);
+        if need_step
+            && IN_CAM_STEP
+                .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+                .is_ok()
+        {
+            let s0 = ANCHOR_SEQ.load(Ordering::Acquire);
+            if (s0 & 1) == 0 {
+                let px = f32::from_bits(POS_X.load(Ordering::Relaxed));
+                let py = f32::from_bits(POS_Y.load(Ordering::Relaxed));
+                let pz = f32::from_bits(POS_Z.load(Ordering::Relaxed));
+                let front = f32::from_bits(FRONT_BITS.load(Ordering::Relaxed));
+                let focus = Focus(
+                    f32::from_bits(FOCUS_H.load(Ordering::Relaxed)),
+                    f32::from_bits(FOCUS_D.load(Ordering::Relaxed)),
+                    FOCUS_BEHIND.load(Ordering::Relaxed) != 0,
+                );
+                let fgen = FOCUS_GEN.load(Ordering::Relaxed);
+                if ANCHOR_SEQ.load(Ordering::Acquire) == s0
+                    && (px + py + pz + front + focus.0 + focus.1).is_finite()
+                    && focus.1 > 0.1
+                {
+                    let prev_us = LAST_STEP_US.swap(now_us, Ordering::AcqRel);
+                    let gap_us = now_us.saturating_sub(prev_us);
+                    let dt = if prev_us == 0 || gap_us > 250_000 {
+                        1.0 / 60.0
+                    } else {
+                        (gap_us as f32 * 1e-6).clamp(0.0005, 0.05)
+                    };
+
+                    if fgen != LAST_FOCUS_GEN {
+                        RENDER_RIG.reset_for(focus);
+                        LAST_FOCUS_GEN = fgen;
+                    }
+
+                    let jump_sq = if SMOOTH_POS_INIT {
+                        let dx = px - SMOOTH_POS[0];
+                        let dy = py - SMOOTH_POS[1];
+                        let dz = pz - SMOOTH_POS[2];
+                        dx * dx + dy * dy + dz * dz
+                    } else {
+                        f32::INFINITY
+                    };
+                    if !SMOOTH_POS_INIT || gap_us > 400_000 || jump_sq > 1.5 {
+                        SMOOTH_POS = [px, py, pz];
+                        SMOOTH_POS_INIT = true;
+                    } else {
+                        let ap = exp_alpha(20.0, dt);
+                        SMOOTH_POS[0] += (px - SMOOTH_POS[0]) * ap;
+                        SMOOTH_POS[1] += (py - SMOOTH_POS[1]) * ap;
+                        SMOOTH_POS[2] += (pz - SMOOTH_POS[2]) * ap;
+                    }
+
+                    let table = keys::read_game_keyboard();
+                    let kb_cam_busy = keyboard_camera_busy(&table);
+                    let up = if !kb_cam_busy {
+                        cached_pad.unwrap_or_else(|| read_unified_pad_60hz(now_ms, false))
+                    } else {
+                        read_unified_pad_60hz(now_ms, true)
+                    };
+                    let pad = PadAxes::from(up);
+                    let input = combine_input_with_opts(&table, pad, is_trigger_zoom_suppressed());
+                    let mouse = take_mouse_delta();
+                    let at = RENDER_RIG.step_with_mouse(focus, input, mouse, dt);
+                    let smooth_pos = Vec3::new(SMOOTH_POS[0], SMOOTH_POS[1], SMOOTH_POS[2]);
+                    let (from, target) = camera_pose(smooth_pos, front, at);
+
+                    MIRROR_SEQ.fetch_add(1, Ordering::AcqRel);
+                    MIRROR_FX.store(from.x.to_bits(), Ordering::Relaxed);
+                    MIRROR_FY.store(from.y.to_bits(), Ordering::Relaxed);
+                    MIRROR_FZ.store(from.z.to_bits(), Ordering::Relaxed);
+                    MIRROR_TX.store(target.x.to_bits(), Ordering::Relaxed);
+                    MIRROR_TY.store(target.y.to_bits(), Ordering::Relaxed);
+                    MIRROR_TZ.store(target.z.to_bits(), Ordering::Relaxed);
+                    MIRROR_SEQ.fetch_add(1, Ordering::Release);
+                    MIRROR_VALID.store(true, Ordering::Release);
+
+                    let f_raw = [target.x - from.x, target.y - from.y, target.z - from.z];
+                    let fl = sqrt_f32(f_raw[0] * f_raw[0] + f_raw[1] * f_raw[1] + f_raw[2] * f_raw[2]);
+                    if fl > 1e-4 {
+                        let fwd = [f_raw[0] / fl, f_raw[1] / fl, f_raw[2] / fl];
+                        let mut right = [fwd[1], -fwd[0], 0.0];
+                        let rl = sqrt_f32(right[0] * right[0] + right[1] * right[1]);
+                        if rl > 1e-4 {
+                            right[0] /= rl;
+                            right[1] /= rl;
+                            let up_v = [
+                                right[1] * fwd[2] - right[2] * fwd[1],
+                                right[2] * fwd[0] - right[0] * fwd[2],
+                                right[0] * fwd[1] - right[1] * fwd[0],
+                            ];
+                            write_stamp_cache(right, fwd, up_v, from, at[1].max(0.25));
+                        }
+                    }
+                }
+            }
+            IN_CAM_STEP.store(false, Ordering::Release);
+        }
+
+        let Some((right, fwd, up, from, focus_dist)) = read_stamp_cache() else {
+            return;
+        };
+
+        let m = final_frame as *mut f32;
+        let w = (m.add(15) as *const u32).read_unaligned();
+        let ox = 32.0 * ((w & 0xFFFF) as i16 as f32);
+        let oy = 32.0 * ((w >> 16) as i16 as f32);
+        for i in 0..3 {
+            m.add(i).write_unaligned(right[i]);
+            m.add(4 + i).write_unaligned(fwd[i]);
+            m.add(8 + i).write_unaligned(up[i]);
+        }
+        m.add(12).write_unaligned(from[0] - ox);
+        m.add(13).write_unaligned(from[1] - oy);
+        m.add(14).write_unaligned(from[2]);
+        m.add(20).write_unaligned(FOV);
+        m.add(21).write_unaligned(0.05);
+
+        // Lock DOF focus plane cleanly onto the character & disable motion blur so close-up face
+        // sculpting is razor-sharp with zero camera focus hunting!
+        for i in 16..20 {
+            m.add(i).write_unaligned(0.5);
+        }
+        m.add(23).write_unaligned(1.0);
+        m.add(24).write_unaligned(1.5);
+        m.add(25).write_unaligned(1.0);
+        m.add(26).write_unaligned(90.0);
+        m.add(27).write_unaligned(1.0);
+        m.add(28).write_unaligned(3.5); // steady studio aperture
+        m.add(29).write_unaligned(focus_dist); // exact focus plane on subject
+        m.add(30).write_unaligned(1.0);
+        m.add(31).write_unaligned(100.0);
+        m.add(32).write_unaligned(300.0);
+        for i in 33..=40 {
+            m.add(i).write_unaligned(0.0);
         }
     }
 
@@ -1109,141 +1359,44 @@ mod render_hook {
                 .poll_60hz(dir, now_ms, fine, fast, reset_down);
         }
 
-        if !ACTIVE.load(Ordering::Acquire) {
+        step_and_stamp_frame(final_frame, now_us, now_ms, cached_pad);
+    }
+
+    unsafe extern "win64" fn on_cam_to_view() {
+        let final_frame = CV_FINAL_ADDR.load(Ordering::Relaxed);
+        if final_frame == 0 {
             return;
         }
-        // Seqlock read of subject anchor & focus published by script thread.
-        let s0 = ANCHOR_SEQ.load(Ordering::Acquire);
-        if (s0 & 1) != 0 {
-            return;
-        }
-        let px = f32::from_bits(POS_X.load(Ordering::Relaxed));
-        let py = f32::from_bits(POS_Y.load(Ordering::Relaxed));
-        let pz = f32::from_bits(POS_Z.load(Ordering::Relaxed));
-        let front = f32::from_bits(FRONT_BITS.load(Ordering::Relaxed));
-        let focus = Focus(
-            f32::from_bits(FOCUS_H.load(Ordering::Relaxed)),
-            f32::from_bits(FOCUS_D.load(Ordering::Relaxed)),
-            FOCUS_BEHIND.load(Ordering::Relaxed) != 0,
+        let now_us = viper_rt::sys::now_us();
+        LAST_HOOK2_US.store(now_us, Ordering::Release);
+        let now_ms = viper_rt::sys::now_ms();
+        step_and_stamp_frame(final_frame, now_us, now_ms, None);
+    }
+
+    /// Mid-function 15-byte hook stub for `S_CAM_TO_VIEW` (`0x00A8_1B08`):
+    /// - 2-instruction zero-overhead bypass when Studio Camera is closed (`ACTIVE == 0`).
+    /// - When `ACTIVE == 1`, calls `on_cam_to_view()` with strict 16-byte Win64 stack alignment
+    ///   (`sub rsp, 0x20`) right before handing `CV_FINAL_RVA` (`0x0A02_CF40`) to `CV_COPY_RVA(rdi, ...)`.
+    #[unsafe(naked)]
+    unsafe extern "win64" fn stub_cam_to_view() {
+        core::arch::naked_asm!(
+            "movzx eax, byte ptr [rip + {active}]",
+            "test al, al",
+            "jz 2f",
+            "sub rsp, 0x20",
+            "call {cb}",
+            "add rsp, 0x20",
+            "2:",
+            "mov rdx, qword ptr [rip + {cv_final}]",
+            "mov rcx, rdi",
+            "call qword ptr [rip + {cv_copy}]",
+            "jmp qword ptr [rip + {resume}]",
+            active = sym ACTIVE,
+            cb = sym on_cam_to_view,
+            cv_final = sym CV_FINAL_ADDR,
+            cv_copy = sym CV_COPY_ADDR,
+            resume = sym CAM_TO_VIEW_RESUME,
         );
-        let fgen = FOCUS_GEN.load(Ordering::Relaxed);
-        if ANCHOR_SEQ.load(Ordering::Acquire) != s0 {
-            return;
-        }
-        if !(px + py + pz + front + focus.0 + focus.1).is_finite() || focus.1 <= 0.1 {
-            return;
-        }
-
-        // True per-display-frame (60-240 Hz!) QPC dt + live input + Rig exponential smoothing!
-        let prev_us = LAST_RENDER_US.swap(now_us, Ordering::Relaxed);
-        let gap_us = now_us.saturating_sub(prev_us);
-        let dt = if prev_us == 0 || gap_us > 250_000 {
-            1.0 / 60.0
-        } else {
-            (gap_us as f32 * 1e-6).clamp(0.0005, 0.05)
-        };
-
-        if fgen != LAST_FOCUS_GEN {
-            RENDER_RIG.reset_for(focus);
-            LAST_FOCUS_GEN = fgen;
-        }
-
-        // Smooth subject position in case the ped settles slightly during animations.
-        let jump_sq = if SMOOTH_POS_INIT {
-            let dx = px - SMOOTH_POS[0];
-            let dy = py - SMOOTH_POS[1];
-            let dz = pz - SMOOTH_POS[2];
-            dx * dx + dy * dy + dz * dz
-        } else {
-            f32::INFINITY
-        };
-        if !SMOOTH_POS_INIT || gap_us > 400_000 || jump_sq > 1.5 {
-            SMOOTH_POS = [px, py, pz];
-            SMOOTH_POS_INIT = true;
-        } else {
-            let ap = exp_alpha(20.0, dt);
-            SMOOTH_POS[0] += (px - SMOOTH_POS[0]) * ap;
-            SMOOTH_POS[1] += (py - SMOOTH_POS[1]) * ap;
-            SMOOTH_POS[2] += (pz - SMOOTH_POS[2]) * ap;
-        }
-
-        let table = keys::read_game_keyboard();
-        let kb_cam_busy = keyboard_camera_busy(&table);
-        let up = if !kb_cam_busy {
-            cached_pad.unwrap_or_else(|| read_unified_pad_60hz(now_ms, false))
-        } else {
-            read_unified_pad_60hz(now_ms, true)
-        };
-        let pad = PadAxes::from(up);
-        let input = combine_input_with_opts(&table, pad, is_trigger_zoom_suppressed());
-        let mouse = take_mouse_delta();
-        let at = RENDER_RIG.step_with_mouse(focus, input, mouse, dt);
-        let smooth_pos = Vec3::new(SMOOTH_POS[0], SMOOTH_POS[1], SMOOTH_POS[2]);
-        let (from, target) = camera_pose(smooth_pos, front, at);
-
-        // Mirror exact pose back to script thread for `cam.look_at` frustum/culling sync.
-        MIRROR_SEQ.fetch_add(1, Ordering::AcqRel);
-        MIRROR_FX.store(from.x.to_bits(), Ordering::Relaxed);
-        MIRROR_FY.store(from.y.to_bits(), Ordering::Relaxed);
-        MIRROR_FZ.store(from.z.to_bits(), Ordering::Relaxed);
-        MIRROR_TX.store(target.x.to_bits(), Ordering::Relaxed);
-        MIRROR_TY.store(target.y.to_bits(), Ordering::Relaxed);
-        MIRROR_TZ.store(target.z.to_bits(), Ordering::Relaxed);
-        MIRROR_SEQ.fetch_add(1, Ordering::Release);
-        MIRROR_VALID.store(true, Ordering::Release);
-
-        let f_raw = [target.x - from.x, target.y - from.y, target.z - from.z];
-        let fl = sqrt_f32(f_raw[0] * f_raw[0] + f_raw[1] * f_raw[1] + f_raw[2] * f_raw[2]);
-        if !(fl > 1e-4) {
-            return;
-        }
-        let fwd = [f_raw[0] / fl, f_raw[1] / fl, f_raw[2] / fl];
-        let mut right = [fwd[1], -fwd[0], 0.0];
-        let rl = sqrt_f32(right[0] * right[0] + right[1] * right[1]);
-        if !(rl > 1e-4) {
-            return;
-        }
-        right[0] /= rl;
-        right[1] /= rl;
-        let up = [
-            right[1] * fwd[2] - right[2] * fwd[1],
-            right[2] * fwd[0] - right[0] * fwd[2],
-            right[0] * fwd[1] - right[1] * fwd[0],
-        ];
-
-        let m = final_frame as *mut f32;
-        let w = (m.add(15) as *const u32).read_unaligned();
-        let ox = 32.0 * ((w & 0xFFFF) as i16 as f32);
-        let oy = 32.0 * ((w >> 16) as i16 as f32);
-        for i in 0..3 {
-            m.add(i).write_unaligned(right[i]);
-            m.add(4 + i).write_unaligned(fwd[i]);
-            m.add(8 + i).write_unaligned(up[i]);
-        }
-        m.add(12).write_unaligned(from.x - ox);
-        m.add(13).write_unaligned(from.y - oy);
-        m.add(14).write_unaligned(from.z);
-        m.add(20).write_unaligned(FOV);
-        m.add(21).write_unaligned(0.05);
-
-        // Lock DOF focus plane cleanly onto the character & disable motion blur so close-up face
-        // sculpting is razor-sharp with zero camera focus hunting!
-        for i in 16..20 {
-            m.add(i).write_unaligned(0.5);
-        }
-        m.add(23).write_unaligned(1.0);
-        m.add(24).write_unaligned(1.5);
-        m.add(25).write_unaligned(1.0);
-        m.add(26).write_unaligned(90.0);
-        m.add(27).write_unaligned(1.0);
-        m.add(28).write_unaligned(3.5); // steady studio aperture
-        m.add(29).write_unaligned(at[1].max(0.25)); // exact focus plane on subject
-        m.add(30).write_unaligned(1.0);
-        m.add(31).write_unaligned(100.0);
-        m.add(32).write_unaligned(300.0);
-        for i in 33..=40 {
-            m.add(i).write_unaligned(0.0);
-        }
     }
 
     pub fn install() {
@@ -1253,7 +1406,11 @@ mod render_hook {
             return;
         }
         GAME_BASE.store(base, Ordering::Release);
-        let res = unsafe {
+        CV_FINAL_ADDR.store(base + CV_FINAL_RVA, Ordering::Release);
+        CV_COPY_ADDR.store(base + CV_COPY_RVA, Ordering::Release);
+        CAM_TO_VIEW_RESUME.store(base + RVA_CAM_TO_VIEW as usize + PROLOGUE_CAM_TO_VIEW.len(), Ordering::Release);
+
+        let res1 = unsafe {
             hooks::detour_prologue(
                 base,
                 size,
@@ -1263,17 +1420,33 @@ mod render_hook {
                 None,
             )
         };
-        if matches!(res, Ok(Some(_))) {
+        if matches!(res1, Ok(Some(_))) {
             HOOK_INSTALLED.store(true, Ordering::Release);
-            viper::log!("camera: S_CAM_FINAL_SET (0x05DB2BD0) true 60-240 Hz Studio Camera + DOF focus lock ready");
-        } else {
-            viper::log!("camera: S_CAM_FINAL_SET skipped cleanly ({res:?}); using script camera fallback");
         }
+
+        let mut jmp15 = [0x90u8; 15];
+        jmp15[0] = 0xFF;
+        jmp15[1] = 0x25;
+        let to = (stub_cam_to_view as *const () as usize as u64).to_le_bytes();
+        jmp15[6..14].copy_from_slice(&to);
+        let res2 = unsafe {
+            hooks::patch_bytes(base, size, RVA_CAM_TO_VIEW, PROLOGUE_CAM_TO_VIEW, &jmp15, true)
+        };
+        if matches!(res2, Ok(hooks::HookStatus::Installed)) {
+            HOOK2_INSTALLED.store(true, Ordering::Release);
+        }
+
+        viper::log!(
+            "camera: dual 60-240 Hz render hooks ready (S_CAM_FINAL_SET={:?}, S_CAM_TO_VIEW={:?})",
+            HOOK_INSTALLED.load(Ordering::Acquire),
+            HOOK2_INSTALLED.load(Ordering::Acquire),
+        );
     }
 
     pub fn shutdown() {
         set_inactive();
         HOOK_INSTALLED.store(false, Ordering::Release);
+        HOOK2_INSTALLED.store(false, Ordering::Release);
     }
 }
 
@@ -1284,6 +1457,9 @@ mod render_hook {
         false
     }
     pub fn is_firing(_now_us: u64) -> bool {
+        false
+    }
+    pub fn has_direct_view_override(_now_us: u64) -> bool {
         false
     }
     pub fn publish_anchor(_pos: Vec3, _front: f32, _focus: Focus, _focus_gen: u32) {}

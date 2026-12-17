@@ -7772,7 +7772,7 @@ impl Wardrobe {
         }
         let mf = studio_mouse::poll_frame();
         self.screen
-            .set_cursor(g, f64::from(mf.sx), f64::from(mf.sy), mf.active);
+            .set_cursor(g, f64::from(mf.sx), f64::from(mf.sy), mf.draw_overlay_cursor);
         if !mf.active {
             if !mf.l_down {
                 self.studio_drag.clear();

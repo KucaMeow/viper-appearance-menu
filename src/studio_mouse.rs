@@ -198,6 +198,10 @@ impl ScrubAccel {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct MouseFrame {
     pub active: bool,
+    /// `true` ONLY when the OS cursor is center-trapped by the runtime (`RAW_CURSOR_MODE`) and
+    /// our Scaleform virtual dot must be drawn; `false` when the real 240 Hz native Windows arrow
+    /// cursor is free and visible (zero double cursor, zero ~15 Hz script-tick choppiness!).
+    pub draw_overlay_cursor: bool,
     pub sx: f32,
     pub sy: f32,
     pub moved: bool,
@@ -278,6 +282,9 @@ static MOUSE_SEEN: AtomicBool = AtomicBool::new(false);
 static CURSOR_SX_BITS: AtomicU32 = AtomicU32::new(480.0f32.to_bits());
 static CURSOR_SY_BITS: AtomicU32 = AtomicU32::new(340.0f32.to_bits());
 static RAW_CURSOR_MODE: AtomicBool = AtomicBool::new(false);
+static CENTER_WARP_STREAK: AtomicU32 = AtomicU32::new(0);
+static LAST_FREE_MOUSEMOVE_MS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static SHOW_CURSOR_ADDED: AtomicI32 = AtomicI32::new(0);
 static MOVED_FLAG: AtomicBool = AtomicBool::new(false);
 static L_DOWN_PANEL: AtomicBool = AtomicBool::new(false);
 static L_CLICK_EDGE: AtomicBool = AtomicBool::new(false);
@@ -306,9 +313,14 @@ pub fn set_active(on: bool) {
         WHEEL_PANEL.store(0, Ordering::Relaxed);
         CAM_DRAG_MODE.store(0, Ordering::Relaxed);
         RAW_CURSOR_MODE.store(false, Ordering::Relaxed);
+        CENTER_WARP_STREAK.store(0, Ordering::Relaxed);
+        win::restore_os_cursor_visibility();
     } else if on && !prev {
+        RAW_CURSOR_MODE.store(false, Ordering::Relaxed);
+        CENTER_WARP_STREAK.store(0, Ordering::Relaxed);
         ensure_hooked();
         win::release_cursor_clip();
+        win::ensure_os_cursor_visible();
     }
 }
 
@@ -407,15 +419,22 @@ mod win {
     type FnScreenToClient = unsafe extern "system" fn(Hwnd, *mut Point) -> i32;
     type FnClipCursor = unsafe extern "system" fn(*const Rect) -> i32;
     type FnSetCursor = unsafe extern "system" fn(*mut c_void) -> *mut c_void;
+    type FnLoadCursorW = unsafe extern "system" fn(*mut c_void, *const u16) -> *mut c_void;
+    type FnShowCursor = unsafe extern "system" fn(i32) -> i32;
     type FnRegisterRawInputDevices = unsafe extern "system" fn(*const RawInputDevice, u32, u32) -> i32;
     type FnGetRawInputData =
         unsafe extern "system" fn(isize, u32, *mut c_void, *mut u32, u32) -> u32;
+
+    const IDC_ARROW: *const u16 = 32512usize as *const u16;
 
     static FN_GET_CLIENT_RECT: AtomicUsize = AtomicUsize::new(0);
     static FN_GET_CURSOR_POS: AtomicUsize = AtomicUsize::new(0);
     static FN_SCREEN_TO_CLIENT: AtomicUsize = AtomicUsize::new(0);
     static FN_CLIP_CURSOR: AtomicUsize = AtomicUsize::new(0);
     static FN_SET_CURSOR: AtomicUsize = AtomicUsize::new(0);
+    static FN_LOAD_CURSOR_W: AtomicUsize = AtomicUsize::new(0);
+    static FN_SHOW_CURSOR: AtomicUsize = AtomicUsize::new(0);
+    static HCURSOR_ARROW: AtomicUsize = AtomicUsize::new(0);
     static FN_REGISTER_RAW_INPUT: AtomicUsize = AtomicUsize::new(0);
     static FN_GET_RAW_INPUT_DATA: AtomicUsize = AtomicUsize::new(0);
     static RAW_REGISTERED: AtomicBool = AtomicBool::new(false);
@@ -434,6 +453,17 @@ mod win {
             }
             if let Some(p) = win32::resolve_proc("user32.dll", "SetCursor") {
                 FN_SET_CURSOR.store(p as usize, Ordering::Release);
+            }
+            if let Some(p) = win32::resolve_proc("user32.dll", "LoadCursorW") {
+                FN_LOAD_CURSOR_W.store(p as usize, Ordering::Release);
+                let load: FnLoadCursorW = core::mem::transmute(p);
+                let h = load(core::ptr::null_mut(), IDC_ARROW);
+                if !h.is_null() {
+                    HCURSOR_ARROW.store(h as usize, Ordering::Release);
+                }
+            }
+            if let Some(p) = win32::resolve_proc("user32.dll", "ShowCursor") {
+                FN_SHOW_CURSOR.store(p as usize, Ordering::Release);
             }
             if let Some(p) = win32::resolve_proc("user32.dll", "RegisterRawInputDevices") {
                 FN_REGISTER_RAW_INPUT.store(p as usize, Ordering::Release);
@@ -457,6 +487,49 @@ mod win {
             unsafe {
                 let clip: FnClipCursor = core::mem::transmute::<usize, FnClipCursor>(f);
                 let _ = clip(core::ptr::null());
+            }
+        }
+    }
+
+    /// Ensures the native Windows hardware cursor display counter is `>= 0` (true monitor
+    /// refresh-rate 60–240 Hz cursor with zero latency!) and remembers the exact delta applied.
+    pub fn ensure_os_cursor_visible() {
+        let f = FN_SHOW_CURSOR.load(Ordering::Acquire);
+        if f == 0 {
+            return;
+        }
+        unsafe {
+            let show: FnShowCursor = core::mem::transmute(f);
+            for _ in 0..8 {
+                let cnt = show(1);
+                SHOW_CURSOR_ADDED.fetch_add(1, Ordering::AcqRel);
+                if cnt >= 0 {
+                    break;
+                }
+            }
+            let sc = FN_SET_CURSOR.load(Ordering::Acquire);
+            let arrow = HCURSOR_ARROW.load(Ordering::Acquire);
+            if sc != 0 && arrow != 0 {
+                let set: FnSetCursor = core::mem::transmute(sc);
+                let _ = set(arrow as *mut c_void);
+            }
+        }
+    }
+
+    /// Restores the exact `ShowCursor` display count we added when opening the Studio UI.
+    pub fn restore_os_cursor_visibility() {
+        let added = SHOW_CURSOR_ADDED.swap(0, Ordering::AcqRel);
+        if added <= 0 {
+            return;
+        }
+        let f = FN_SHOW_CURSOR.load(Ordering::Acquire);
+        if f == 0 {
+            return;
+        }
+        unsafe {
+            let show: FnShowCursor = core::mem::transmute(f);
+            for _ in 0..added.min(16) {
+                let _ = show(0);
             }
         }
     }
@@ -547,17 +620,29 @@ mod win {
             } else if mode == 2 {
                 crate::camera::push_mouse_delta(0.0, (m.last_y as f32) * 0.0022, 0.0);
             } else {
-                let (cur_sx, cur_sy) = load_stage();
-                let mut vc = VirtualCursor {
-                    sx: cur_sx,
-                    sy: cur_sy,
-                    raw_active: RAW_CURSOR_MODE.load(Ordering::Relaxed),
-                };
-                let (nsx, nsy) = vc.apply_raw_delta(m.last_x, m.last_y, cw, ch);
-                store_stage(nsx, nsy);
-                RAW_CURSOR_MODE.store(true, Ordering::Relaxed);
-                MOUSE_SEEN.store(true, Ordering::Relaxed);
-                MOVED_FLAG.store(true, Ordering::Relaxed);
+                // Only engage virtual raw-delta cursor fallback when the runtime is actually
+                // center-trapping the OS cursor (`RAW_CURSOR_MODE` or no free `WM_MOUSEMOVE`
+                // for >150 ms). When the OS cursor moves freely, let the native 240 Hz Windows
+                // hardware arrow cursor drive position with zero latency!
+                let now_ms = viper_rt::sys::now_ms();
+                let last_free = LAST_FREE_MOUSEMOVE_MS.load(Ordering::Relaxed);
+                let trapped = RAW_CURSOR_MODE.load(Ordering::Relaxed)
+                    || (last_free != 0
+                        && now_ms.saturating_sub(last_free) > 150
+                        && CENTER_WARP_STREAK.load(Ordering::Relaxed) >= 2);
+                if trapped {
+                    let (cur_sx, cur_sy) = load_stage();
+                    let mut vc = VirtualCursor {
+                        sx: cur_sx,
+                        sy: cur_sy,
+                        raw_active: true,
+                    };
+                    let (nsx, nsy) = vc.apply_raw_delta(m.last_x, m.last_y, cw, ch);
+                    store_stage(nsx, nsy);
+                    RAW_CURSOR_MODE.store(true, Ordering::Relaxed);
+                    MOUSE_SEEN.store(true, Ordering::Relaxed);
+                    MOVED_FLAG.store(true, Ordering::Relaxed);
+                }
             }
         }
         let bf = m.button_flags;
@@ -625,13 +710,20 @@ mod win {
         if UI_ACTIVE.load(Ordering::Acquire) {
             match msg {
                 WM_SETCURSOR if (lparam as usize & 0xFFFF) == HTCLIENT => {
-                    // Hide OS cursor while our crisp Scaleform cursor dot is drawn (eliminates
-                    // double pointers AND stops the game from locking cursor state!).
-                    if MOUSE_SEEN.load(Ordering::Relaxed) {
-                        let sc = FN_SET_CURSOR.load(Ordering::Acquire);
-                        if sc != 0 {
-                            let set: FnSetCursor = core::mem::transmute(sc);
+                    let sc = FN_SET_CURSOR.load(Ordering::Acquire);
+                    if sc != 0 {
+                        let set: FnSetCursor = core::mem::transmute(sc);
+                        if RAW_CURSOR_MODE.load(Ordering::Relaxed) {
+                            // Runtime is center-trapping the OS cursor -> hide OS cursor so only
+                            // our Scaleform virtual dot is shown.
                             let _ = set(core::ptr::null_mut());
+                            return 1;
+                        }
+                        // Free OS cursor -> show the REAL native 60–240 Hz Windows hardware arrow
+                        // cursor (zero script-tick lag, zero double pointer!).
+                        let arrow = HCURSOR_ARROW.load(Ordering::Acquire);
+                        if arrow != 0 {
+                            let _ = set(arrow as *mut c_void);
                             return 1;
                         }
                     }
@@ -645,6 +737,17 @@ mod win {
                 WM_MOUSEMOVE => {
                     let (cx, cy) = lparam_xy(lparam);
                     let (cw, ch) = client_size(hwnd);
+                    let is_warp = VirtualCursor::is_center_warp(cx as f32, cy as f32, cw, ch);
+                    if is_warp {
+                        let streak = CENTER_WARP_STREAK.fetch_add(1, Ordering::Relaxed) + 1;
+                        if streak >= 2 {
+                            RAW_CURSOR_MODE.store(true, Ordering::Relaxed);
+                        }
+                    } else {
+                        CENTER_WARP_STREAK.store(0, Ordering::Relaxed);
+                        LAST_FREE_MOUSEMOVE_MS.store(viper_rt::sys::now_ms(), Ordering::Relaxed);
+                        RAW_CURSOR_MODE.store(false, Ordering::Relaxed);
+                    }
                     let (cur_sx, cur_sy) = load_stage();
                     let mut vc = VirtualCursor {
                         sx: cur_sx,
@@ -844,6 +947,7 @@ mod win {
     pub fn shutdown() {
         UI_ACTIVE.store(false, Ordering::SeqCst);
         RAW_REGISTERED.store(false, Ordering::Release);
+        restore_os_cursor_visibility();
         let hwnd_raw = HOOKED_HWND.swap(0, Ordering::AcqRel);
         let orig = ORIG_WNDPROC.swap(0, Ordering::AcqRel);
         if hwnd_raw != 0 && orig != 0 {
@@ -886,8 +990,10 @@ mod win {
         if !l_still_down {
             L_DOWN_PANEL.store(false, Ordering::Relaxed);
         }
+        let seen = MOUSE_SEEN.load(Ordering::Relaxed);
         MouseFrame {
-            active: MOUSE_SEEN.load(Ordering::Relaxed),
+            active: seen,
+            draw_overlay_cursor: seen && RAW_CURSOR_MODE.load(Ordering::Relaxed),
             sx: f32::from_bits(CURSOR_SX_BITS.load(Ordering::Relaxed)),
             sy: f32::from_bits(CURSOR_SY_BITS.load(Ordering::Relaxed)),
             moved: MOVED_FLAG.swap(false, Ordering::Relaxed),
@@ -907,6 +1013,8 @@ mod win {
     pub fn install() {}
     pub fn ensure_hooked() {}
     pub fn release_cursor_clip() {}
+    pub fn ensure_os_cursor_visible() {}
+    pub fn restore_os_cursor_visibility() {}
     pub fn shutdown() {
         UI_ACTIVE.store(false, Ordering::SeqCst);
     }
@@ -917,8 +1025,9 @@ mod win {
 
 pub use win::{ensure_hooked, install, poll_frame, shutdown};
 
-/// Lock-free, non-destructive read of the live virtual cursor `(sx, sy, active)` for per-frame
-/// (`g.every(0)`) 60 FPS Scaleform cursor updates.
+/// Lock-free, non-destructive read of the virtual cursor `(sx, sy, draw_overlay_cursor)`.
+/// `draw_overlay_cursor` is `true` ONLY when the runtime traps the OS cursor (`RAW_CURSOR_MODE`);
+/// otherwise the native 60–240 Hz Windows hardware arrow cursor is shown and the Scaleform dot is hidden!
 #[inline]
 pub fn peek_cursor() -> (f32, f32, bool) {
     if !UI_ACTIVE.load(Ordering::Relaxed) || !MOUSE_SEEN.load(Ordering::Relaxed) {
@@ -927,7 +1036,7 @@ pub fn peek_cursor() -> (f32, f32, bool) {
     (
         f32::from_bits(CURSOR_SX_BITS.load(Ordering::Relaxed)),
         f32::from_bits(CURSOR_SY_BITS.load(Ordering::Relaxed)),
-        true,
+        RAW_CURSOR_MODE.load(Ordering::Relaxed),
     )
 }
 

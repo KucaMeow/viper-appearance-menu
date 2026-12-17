@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.1.22-beta.50
+
+- **Eliminated Small-Scale (`< 1.0x`) Hair & Shirt Flicker (`src/height.rs`)**:
+  - **Fixed rotating scratch-frame `CopyJob` miss**: `FrameShiftTracker::on_copy_job` previously gated Role-1 hair/cloth copies on `is_work(from) || (full && from == input_frame)`. Because Role-1 hair/cloth copies use a smaller byte count (`lim < state_bytes`, so `full == false`), every newly rotated scratch frame missed its shift on the first pass (before `PoseJob` added it to `work_frames`), causing hair and shirt to flicker in unison — and flicker faster at higher FPS! Now Role-3 (`state -> to`) immediately registers `to` via `note_work(to)` and Role-1 accepts `from == input_frame` regardless of `lim`, plus updates destinations live when the height slider changes.
+  - **Synced `local[root_sl].z` alongside `frame_data` & `obj[]`** (matching Modmee `jiggle.inc:921,1035`): validates `|cur_z - local[root_sl].z| < 1e-4` before updating `frame_data` and writes the exact grounded Z directly into `local[root_sl].z` so subsequent `crSkeleton::Update` passes (IK, cloth, `vi_body.dll`, `face_sculpt`) preserve grounded height without snapping back to `0.000` or double-shifting.
+  - **All-slot `secmo` cloth clamp (`k = 0..6`)**: Removed the early `break` on `k = 0` inside `fwAnimDirector::UpdateMotionTree` (`0x04EE_CDC0`) so multi-component outfits (e.g., hair/accessory + shirt/dress) clamp ALL active `[secmo + 0x18C]` weights to `0.0` before and after `orig` and restore every slot cleanly on vanilla/shutdown.
+- **Silky 60–240 Hz Studio Camera & Native Hardware Cursor (`src/camera.rs`, `src/studio_mouse.rs`, `src/lib.rs`)**:
+  - **Added Modmee's second display-frame camera hook `S_CAM_TO_VIEW` (`0x00A8_1B08`)** alongside `S_CAM_FINAL_SET` (`0x05DB_2BD0`) via an ABI-exact 15-byte naked stub (2-instruction zero-overhead bypass when closed) and a lock-free seqlock-cached shared integrator (`>= 1.5 ms` step gate, zero double-stepping across threads).
+  - **Zero script-camera fighting**: When both `S_CAM_FINAL_SET` and `S_CAM_TO_VIEW` are active and firing, no script camera (`g.create_camera` / `cam.look_at`) is created (matching Modmee `creator.inc:4206`), eliminating 100 ms script-camera resets and giving butter-smooth 60–240 Hz orbit/zoom/pan. Also raised disconnected-XInput-slot re-probe interval inside the render hook to `30 s` so DualSense users never see 2 s HID stalls.
+  - **True 240 Hz native Windows hardware cursor (`IDC_ARROW`)**: Restored the native OS hardware cursor (`LoadCursorW(IDC_ARROW)` + balanced `ShowCursor` open/close count) whenever the OS cursor moves freely, hiding the ~15 Hz script-tick Scaleform cursor dot (zero double pointer, zero choppiness) while keeping automatic `WM_INPUT` + Scaleform dot fallback if a runtime traps the OS cursor at window center. `screen/Screen.hx` and `src/screen.gfx` are 100% untouched.
+
 ## v0.1.22-beta.49
 
 - **Fixed Invisible Studio Slider Menus (`screen/Screen.hx`, `src/screen.gfx`, `src/studio_ui.rs`)**:
