@@ -1522,12 +1522,14 @@ pub fn parse_assignments_slot(json: &str, char_key: &str) -> Option<String> {
     enabled.then_some(found).flatten()
 }
 
-/// Verified `vi_body.dll` story/swapped character model keys & worn body piece IDs
-/// (`VICBBE/crates/vi-body/src/rva.rs:287-306, 984-1010`).
+/// Verified `vi_body.dll` + `bbc_mods.dll` Character Swap model keys & worn piece IDs
+/// (`VICBBE/crates/vi-body/src/rva.rs:287-306, 984-1010` & `bbc-mods/swap/wears.rs:868-888`).
 pub const MANDY_MODEL_KEY: u64 = 0x9546_0BFD_B390_7738;
 pub const VICKI_MODEL_KEY: u64 = 0x6307_3D1E_E4A0_783A;
-pub const MANDY_BODY_PIECES: [u32; 3] = [0x806B_7D17, 0x2D33_8191, 0x768F_20FB];
-pub const VICKI_BODY_PIECES: [u32; 4] = [0x0E90_6361, 0x322B_75C7, 0xC4F3_ABEA, 0xB6EB_5CA8];
+/// Mandy bodyuppers (`0x806B_7D17`), bodylowers (`0x2D33_8191`), nipples (`0x768F_20FB`), head (`0xDA41_B1AE`).
+pub const MANDY_BODY_PIECES: [u32; 4] = [0x806B_7D17, 0x2D33_8191, 0x768F_20FB, 0xDA41_B1AE];
+/// Vicki bodyuppers (`0x0E90_6361`), bodylowers (`0x322B_75C7`), nipples (`0xC4F3_ABEA`), areolas (`0xB6EB_5CA8`), head (`0xE76E_E9CC`).
+pub const VICKI_BODY_PIECES: [u32; 5] = [0x0E90_6361, 0x322B_75C7, 0xC4F3_ABEA, 0xB6EB_5CA8, 0xE76E_E9CC];
 
 /// Resolves the exact `CharacterSlot` JSON key (`"jason"`, `"mandy"`, `"vicky"`, or `"lucia"`)
 /// that `vi_body.dll` assigns to a live ped — supporting BOTH standalone `cs_mandy`/`cs_vicki`
@@ -3636,8 +3638,17 @@ mod tests {
             detect_vi_body_char_key(1, 0x6B13_B6B4_3F95_9856, &[0x1111_2222, MANDY_BODY_PIECES[0]]),
             "mandy"
         );
+        // Mandy/Vicky head piece alone (bbc_mods Character Swap) must also resolve Mandy/Vicky!
+        assert_eq!(
+            detect_vi_body_char_key(1, 0x6B13_B6B4_3F95_9856, &[0xDA41_B1AE]),
+            "mandy"
+        );
         assert_eq!(
             detect_vi_body_char_key(1, 0x6B13_B6B4_3F95_9856, &[VICKI_BODY_PIECES[1]]),
+            "vicky"
+        );
+        assert_eq!(
+            detect_vi_body_char_key(1, 0x6B13_B6B4_3F95_9856, &[0xE76E_E9CC]),
             "vicky"
         );
         assert_eq!(detect_vi_body_char_key(1, MANDY_MODEL_KEY, &[]), "mandy");

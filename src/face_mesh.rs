@@ -376,13 +376,12 @@ pub fn fs_landmarks(pts: &[f64]) -> Option<FsLm> {
 }
 
 /// Validates whether a decoded `0x4042` vertex mesh (`[x, y, z, ...]`, GTA VI model meters)
-/// has true human head geometry (bounding box + centered midline + nose/menton landmarks).
-/// Used to identify swapped/NPC heads (e.g. Mandy, Vicki) whose upper header dword differs from
-/// Lucia/Jason's `FM_SIG_L0` while rejecting shirts, hair, pants, hands, and accessories.
-pub fn is_head_shaped_mesh(pts: &[f64]) -> bool {
+/// has true human head geometry (bounding box + centered midline + nose/menton landmarks),
+/// returning `Ok(())` or a crisp rejection reason for diagnostics.
+pub fn diagnose_head_shaped_mesh(pts: &[f64]) -> Result<(), &'static str> {
     let n = pts.len() / 3;
-    if n < 2_000 || n > 30_000 || pts.len() != n * 3 {
-        return false;
+    if n < 1_500 || n > 35_000 || pts.len() != n * 3 {
+        return Err("vert_count");
     }
     let mut lo = [f64::INFINITY; 3];
     let mut hi = [f64::NEG_INFINITY; 3];
@@ -391,7 +390,7 @@ pub fn is_head_shaped_mesh(pts: &[f64]) -> bool {
         let y = pts[3 * i + 1];
         let z = pts[3 * i + 2];
         if !x.is_finite() || !y.is_finite() || !z.is_finite() {
-            return false;
+            return Err("non_finite");
         }
         if x < lo[0] { lo[0] = x; }
         if x > hi[0] { hi[0] = x; }
@@ -404,16 +403,33 @@ pub fn is_head_shaped_mesh(pts: &[f64]) -> bool {
     let sy = hi[1] - lo[1];
     let sz = hi[2] - lo[2];
     let cx = 0.5 * (lo[0] + hi[0]);
-    if !(0.11..=0.34).contains(&sx)
-        || !(0.13..=0.36).contains(&sy)
-        || !(0.14..=0.44).contains(&sz)
-        || cx.abs() > 0.08
-        || hi[2] < 0.30
-        || lo[2] < 0.10
-    {
-        return false;
+    if !(0.10..=0.36).contains(&sx) {
+        return Err("x_span");
     }
-    fs_landmarks(pts).is_some()
+    if !(0.11..=0.38).contains(&sy) {
+        return Err("y_span");
+    }
+    if !(0.13..=0.46).contains(&sz) {
+        return Err("z_span");
+    }
+    if cx.abs() > 0.10 {
+        return Err("off_center");
+    }
+    if hi[2] < 0.25 || lo[2] < 0.05 {
+        return Err("low_z");
+    }
+    if fs_landmarks(pts).is_none() {
+        return Err("no_landmarks");
+    }
+    Ok(())
+}
+
+/// Validates whether a decoded `0x4042` vertex mesh (`[x, y, z, ...]`, GTA VI model meters)
+/// has true human head geometry (bounding box + centered midline + nose/menton landmarks).
+/// Used to identify swapped/NPC heads (e.g. Mandy, Vicki) whose upper header dword differs from
+/// Lucia/Jason's `FM_SIG_L0` while rejecting shirts, hair, pants, hands, and accessories.
+pub fn is_head_shaped_mesh(pts: &[f64]) -> bool {
+    diagnose_head_shaped_mesh(pts).is_ok()
 }
 
 /// Tooth-protection mask applied to all 8 Jaw & Chin sliders so jaw/chin deformation never pushes
@@ -805,6 +821,11 @@ mod runtime {
     #[inline]
     fn safe_read_u32(addr: usize) -> Option<u32> {
         crate::safe_mem::try_read::<u32>(addr)
+    }
+
+    #[inline]
+    fn safe_read_u16(addr: usize) -> Option<u16> {
+        crate::safe_mem::try_read::<u16>(addr)
     }
 
     /// Zero-syscall VEH-guarded write via `crate::safe_mem::try_write_bytes`!
@@ -1444,220 +1465,212 @@ mod runtime {
         v >= 0x1000_0000 && v < 0x0000_7FFF_FFFF_FFFF && (v & 7) == 0
     }
 
-    fn read_node_u64s(at: usize, out: &mut [u64; 128]) -> usize {
-        // Probe the first qword before reading a full 1 KiB block so an unmapped integer/float
-        // value never triggers TWO back-to-back Windows VEH kernel exceptions!
-        let Some(first) = safe_read_u64(at) else {
-            return 0;
-        };
-        let byte_out = unsafe { core::slice::from_raw_parts_mut(out.as_mut_ptr() as *mut u8, 0x400) };
-        if safe_read(at, byte_out) {
-            return 128;
-        }
-        let rem = (0x1000 - (at & 0xFFF)).min(0x400) & !7usize;
-        if rem >= 8 && safe_read(at, &mut byte_out[..rem]) {
-            rem / 8
-        } else {
-            out[0] = first;
-            1
-        }
+    #[derive(Clone, Copy, Default)]
+    struct WalkDiag {
+        drws: usize,
+        vbs: usize,
+        blobs_4042: usize,
+        top_rej: [(usize, u32, u64, &'static str); 3],
+        top_rej_n: usize,
     }
 
-    #[inline]
-    fn in_cached_res(ranges: &[(usize, usize)], v: usize) -> bool {
-        (v & 7) == 0 && ranges.iter().any(|&(lo, hi)| v >= lo && v < hi)
-    }
-
-    /// Caches the committed `VirtualQuery` memory region AND `AllocationBase` containing `addr`
-    /// so `in_resource_memory` seamlessly spans the entire multi-GB RAGE resource reservation
-    /// (`0x2F00000000..0x3500000000`) across sub-regions without a 400k-`VirtualQuery` loop!
-    fn cache_res_range_for(mgr: &mut MeshMgr, addr: usize) {
-        if !plain_ptr(addr) || in_cached_res(&mgr.res_ranges, addr) {
-            return;
-        }
-        let Some(mbi) = vq(addr) else {
-            return;
-        };
-        if mbi.state != MEM_COMMIT
-            || (mbi.protect & (PAGE_GUARD | PAGE_NOACCESS)) != 0
-            || (mbi.protect & 0xFF) == 0
-            || mbi.region_size == 0
-        {
-            return;
-        }
-        let lo = mbi.base_address;
-        let hi = lo.saturating_add(mbi.region_size);
-        if hi <= lo {
-            return;
-        }
-        if mbi.allocation_base != 0 && !mgr.alloc_bases.contains(&mbi.allocation_base) {
-            if mgr.alloc_bases.len() >= 32 {
-                mgr.alloc_bases.clear();
-            }
-            mgr.alloc_bases.push(mbi.allocation_base);
-        }
-        if mgr.res_ranges.len() >= 256 {
-            mgr.res_ranges.clear();
-        }
-        mgr.res_ranges.push((lo, hi));
-    }
-
-    /// Returns `true` if `addr` lies in any committed sub-region belonging to a cached RAGE
-    /// resource `AllocationBase`, lazily caching newly encountered sub-regions of the same reservation.
-    fn in_resource_memory(mgr: &mut MeshMgr, addr: usize) -> bool {
-        if !plain_ptr(addr) {
-            return false;
-        }
-        if in_cached_res(&mgr.res_ranges, addr) {
-            return true;
-        }
-        let Some(mbi) = vq(addr) else {
-            return false;
-        };
-        if mbi.state != MEM_COMMIT
-            || (mbi.protect & (PAGE_GUARD | PAGE_NOACCESS)) != 0
-            || (mbi.protect & 0xFF) == 0
-            || mbi.region_size == 0
-            || mbi.allocation_base == 0
-        {
-            return false;
-        }
-        if !mgr.alloc_bases.contains(&mbi.allocation_base) {
-            return false;
-        }
-        let lo = mbi.base_address;
-        let hi = lo.saturating_add(mbi.region_size);
-        if hi > lo {
-            if mgr.res_ranges.len() >= 256 {
-                mgr.res_ranges.clear();
-            }
-            mgr.res_ranges.push((lo, hi));
-        }
-        true
-    }
-
-    /// Probes `v` as a candidate swapped/NPC `0x4042` head vertex blob (e.g. Mandy, Vicki) whose
-    /// upper header dword differs from Lucia/Jason's `FM_SIG_L0`.
-    fn probe_generic_head_blob(v: usize, candidates: &mut Vec<FmBlob>) {
-        if (v & 0xF) != 0 || v < 0x1_0000 || v >= 0x0000_7FFF_FFFF_FFFF {
-            return;
-        }
-        if candidates.iter().any(|b| b.at == v) {
-            return;
-        }
-        if safe_read_u32(v) != Some(0x4042) {
-            return;
-        }
-        let mut hdr = [0u8; 0x80];
-        if !safe_read(v, &mut hdr) {
-            return;
-        }
-        if let Some(blob) = fm_parse_live(v, &hdr) {
-            if (2_000..=30_000).contains(&blob.n) && candidates.len() < 48 {
-                candidates.push(blob);
+    impl WalkDiag {
+        fn note_rej(&mut self, at: usize, n: u32, sig: u64, why: &'static str) {
+            if self.top_rej_n < 3 {
+                self.top_rej[self.top_rej_n] = (at, n, sig, why);
+                self.top_rej_n += 1;
             }
         }
     }
 
-    /// Direct 2-hop resource-scoped pointer walk (`< 0.2 ms`, zero non-pointer VEH faults):
-    /// `ped + 0x28 -> +0x150 -> (+0x28 count, +0x30 array)` walking highest LOD FIRST (`l = 2, 1, 0`,
-    /// per GTA VI's lowest-detail-first appearance table!).
-    /// - Pass 1 (instant): matches exact story head `FM_SIG_L0` (`0x03D6_C426_0000_4042`).
-    /// - Pass 2 (fallback for Mandy / Vicki / swapped NPC heads): evaluates 16B-aligned `0x4042`
-    ///   blobs (`2,000..=30,000` verts) via `is_head_shaped_mesh()` and picks the highest-vertex head!
-    fn fm_ped_head(mgr: &mut MeshMgr, ped: usize) -> usize {
-        if ped < 0x1_0000 {
-            return 0;
-        }
-        let Some(handler) = safe_read_u64(ped + 0x28).map(|v| v as usize) else {
-            return 0;
+    /// Collects all unique `rmcDrawable*` pointers attached to `ped` via verified GTA VI `1.0.2.1`
+    /// `CPedDrawHandler` (`viper_rt::layout::game::native_mesh`) in strict HD -> MID -> LOW order!
+    fn collect_ped_drawables(ped: usize, out: &mut Vec<usize>) {
+        use viper_rt::layout::game::{ENTITY_DRAWABLE, native_mesh as nm};
+        let Some(dh) = safe_read_u64(ped + ENTITY_DRAWABLE).map(|v| v as usize) else {
+            return;
         };
-        if !plain_ptr(handler) {
-            return 0;
+        if !plain_ptr(dh) {
+            return;
         }
-        let Some(app) = safe_read_u64(handler + 0x150).map(|v| v as usize) else {
-            return 0;
+        let mut push_unique = |p: usize| {
+            if plain_ptr(p) && !out.contains(&p) && out.len() < 192 {
+                out.push(p);
+            }
         };
-        if !plain_ptr(app) {
-            return 0;
-        }
-        let Some(cnt) = safe_read_u32(app + 0x28) else {
-            return 0;
-        };
-        let Some(arr) = safe_read_u64(app + 0x30).map(|v| v as usize) else {
-            return 0;
-        };
-        if cnt == 0 || cnt > 64 || !plain_ptr(arr) {
-            return 0;
-        }
-        let el_u64s = (cnt as usize) * 10;
-        let mut el = vec![0u64; el_u64s];
-        let el_bytes =
-            unsafe { core::slice::from_raw_parts_mut(el.as_mut_ptr() as *mut u8, el_u64s * 8) };
-        if !safe_read(arr, el_bytes) {
-            return 0;
-        }
 
-        // Seed cached resource reservations for every known blob and drawable root.
-        for idx in 0..mgr.blobs.len() {
-            let at = mgr.blobs[idx].at;
-            cache_res_range_for(mgr, at);
-        }
-        for e in 0..(cnt as usize) {
-            for l in 0..3usize {
-                let res = el[e * 10 + l * 3] as usize;
-                cache_res_range_for(mgr, res);
+        // Check BOTH live render data (`+0x158`) and main render data (`+0x150`), walking HD -> MID -> LOW.
+        let mut rds = [0usize; 2];
+        let mut n_rds = 0usize;
+        for off in [nm::DH_RENDER_DATA_RENDER, nm::DH_RENDER_DATA_MAIN] {
+            if let Some(rd) = safe_read_u64(dh + off).map(|v| v as usize) {
+                if plain_ptr(rd) && !rds[..n_rds].contains(&rd) {
+                    rds[n_rds] = rd;
+                    n_rds += 1;
+                }
             }
         }
 
-        let mut a = [0u64; 128];
-        let mut b = [0u64; 128];
-        let mut roots: BTreeSet<usize> = BTreeSet::new();
-        let mut seen: BTreeSet<usize> = BTreeSet::new();
-        let mut generic_cands: Vec<FmBlob> = Vec::new();
-        let faults0 = crate::safe_mem::faults();
-        const MAX_HOP_FAULTS: u64 = 48;
-        const MAX_HOPS_PER_ROOT: usize = 64;
-        const MAX_SEEN_TOTAL: usize = 4096;
-
-        // GTA VI stores piece models lowest-detail-first (`l = 0` low -> `l = 2` LOD0 high),
-        // so walking `[2, 1, 0]` hits the high-poly LOD0 head first!
-        for l in [2usize, 1, 0] {
-            for e in 0..(cnt as usize) {
-                let res = el[e * 10 + l * 3] as usize;
-                if !plain_ptr(res) || !roots.insert(res) {
+        for slot_off in [nm::COMP_DRW_HD, nm::COMP_DRW_MID, nm::COMP_DRW_LOW] {
+            for &rd in &rds[..n_rds] {
+                let c1 = safe_read_u32(rd + nm::RD_COMP_COUNT).unwrap_or(0);
+                let c2 = safe_read_u32(rd + 0x28).unwrap_or(0);
+                let cnt = c1.max(c2).min(64) as usize;
+                if cnt == 0 {
                     continue;
                 }
-                if check_or_register_head_blob(mgr, res) {
-                    return res;
-                }
-                probe_generic_head_blob(res, &mut generic_cands);
-                seen.insert(res);
-                let na = read_node_u64s(res, &mut a);
-                let mut root_hops = 0usize;
-                for &va_u64 in &a[..na] {
-                    let va = va_u64 as usize;
-                    if check_or_register_head_blob(mgr, va) {
-                        return va;
-                    }
-                    if !in_resource_memory(mgr, va)
-                        || root_hops >= MAX_HOPS_PER_ROOT
-                        || seen.len() >= MAX_SEEN_TOTAL
-                        || crate::safe_mem::faults().saturating_sub(faults0) >= MAX_HOP_FAULTS
-                        || !seen.insert(va)
-                    {
+                // Authoritative main component draw table (`+0x30`, stride `0x50`) + synced render
+                // component draw table (`RD_COMP_ENTRIES = +0x48`, stride `COMP_ENTRY_STRIDE = 0x60`).
+                const RD_COMP_ENTRIES_MAIN: usize = 0x30;
+                const COMP_MAIN_STRIDE: usize = 0x50;
+                for (tbl_off, stride) in [
+                    (nm::RD_COMP_ENTRIES, nm::COMP_ENTRY_STRIDE),
+                    (RD_COMP_ENTRIES_MAIN, COMP_MAIN_STRIDE),
+                ] {
+                    let Some(entries) = safe_read_u64(rd + tbl_off).map(|v| v as usize) else {
+                        continue;
+                    };
+                    if !plain_ptr(entries) {
                         continue;
                     }
-                    probe_generic_head_blob(va, &mut generic_cands);
-                    root_hops += 1;
-                    let nb = read_node_u64s(va, &mut b);
-                    for &vb_u64 in &b[..nb] {
-                        let vb = vb_u64 as usize;
-                        if check_or_register_head_blob(mgr, vb) {
-                            return vb;
+                    for i in 0..cnt {
+                        if let Some(drw) =
+                            safe_read_u64(entries + i * stride + slot_off).map(|v| v as usize)
+                        {
+                            push_unique(drw);
                         }
-                        if in_cached_res(&mgr.res_ranges, vb) || in_resource_memory(mgr, vb) {
-                            probe_generic_head_blob(vb, &mut generic_cands);
+                    }
+                }
+            }
+        }
+
+        // Also inspect the ped's direct single drawable (`dh + 0x08`) for non-metaped / NPC models.
+        if let Some(direct) = safe_read_u64(dh + nm::DH_DRAWABLE).map(|v| v as usize) {
+            push_unique(direct);
+        }
+    }
+
+    /// Probes one vertex-buffer CPU address (`vb_cpu` from `grcVertexBuffer + 0x18`) — checking both
+    /// `vb_cpu` directly (standard RAGE9 SoA 128-byte header start) and `vb_cpu - 0x80` fallback.
+    /// Returns `Some(at)` immediately on a Pass-1 exact story head (`FM_SIG_L0`), or appends valid
+    /// `0x4042` Pass-2 candidates (`1,500..=35,000` verts) for Mandy/Vicki/NPC head matching!
+    fn probe_vb_cpu_for_head(
+        mgr: &mut MeshMgr,
+        vb_cpu: usize,
+        candidates: &mut Vec<FmBlob>,
+        diag: &mut WalkDiag,
+    ) -> Option<usize> {
+        let mut try_addrs = [0usize; 2];
+        let mut n_try = 0usize;
+        if vb_cpu >= 0x1_0000 && vb_cpu < 0x0000_7FFF_FFFF_FFFF {
+            try_addrs[n_try] = vb_cpu;
+            n_try += 1;
+        }
+        if vb_cpu >= 0x1_0080 && vb_cpu < 0x0000_7FFF_FFFF_FFFF {
+            try_addrs[n_try] = vb_cpu - 0x80;
+            n_try += 1;
+        }
+        for &at in &try_addrs[..n_try] {
+            if (at & 0xF) != 0 {
+                continue;
+            }
+            let Some(sig) = safe_read_u64(at) else {
+                continue;
+            };
+            if (sig & 0xFFFF) != 0x4042 {
+                continue;
+            }
+            let mut hdr = [0u8; 0x80];
+            if !safe_read(at, &mut hdr) {
+                continue;
+            }
+            let Some(blob) = fm_parse_live(at, &hdr) else {
+                continue;
+            };
+            diag.blobs_4042 += 1;
+            if sig == FM_SIG_L0 {
+                register_blob(mgr, blob);
+                return Some(at);
+            }
+            if (1_500..=35_000).contains(&blob.n)
+                && !candidates.iter().any(|b| b.at == at)
+                && candidates.len() < 48
+            {
+                candidates.push(blob);
+            }
+            break;
+        }
+        None
+    }
+
+    /// Deterministic RAGE9 `CPedDrawHandler -> Drawable -> LOD -> Model -> Geometry -> grcVertexBuffer
+    /// -> vb_cpu` head finder (`< 0.05 ms`, ZERO `VirtualQuery`, ZERO `alloc_bases` guessing, ZERO
+    /// 4-minute full-memory scans!):
+    /// - Pass 1 (instant): matches exact story head `FM_SIG_L0` (`0x03D6_C426_0000_4042`) on Lucia/Jason.
+    /// - Pass 2 (swapped/NPC heads — Mandy, Vicki, etc.): evaluates all `0x4042` vertex blobs owned by
+    ///   this ped (`1,500..=35,000` verts, sorted highest-detail first) via `diagnose_head_shaped_mesh()`!
+    fn fm_ped_head_with_diag(mgr: &mut MeshMgr, ped: usize) -> (usize, WalkDiag) {
+        use viper_rt::layout::game::native_mesh as nm;
+        let mut diag = WalkDiag::default();
+        if ped < 0x1_0000 {
+            return (0, diag);
+        }
+
+        let mut drws: Vec<usize> = Vec::with_capacity(48);
+        collect_ped_drawables(ped, &mut drws);
+        diag.drws = drws.len();
+        if drws.is_empty() {
+            return (0, diag);
+        }
+
+        let mut seen_vbs: BTreeSet<usize> = BTreeSet::new();
+        let mut generic_cands: Vec<FmBlob> = Vec::new();
+
+        for &drw in &drws {
+            for lod_i in 0..4usize {
+                let Some(lod) = safe_read_u64(drw + nm::DRAWABLE_LODS + lod_i * 8).map(|v| v as usize) else {
+                    continue;
+                };
+                if !plain_ptr(lod) {
+                    continue;
+                }
+                let Some(models) = safe_read_u64(lod + nm::LOD_MODELS).map(|v| v as usize) else {
+                    continue;
+                };
+                let mcnt = safe_read_u16(lod + nm::LOD_COUNT).unwrap_or(0).min(16) as usize;
+                if !plain_ptr(models) || mcnt == 0 {
+                    continue;
+                }
+                for mi in 0..mcnt {
+                    let Some(model) = safe_read_u64(models + mi * 8).map(|v| v as usize) else {
+                        continue;
+                    };
+                    if !plain_ptr(model) {
+                        continue;
+                    }
+                    let Some(geoms) = safe_read_u64(model + nm::MODEL_GEOMS).map(|v| v as usize) else {
+                        continue;
+                    };
+                    let gcnt = safe_read_u16(model + nm::MODEL_GEOM_COUNT).unwrap_or(0).min(16) as usize;
+                    if !plain_ptr(geoms) || gcnt == 0 {
+                        continue;
+                    }
+                    for gi in 0..gcnt {
+                        let Some(geom) = safe_read_u64(geoms + gi * 8).map(|v| v as usize) else {
+                            continue;
+                        };
+                        if !plain_ptr(geom) {
+                            continue;
+                        }
+                        if let Some(vb) = safe_read_u64(geom + nm::GEOM_VB).map(|v| v as usize) {
+                            if plain_ptr(vb) && seen_vbs.insert(vb) {
+                                diag.vbs += 1;
+                                if let Some(vb_cpu) = safe_read_u64(vb + nm::VB_GPU_ADDR).map(|v| v as usize) {
+                                    if let Some(story_at) = probe_vb_cpu_for_head(mgr, vb_cpu, &mut generic_cands, &mut diag) {
+                                        return (story_at, diag);
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1665,12 +1678,11 @@ mod runtime {
         }
 
         // Pass 2: No `FM_SIG_L0` story head was worn (e.g. Mandy / Vicki / NPC character swap!).
-        // Pick the highest-vertex `0x4042` blob that passes strict human head geometry + landmarks!
+        // Pick the highest-vertex `0x4042` blob belonging to this ped that passes human head geometry!
         generic_cands.sort_by(|x, y| y.n.cmp(&x.n));
         for blob in generic_cands {
-            // If already registered & verified in `mgr.blobs`, reuse immediately without re-decoding!
             if mgr.blobs.iter().any(|b| b.at == blob.at) {
-                return blob.at;
+                return (blob.at, diag);
             }
             let bytes = (blob.n as usize) * 8;
             let mut raw = vec![0u64; blob.n as usize];
@@ -1678,16 +1690,26 @@ mod runtime {
                 core::slice::from_raw_parts_mut(raw.as_mut_ptr() as *mut u8, bytes)
             };
             if !safe_read(blob.at + 0x80, raw_bytes) {
+                diag.note_rej(blob.at, blob.n, blob.sig, "read_fail");
                 continue;
             }
             let pts = fm_decode_all(&raw, blob.axis_mode, &blob.base, &blob.step);
-            if is_head_shaped_mesh(&pts) {
-                let at = blob.at;
-                register_blob(mgr, blob);
-                return at;
+            match diagnose_head_shaped_mesh(&pts) {
+                Ok(()) => {
+                    let at = blob.at;
+                    register_blob(mgr, blob);
+                    return (at, diag);
+                }
+                Err(why) => {
+                    diag.note_rej(blob.at, blob.n, blob.sig, why);
+                }
             }
         }
-        0
+        (0, diag)
+    }
+
+    fn fm_ped_head(mgr: &mut MeshMgr, ped: usize) -> usize {
+        fm_ped_head_with_diag(mgr, ped).0
     }
 
     fn start_scan(mgr: &mut MeshMgr) {
@@ -1957,7 +1979,7 @@ mod runtime {
         let check = now_ms >= mgr.next_check_ms[slot];
         if check {
             mgr.next_check_ms[slot] = now_ms.saturating_add(1_000);
-            let at = fm_ped_head(mgr, ped);
+            let (at, diag) = fm_ped_head_with_diag(mgr, ped);
             if at != 0 && is_shared_with_other_ped(mgr, at, ped, other_peds) {
                 if mgr.heads[slot].at == at && mgr.heads[slot].mine {
                     let _ = restore_head(mgr, slot, now_ms);
@@ -1974,15 +1996,28 @@ mod runtime {
                     mgr.last_miss_log_ms = now_ms;
                     let nz = want.iter().filter(|&&v| v.abs() >= 1e-4).count();
                     let who = if slot == 0 { "Jason" } else { "Lucia" };
+                    let mut rej_str = alloc::string::String::new();
+                    for i in 0..diag.top_rej_n {
+                        let (rat, rn, rsig, rwhy) = diag.top_rej[i];
+                        if i > 0 {
+                            rej_str.push_str(", ");
+                        }
+                        let _ = core::fmt::Write::write_fmt(
+                            &mut rej_str,
+                            format_args!("{rat:#x}:n={rn}:sig={rsig:#x}:{rwhy}"),
+                        );
+                    }
                     viper::log!(
-                        "face_mesh: no LOD0 0x4042 head found on {who} (ped={ped:#x}, cached_blobs={}, alloc_bases={}, active_mesh_sliders={nz})",
-                        mgr.blobs.len(),
-                        mgr.alloc_bases.len()
+                        "face_mesh: no LOD0 0x4042 head found on {who} (ped={ped:#x}, drws={}, vbs={}, blobs_4042={}, cached_blobs={}, active_mesh_sliders={nz}, rej=[{rej_str}])",
+                        diag.drws,
+                        diag.vbs,
+                        diag.blobs_4042,
+                        mgr.blobs.len()
                     );
                 }
-                // Only fall back to <= 2 ms/tick scan if direct 2-hop walk missed, with exponential
-                // backoff (15s -> 60s -> 300s) so non-matching outfits NEVER loop full-address scans!
-                if any && now_ms >= mgr.next_scan_ms && !mgr.scanner.active {
+                // Only fall back to <= 2 ms/tick scan when `CPedDrawHandler` yielded 0 drawables
+                // (never waste minutes scanning 128 TB when we already walked all of the ped's own VBs!).
+                if any && diag.drws == 0 && now_ms >= mgr.next_scan_ms && !mgr.scanner.active {
                     let delay = match mgr.scanner.scan_gen {
                         0 => 15_000,
                         1 => 60_000,
@@ -2408,21 +2443,22 @@ mod tests {
             let z = 0.48 + 0.22 * v;
             head.extend_from_slice(&[x, y, z]);
         }
-        assert!(is_head_shaped_mesh(&head), "valid swapped head mesh must pass");
+        assert_eq!(diagnose_head_shaped_mesh(&head), Ok(()), "valid swapped head mesh must pass");
 
         // Reject full-body / torso shirt mesh (too wide & tall).
         let mut shirt = head.clone();
         shirt[0] = -0.25;
         shirt[3] = 0.25;
         shirt[5] = 0.05;
-        assert!(!is_head_shaped_mesh(&shirt), "torso/shirt mesh must be rejected");
+        assert_eq!(diagnose_head_shaped_mesh(&shirt), Err("x_span"), "torso/shirt mesh must report x_span");
 
         // Reject shoe/foot mesh sitting near Z = 0.
         let mut foot = head.clone();
         for c in foot.chunks_exact_mut(3) {
             c[2] -= 0.50;
         }
-        assert!(!is_head_shaped_mesh(&foot), "low-Z foot mesh must be rejected");
+        assert_eq!(diagnose_head_shaped_mesh(&foot), Err("low_z"), "low-Z foot mesh must report low_z");
+        assert_eq!(diagnose_head_shaped_mesh(&head[..300]), Err("vert_count"));
     }
 
     #[test]
