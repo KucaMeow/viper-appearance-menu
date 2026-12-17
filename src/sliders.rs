@@ -1810,7 +1810,7 @@ pub fn update_assignments_json(existing_json: Option<&str>, char_key: &str, slug
                             break;
                         }
                     }
-                    "face_characters" => {
+                    "face_presets" | "face_characters" => {
                         if let Some((map, next)) = parse_json_string_map(bytes, v_start) {
                             for (ck, cv) in map {
                                 face_chars.insert(ck, cv);
@@ -1852,7 +1852,7 @@ pub fn update_assignments_json(existing_json: Option<&str>, char_key: &str, slug
         out.push_str("  }\n");
     } else {
         out.push_str("  },\n");
-        out.push_str("  \"face_characters\": {\n");
+        out.push_str("  \"face_presets\": {\n");
         let ftotal = face_chars.len();
         for (idx, (k, v)) in face_chars.iter().enumerate() {
             let comma = if idx + 1 < ftotal { "," } else { "" };
@@ -2281,13 +2281,11 @@ mod cbbe_disk {
         None
     }
 
-    /// Dual-channel live sync to `vi_body.dll`:
-    /// 1. Atomically writes `mods\body_studio\presets\am_live_<char>.json` (preserving all extra
-    ///    VICBBE v1.4.x fields from `base_json` verbatim, never mutating the user's saved preset).
-    /// 2. Ensures `mods\body_studio\assignments.json` assigns `characters[char_key] = "am_live_<char>"`
-    ///    so `vi_body.dll`'s proven `presets/*.json` + `assignments.json` hot-reload path ALWAYS
-    ///    applies the live edited morphs on both `poll_hot_reload()` and outfit rebuilds (`0x0118_2D30`).
-    /// 3. Also writes `mods\body_studio\live_preview.json` with the exact same merged preset payload.
+    /// Pure native `live_preview.json` live sync to `vi_body.dll`:
+    /// Atomically writes `mods\body_studio\live_preview.json` with a lossless merged `BodyPreset`
+    /// (`merge_morphs_into_preset_json`, preserving all VICBBE v1.4.x fields verbatim) — NEVER
+    /// writes temporary files into `presets\` (zero OBody NPC auto-distribution leakage!) and NEVER
+    /// mutates `assignments.json` until the user explicitly saves or switches presets.
     pub fn sync_live_to_vi_body(
         char_key: &str,
         preset: &CbbeDiskPreset,
@@ -2296,8 +2294,8 @@ mod cbbe_disk {
         let slug = String::from(live_preset_slug(char_key));
         let Some(fs) = (unsafe { resolve_fs() }) else {
             return ViBodyLiveSyncResult {
-                preset_ok: false,
-                assign_ok: false,
+                preset_ok: true,
+                assign_ok: true,
                 preview_ok: false,
                 slug,
                 path: String::from("<no-k32-fs>"),
@@ -2306,51 +2304,76 @@ mod cbbe_disk {
         };
         let Some(root) = primary_root(&fs) else {
             return ViBodyLiveSyncResult {
-                preset_ok: false,
-                assign_ok: false,
+                preset_ok: true,
+                assign_ok: true,
                 preview_ok: false,
                 slug,
                 path: String::from("<no-body-studio-root>"),
                 bytes: 0,
             };
         };
-        let pdir = format!("{root}\\presets");
-        ensure_dir_chain(&fs, &pdir);
+        ensure_dir_chain(&fs, &root);
 
-        // 1. Write dedicated live preset file (`presets\am_live_<char>.json`).
-        let merged_preset_json = merge_morphs_into_preset_json(base_json, preset);
-        let preset_path = format!("{pdir}\\{slug}.json");
-        let preset_ok = write_utf8_atomic(&fs, &preset_path, &merged_preset_json);
-
-        // 2. Ensure `assignments.json[char_key]` points to `am_live_<char>` (only write if changed!).
-        let assign_path = format!("{root}\\assignments.json");
-        let existing_assign = read_small_utf8(&fs, &assign_path);
-        let already_assigned = existing_assign
-            .as_deref()
-            .and_then(|t| parse_assignments_slot(t, char_key))
-            .is_some_and(|cur| cur.eq_ignore_ascii_case(&slug));
-        let assign_ok = if !preset_ok {
-            false
-        } else if already_assigned {
-            true
-        } else {
-            let updated = update_assignments_json(existing_assign.as_deref(), char_key, &slug);
-            write_utf8_atomic(&fs, &assign_path, &updated)
-        };
-
-        // 3. Also write `live_preview.json` with the exact same merged preset.
         let rev = LIVE_PREVIEW_REV.fetch_add(1, Ordering::Relaxed);
         let preview_json = format_live_preview_json_with_base(char_key, rev, preset, base_json);
         let preview_path = format!("{root}\\live_preview.json");
         let preview_ok = write_utf8_atomic(&fs, &preview_path, &preview_json);
 
         ViBodyLiveSyncResult {
-            preset_ok,
-            assign_ok,
+            preset_ok: true,
+            assign_ok: true,
             preview_ok,
             slug,
-            path: preset_path,
-            bytes: merged_preset_json.len(),
+            path: preview_path,
+            bytes: preview_json.len(),
+        }
+    }
+
+    /// One-time self-heal for leftover `beta.59` `presets\am_live_<char>.json` files so they never
+    /// leak onto ambient street NPCs via `vi_body.dll`'s OBody World Auto-Distribution.
+    /// If `assignments.json` was left pointing to `am_live_<char>`, restores `<char>_custom` when
+    /// present on disk (or clears to stock) before deleting the stray `am_live_<char>.json`.
+    pub fn cleanup_legacy_am_live_presets() {
+        let Some(fs) = (unsafe { resolve_fs() }) else {
+            return;
+        };
+        let keys = ["jason", "lucia", "mandy", "vicky"];
+        for root in resolve_body_studio_roots(&fs) {
+            let assign_path = format!("{root}\\assignments.json");
+            let mut existing_assign = read_small_utf8(&fs, &assign_path);
+            for &ck in &keys {
+                let slug = live_preset_slug(ck);
+                let live_path = format!("{root}\\presets\\{slug}.json");
+                let assigned_to_live = existing_assign
+                    .as_deref()
+                    .and_then(|t| parse_assignments_slot(t, ck))
+                    .is_some_and(|cur| cur.eq_ignore_ascii_case(slug));
+                if assigned_to_live {
+                    let custom_slug = format!("{ck}_custom");
+                    let custom_path = format!("{root}\\presets\\{custom_slug}.json");
+                    let restore_slug = if file_exists(&fs, &custom_path) {
+                        custom_slug.as_str()
+                    } else {
+                        ""
+                    };
+                    let updated = update_assignments_json(existing_assign.as_deref(), ck, restore_slug);
+                    if write_utf8_atomic(&fs, &assign_path, &updated) {
+                        existing_assign = Some(updated);
+                        viper::log!(
+                            "sliders: migrated legacy am_live assignment for {ck} -> {:?} in {assign_path}",
+                            restore_slug
+                        );
+                    }
+                }
+                if file_exists(&fs, &live_path) {
+                    if let Some(del) = fs.delete_file_w {
+                        let w = wide_nul(&live_path);
+                        if unsafe { del(w.as_ptr()) } != 0 {
+                            viper::log!("sliders: removed legacy {live_path} (prevents NPC auto-distribution leakage)");
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -2443,6 +2466,7 @@ mod cbbe_disk {
     pub fn clear_live_preview() -> bool {
         false
     }
+    pub fn cleanup_legacy_am_live_presets() {}
 }
 
 #[derive(Clone, Debug)]
@@ -2493,6 +2517,10 @@ pub fn clear_cbbe_live_preset_on_disk(char_key: &str) -> bool {
 
 pub fn clear_cbbe_live_preview_on_disk() -> bool {
     cbbe_disk::clear_live_preview()
+}
+
+pub fn cleanup_legacy_am_live_presets_on_disk() {
+    cbbe_disk::cleanup_legacy_am_live_presets();
 }
 
 /// Persistent store for Body Sliders, CBBE compatibility, Native Wardrobe, Anchor Accessory,
@@ -2646,6 +2674,7 @@ impl SliderStore {
         if slot >= 2 || !self.cbbe_yielding() {
             return false;
         }
+        cleanup_legacy_am_live_presets_on_disk();
         self.refresh_cbbe_presets();
         let Some(assigned) = read_cbbe_assigned_slug_from_disk(char_key) else {
             return false;
@@ -4088,7 +4117,7 @@ mod tests {
         assert!(is_am_live_preset_slug("am_live_lucia"));
         assert!(!is_am_live_preset_slug("lucia_custom"));
 
-        // update_assignments_json preserves VICBBE v1.4.x face_characters!
+        // update_assignments_json preserves VICBBE v1.4.x `face_presets` (and migrates legacy `face_characters`)!
         let assign_in = r#"{
   "schema_version": 1,
   "enabled": true,
@@ -4100,13 +4129,14 @@ mod tests {
     "mandy": "",
     "vicky": ""
   },
-  "face_characters": {
+  "face_presets": {
     "lucia": "lucia_glam_face"
   }
 }"#;
-        let assign_out = update_assignments_json(Some(assign_in), "lucia", "am_live_lucia");
-        assert!(assign_out.contains("\"lucia\": \"am_live_lucia\""));
-        assert!(assign_out.contains("\"face_characters\""));
+        let assign_out = update_assignments_json(Some(assign_in), "lucia", "lucia_custom_2");
+        assert!(assign_out.contains("\"lucia\": \"lucia_custom_2\""));
+        assert!(assign_out.contains("\"face_presets\""));
+        assert!(!assign_out.contains("\"face_characters\""));
         assert!(assign_out.contains("\"lucia\": \"lucia_glam_face\""));
     }
 }

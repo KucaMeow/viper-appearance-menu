@@ -3662,10 +3662,37 @@ impl Wardrobe {
         merge_clothing_only(current, preset, |h| self.is_identity_hash(h))
     }
 
+    /// Identity check for `Body Only` persistence mode (`saved_body` & `merge_preset_body_only`):
+    /// identical to `is_identity_hash` EXCEPT earrings & piercings (`Slot::Piercing` /
+    /// `anchor::is_piercing_kind`) are treated as **wearable Safehouse Wardrobe accessories** so
+    /// `Body Only` mode NEVER auto-unequips earrings equipped in the Wardrobe and NEVER saves
+    /// stale floating piercings into `profiles.txt`!
+    fn is_body_only_identity_hash(&self, hash: u32) -> bool {
+        if let Some(&k) = self.by_hash.get(&hash) {
+            let p = &self.pieces[k];
+            if p.slot == Slot::Piercing || anchor::is_piercing_kind(p.kind_hash) {
+                return false;
+            }
+            return is_identity_piece(p.body, p.slot, p.kind);
+        }
+        let Some(kind_hash) = self.piece_kind_of(hash) else {
+            return false;
+        };
+        if anchor::is_piercing_kind(kind_hash) {
+            return false;
+        }
+        if let Some((_, place)) = kinds::find(kind_hash) {
+            return is_identity_section(place)
+                || under(place, BODY_SHAPE)
+                || under(place, "Body parts");
+        }
+        false
+    }
+
     /// Applies only identity/body/morph/hair items from `preset` (or saved body profile) onto
-    /// `current`, preserving all current wearable clothing & accessory items.
+    /// `current`, preserving all current wearable clothing, accessory, and earring/piercing items.
     fn merge_preset_body_only(&self, current: &[Item], preset: &[Item]) -> Vec<Item> {
-        merge_body_only(current, preset, |h| self.is_identity_hash(h))
+        merge_body_only(current, preset, |h| self.is_body_only_identity_hash(h))
     }
 
     /// When CBBE / external body mod compatibility (`vi_body.dll` / CBBE / VISF) is active,
@@ -5147,8 +5174,11 @@ impl Wardrobe {
         let by_hash = &self.by_hash;
         let pieces = &self.pieces;
         let is_id = |h: u32| {
-            by_hash.get(&h).map_or(true, |&k| {
+            by_hash.get(&h).map_or(false, |&k| {
                 let p = &pieces[k];
+                if p.slot == Slot::Piercing || anchor::is_piercing_kind(p.kind_hash) {
+                    return false;
+                }
                 is_identity_piece(p.body, p.slot, p.kind)
             })
         };
@@ -5885,14 +5915,11 @@ impl Wardrobe {
                     None => String::from("none"),
                 };
                 viper::log!(
-                    "sliders: vi_body sync -> {} (target={char_key}, slug={}, name={:?}, gender={}, ch={ch_diag}, channels={ch_n}, bytes={}, preset_ok={}, assign_ok={}, preview_ok={}, direct=({e_ok},{r_ok}))",
+                    "sliders: vi_body live_preview -> {} (target={char_key}, name={:?}, gender={}, ch={ch_diag}, channels={ch_n}, bytes={}, ok={}, direct=({e_ok},{r_ok}))",
                     res.path,
-                    res.slug,
                     preset.name,
                     preset.gender.as_str(),
                     res.bytes,
-                    res.preset_ok,
-                    res.assign_ok,
                     res.preview_ok,
                 );
             }

@@ -193,17 +193,27 @@ impl AnchorMemory {
 pub const USUAL_VARIANT: u32 = 0x44E2_1C90;
 
 /// Legacy `_mr1_` NPC ear/body piercing hashes that `beta.43..beta.52` previously used as
-/// resident anchors and that float visibly off Jason's & Lucia's head/body:
-/// - `0x1C69_E1D1` / `0xD8BA_063D`: `piercinginvearlobesstud_mr1_000_regular_base_full`
-/// - `0x59BC_045A`: `bodypiercingsmulti_mr1_000_combo_ws00_full`
+/// resident anchors:
+/// - `0x59BC_045A`: `bodypiercingsmulti_mr1_000_combo_ws00_full` (multi-body/ear piercing combo
+///   that clips/floats visibly near Jason's neck — ALWAYS strip!)
+/// - `0x1C69_E1D1` / `0xD8BA_063D`: `piercinginvearlobesstud_mr1_000_regular_base_full` (standard
+///   male earlobe stud — ONLY strip if worn as a bare 0-clothing anchor or in `saved_body`, NEVER
+///   when the player intentionally equips Jason's standard wardrobe earrings on a clothed outfit!).
 pub const LEGACY_FLOATING_ANCHORS: [u32; 3] = [0x1C69_E1D1, 0xD8BA_063D, 0x59BC_045A];
+pub const LEGACY_ALWAYS_STRIP_ANCHORS: [u32; 1] = [0x59BC_045A];
 
 #[inline]
 pub const fn is_legacy_floating_anchor(hash: u32) -> bool {
     matches!(hash, 0x1C69_E1D1 | 0xD8BA_063D | 0x59BC_045A)
 }
 
-/// Strips any stale `beta.43..beta.52` legacy floating piercing anchor hashes from `items`.
+#[inline]
+pub const fn is_legacy_always_strip_anchor(hash: u32) -> bool {
+    matches!(hash, 0x59BC_045A)
+}
+
+/// Strips any stale `beta.43..beta.52` legacy floating piercing anchor hashes unconditionally
+/// (used for cleaning `saved_body` profiles and bare 0-clothing peds).
 /// Returns `Some(cleaned)` iff at least one stale hash was removed.
 pub fn strip_legacy_floating_anchors(items: &[Item]) -> Option<Vec<Item>> {
     if !items.iter().any(|i| is_legacy_floating_anchor(i.hash)) {
@@ -214,6 +224,35 @@ pub fn strip_legacy_floating_anchors(items: &[Item]) -> Option<Vec<Item>> {
             .iter()
             .copied()
             .filter(|i| !is_legacy_floating_anchor(i.hash))
+            .collect(),
+    )
+}
+
+/// Context-aware live ped cleanup for legacy `beta.43..beta.52` floating anchors:
+/// - Always strips `0x59BC_045A` (`bodypiercingsmulti_mr1_000_combo_ws00_full`, which floats/clips
+///   in the air near Jason's neck).
+/// - Strips `0x1C69_E1D1` / `0xD8BA_063D` (`piercinginvearlobesstud_mr1_000_regular_base_full`)
+///   ONLY when `!has_non_piercing_clothes` (i.e. it was attached as a bare anti-reset anchor, NOT
+///   intentionally equipped by the player in the Safehouse Wardrobe!).
+pub fn strip_legacy_floating_anchors_live(
+    items: &[Item],
+    has_non_piercing_clothes: bool,
+) -> Option<Vec<Item>> {
+    let should_strip = |h: u32| {
+        if has_non_piercing_clothes {
+            is_legacy_always_strip_anchor(h)
+        } else {
+            is_legacy_floating_anchor(h)
+        }
+    };
+    if !items.iter().any(|i| should_strip(i.hash)) {
+        return None;
+    }
+    Some(
+        items
+            .iter()
+            .copied()
+            .filter(|i| !should_strip(i.hash))
             .collect(),
     )
 }
@@ -464,6 +503,21 @@ mod tests {
         assert_eq!(
             strip_legacy_floating_anchors(&[body, jeans, stale_ear, stale_body]),
             Some(vec![body, jeans])
+        );
+        // On a clothed ped, standard wardrobe earlobe studs (`0x1C69_E1D1`) MUST stay intact,
+        // while the neck-floating multi-body piercing (`0x59BC_045A`) is still stripped!
+        assert_eq!(
+            strip_legacy_floating_anchors_live(&[body, jeans, stale_ear], true),
+            None
+        );
+        assert_eq!(
+            strip_legacy_floating_anchors_live(&[body, jeans, stale_ear, stale_body], true),
+            Some(vec![body, jeans, stale_ear])
+        );
+        // On a bare 0-clothing ped, both legacy anchor hashes are cleaned cleanly.
+        assert_eq!(
+            strip_legacy_floating_anchors_live(&[body, stale_ear, stale_body], false),
+            Some(vec![body])
         );
     }
 }

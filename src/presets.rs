@@ -1614,8 +1614,13 @@ impl Wardrobe {
     }
 
     /// One-shot per-session cleanup for stale `beta.43..beta.52` floating `_mr1_` ear/body piercing
-    /// anchors (`0x1C69_E1D1`, `0xD8BA_063D`, `0x59BC_045A`) that may have persisted onto Jason or
-    /// Lucia in a savegame or `Outfit Tools` live-kept piercing state.
+    /// anchors (`0x1C69_E1D1`, `0xD8BA_063D`, `0x59BC_045A`):
+    /// 1. Scrubs any legacy floating anchor OR piercing out of `profiles.txt`'s `saved_body` so
+    ///    `Body Only` mode can NEVER re-inject floating earrings onto Jason or overwrite his
+    ///    Safehouse Wardrobe earrings.
+    /// 2. On the live ped, always strips `0x59BC_045A` (multi-body/ear piercing combo that floats
+    ///    off Jason's neck), while preserving `0x1C69_E1D1`/`0xD8BA_063D` earlobe studs whenever
+    ///    Jason is clothed (so intentionally equipped Wardrobe earrings NEVER auto-unequip!).
     fn try_clean_legacy_floating_anchors(
         &mut self,
         g: &Game<'_>,
@@ -1636,7 +1641,39 @@ impl Wardrobe {
             return false;
         }
         self.legacy_anchor_cleaned[slot] = true;
-        let Some(mut cleaned) = crate::anchor::strip_legacy_floating_anchors(current_items) else {
+
+        // 1. Always scrub stale legacy anchors & piercings from persisted `saved_body` so
+        //    `try_restore_saved_body` never re-attaches floating piercings or wipes wardrobe earrings.
+        if !self.profiles.leads[slot].saved_body.is_empty() {
+            let old_len = self.profiles.leads[slot].saved_body.len();
+            let cleaned_body: Vec<viper::appearance::Item> = self.profiles.leads[slot]
+                .saved_body
+                .iter()
+                .copied()
+                .filter(|it| {
+                    !crate::anchor::is_legacy_floating_anchor(it.hash)
+                        && !self.piece_kind_of(it.hash).is_some_and(crate::anchor::is_piercing_kind)
+                })
+                .collect();
+            if cleaned_body.len() != old_len {
+                self.profiles.leads[slot].saved_body = cleaned_body;
+                self.write_profiles(g);
+                viper::log!(
+                    "appearance: scrubbed {} stale piercing/floating anchor(s) from saved Body Only profile (slot={slot})",
+                    old_len - self.profiles.leads[slot].saved_body.len(),
+                );
+            }
+        }
+
+        // 2. Clean live ped with clothed awareness so standard Wardrobe earrings stay untouched!
+        let has_non_piercing_clothes = current_items.iter().any(|it| {
+            it.hash != 0
+                && !self.is_identity_hash(it.hash)
+                && !self.piece_kind_of(it.hash).is_some_and(crate::anchor::is_piercing_kind)
+        });
+        let Some(mut cleaned) =
+            crate::anchor::strip_legacy_floating_anchors_live(current_items, has_non_piercing_clothes)
+        else {
             return false;
         };
         // If stripping the stale piercing left a bare 0-wearable outfit and anchor protection is ON,
@@ -1645,7 +1682,7 @@ impl Wardrobe {
         let _ = self.ensure_anchor_on_target(g, who, &cleaned_snap, &mut cleaned);
         self.last_pin_apply = 2;
         viper::log!(
-            "appearance: stripped stale legacy floating anchor(s) from {} ({:016X})",
+            "appearance: stripped stale legacy floating anchor(s) from {} ({:016X}, clothed={has_non_piercing_clothes})",
             if is_partner { "partner" } else { "player" },
             model.hash(),
         );
