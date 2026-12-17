@@ -42,15 +42,15 @@ fn plugin_priority(name_lower: &str) -> u8 {
 }
 
 /// Deduplicates `(name_lower, full_path)` entries by lowercase filename (preserving first-found
-/// directory priority), filters out standalone `mandy_overhaul.dll` whenever `bbc_mods.dll` is
-/// present (to avoid locking Lucia permanently to Mandy and breaking `Pause Menu > Character Swap`),
-/// and sorts them into deterministic BBC init order:
+/// directory priority), filters out conflicting standalone plugins (`salon_plus.dll`, whose
+/// `retain=1` snaps hair back every 150 ms and fights Appearance Menu hair changes; plus
+/// standalone `mandy_overhaul.dll` whenever `bbc_mods.dll` is present), and sorts them into
+/// deterministic BBC init order:
 /// 1. `bbc_mods.dll`
 /// 2. `vi_body.dll`
 /// 3. `lucia_emotes.dll`
-/// 4. `salon_plus.dll`
-/// 5. `mandy_overhaul.dll` (only when `bbc_mods.dll` is absent)
-/// 6. Any other `*.dll` sorted lexicographically by lowercase filename.
+/// 4. `mandy_overhaul.dll` (only when `bbc_mods.dll` is absent)
+/// 5. Any other `*.dll` sorted lexicographically by lowercase filename.
 pub fn order_plugin_candidates(paths: Vec<(String, String)>) -> Vec<(String, String)> {
     let mut deduped: Vec<(String, String)> = Vec::new();
     for (name_lower, full_path) in paths {
@@ -61,6 +61,7 @@ pub fn order_plugin_candidates(paths: Vec<(String, String)>) -> Vec<(String, Str
             deduped.push((name_lower, full_path));
         }
     }
+    deduped.retain(|(n, _)| n != "salon_plus.dll");
     let has_bbc_mods = deduped.iter().any(|(n, _)| n == "bbc_mods.dll");
     if has_bbc_mods {
         deduped.retain(|(n, _)| n != "mandy_overhaul.dll");
@@ -371,6 +372,7 @@ mod runtime {
         for dir in &dirs {
             scan_dlls_in_dir(&k32, dir, &mut raw_candidates);
         }
+        let saw_salon_plus = raw_candidates.iter().any(|(n, _)| n == "salon_plus.dll");
         let saw_mandy = raw_candidates.iter().any(|(n, _)| n == "mandy_overhaul.dll");
         let saw_bbc = raw_candidates.iter().any(|(n, _)| n == "bbc_mods.dll");
         let bbc_already_loaded = {
@@ -378,6 +380,11 @@ mod runtime {
             !unsafe { (k32.get_module_handle_w)(w.as_ptr()) }.is_null()
         };
         let mut candidates = order_plugin_candidates(raw_candidates);
+        if saw_salon_plus {
+            viper::log!(
+                "bbc_host: skipping salon_plus.dll (Appearance Menu + vi_body.dll already handle hair unlock & persistence; salon_plus retain=1 reverts Appearance Menu hair)"
+            );
+        }
         if saw_mandy && (saw_bbc || bbc_already_loaded) {
             candidates.retain(|(n, _)| n != "mandy_overhaul.dll");
             viper::log!(
@@ -483,7 +490,6 @@ mod tests {
                 "bbc_mods.dll",
                 "vi_body.dll",
                 "lucia_emotes.dll",
-                "salon_plus.dll",
                 "alpha_mod.dll",
                 "zebra_mod.dll",
             ]
@@ -506,7 +512,6 @@ mod tests {
             names,
             vec![
                 "vi_body.dll",
-                "salon_plus.dll",
                 "mandy_overhaul.dll",
                 "zebra_mod.dll",
             ]

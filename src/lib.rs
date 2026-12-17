@@ -6547,6 +6547,7 @@ impl Wardrobe {
         let face_active1 = face_sculpt::is_slot_active(1);
         let any_scale = scale_active0 || scale_active1;
         let face_any = face_active0 || face_active1;
+        let face_dirty = face_mesh::has_dirty_head();
         if !any_scale && !face_any {
             let now_ms = g.now_ms();
             if let Ok(me) = g.player() {
@@ -6558,10 +6559,10 @@ impl Wardrobe {
                         .and_then(|m| self.active_lead_slot(m))
                         .unwrap_or_else(|| self.slider_slot(g));
                     face_mesh::note_heartbeat(pslot, paddr, now_ms);
-                    if self.face_runtime_armed {
-                        self.face_runtime_armed = false;
+                    if self.face_runtime_armed || face_dirty {
                         face_sculpt::tick(paddr, pslot, &[], now_ms);
                         face_mesh::tick(pslot, paddr, [0.0; face_mesh::NUM_MESH_SLIDERS], &[], now_ms);
+                        self.face_runtime_armed = face_mesh::has_dirty_head();
                     }
                 }
             }
@@ -7012,8 +7013,7 @@ impl Wardrobe {
         // Drive 38-slider Face Sculptor runtime: 21 skinned face bones (+ 6 FsXtra companion /
         // cutscene protagonist copies) + 17 LOD0 `0x4042` head-mesh sliders, reusing the single
         // 500 ms shared ped scan for BOTH `face_xtra_cache` and `face_same_model_cache`!
-        if face_any || self.face_runtime_armed {
-            self.face_runtime_armed = face_any;
+        if face_any || self.face_runtime_armed || face_dirty {
             let (player_addr, player_model_hash, player_slot) = match player_info {
                 Some((addr, md, _, _, _)) => {
                     let ps = md
@@ -7060,6 +7060,8 @@ impl Wardrobe {
                     now_ms,
                 );
             }
+            // Stay armed until BOTH face sliders are vanilla AND every modified head mesh is cleanly restored!
+            self.face_runtime_armed = face_any || face_mesh::has_dirty_head();
         }
     }
 
@@ -7499,6 +7501,7 @@ impl Wardrobe {
             self.native_face_preview = None;
             self.sliders.leads[slot].face.apply_preset(preset);
             self.sliders.sync_atomics();
+            self.face_runtime_armed = true;
             self.write_sliders(g);
             let (h, head, jig) = self.effective_scales(slot);
             let _ = self.apply_scales_now(g, slot, h, head, jig, true);

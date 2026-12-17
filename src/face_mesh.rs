@@ -84,6 +84,8 @@ impl MeshDebounce {
     }
 
     /// Returns `true` when `want` has settled past `DRAG_DEBOUNCE_MS` and is outside backoff.
+    /// Explicit restore-to-vanilla (`want == 0` while `applied != 0`) ALWAYS bypasses the 60 ms drag
+    /// debounce so `Restore Face to Vanilla` takes effect on the very first tick!
     pub fn ready_to_apply(
         &mut self,
         want: &[f32; NUM_MESH_SLIDERS],
@@ -94,6 +96,14 @@ impl MeshDebounce {
         if has_applied && want == applied {
             self.has_pending = false;
             return false;
+        }
+        let restoring_to_vanilla = want.iter().all(|&v| v.abs() < 1e-4)
+            && applied.iter().any(|&v| v.abs() >= 1e-4);
+        if restoring_to_vanilla {
+            self.pending = *want;
+            self.has_pending = false;
+            self.backoff_until_ms = 0;
+            return true;
         }
         if now_ms < self.backoff_until_ms {
             return false;
@@ -116,6 +126,19 @@ impl MeshDebounce {
         self.has_pending = false;
         self.backoff_until_ms = 0;
     }
+}
+
+/// Pure dirty-state predicate for a `face_mesh` slot (host-testable):
+/// `true` while a head still holds deformed vertices (`mine`), awaits GPU refresh (`display_pending`),
+/// or retains non-zero applied mesh values so `lib.rs` keeps ticking until vanilla restore completes!
+#[inline]
+pub fn is_head_state_dirty(
+    mine: bool,
+    display_pending: bool,
+    has_applied: bool,
+    applied: &[f32; NUM_MESH_SLIDERS],
+) -> bool {
+    mine || display_pending || (has_applied && applied.iter().any(|&v| v.abs() >= 1e-4))
 }
 
 /// Filters candidate live `(ped_addr, model_hash)` pairs strictly to other peds sharing the
@@ -1801,6 +1824,9 @@ mod runtime {
         if !h.mine || h.at == 0 || h.orig.is_empty() {
             h.mine = false;
             h.cur.clear();
+            h.applied = [0.0; NUM_MESH_SLIDERS];
+            h.has_applied = false;
+            h.display_pending = false;
             return true;
         }
         if !fm_holds(h, &h.cur) {
@@ -1815,13 +1841,25 @@ mod runtime {
             return false;
         }
         let at = h.at;
-        let _ = gpu_refresh(&mut mgr.refresh, now_ms, at + 0x80, bytes);
+        let delivered = gpu_refresh(&mut mgr.refresh, now_ms, at + 0x80, bytes) > 0;
         mgr.ours.remove(&at);
         h.mine = false;
         h.cur.clear();
         h.applied = [0.0; NUM_MESH_SLIDERS];
-        h.has_applied = true;
+        h.has_applied = false;
+        h.display_pending = !delivered;
+        let who = if slot == 0 { "Jason" } else { "Lucia" };
+        viper::log!("face_mesh: restored {who}'s LOD0 head to vanilla (gpu_refresh={delivered})");
         true
+    }
+
+    /// Returns `true` while any protagonist slot has a deformed head mesh or pending GPU refresh
+    /// that must finish restoring to vanilla before `face_mesh::tick` goes idle.
+    pub fn has_dirty_head() -> bool {
+        let mgr = unsafe { &*core::ptr::addr_of!(MGR) };
+        mgr.heads.iter().any(|h| {
+            is_head_state_dirty(h.mine, h.display_pending, h.has_applied, &h.applied)
+        })
     }
 
     fn is_shared_with_other_ped(mgr: &mut MeshMgr, head_at: usize, my_ped: usize, other_peds: &[usize]) -> bool {
@@ -1900,7 +1938,19 @@ mod runtime {
         if now_ms < mgr.quiet_until_ms {
             return;
         }
-        if !any && !mgr.heads[slot].mine {
+        if !any && !mgr.heads[slot].mine && !mgr.heads[slot].display_pending {
+            mgr.heads[slot].applied = [0.0; NUM_MESH_SLIDERS];
+            mgr.heads[slot].has_applied = false;
+            return;
+        }
+        // Immediate 1-tick restore when all 17 mesh sliders return to 0.0 (bypasses 60 ms drag
+        // debounce so `Restore Face to Vanilla` never stalls or drops on the final armed frame!).
+        if !any && mgr.heads[slot].mine {
+            if restore_head(mgr, slot, now_ms) {
+                mgr.debounce[slot].note_applied();
+            } else {
+                mgr.debounce[slot].note_guard_backoff(now_ms);
+            }
             return;
         }
 
@@ -2064,8 +2114,6 @@ mod runtime {
         // All zero -> clean restore of game's original words.
         if !any {
             if restore_head(mgr, slot, now_ms) {
-                mgr.heads[slot].applied = want;
-                mgr.heads[slot].has_applied = true;
                 mgr.debounce[slot].note_applied();
             } else {
                 mgr.debounce[slot].note_guard_backoff(now_ms);
@@ -2153,12 +2201,19 @@ mod runtime {
 mod runtime {
     use super::*;
     pub fn note_heartbeat(_slot: usize, _ped: usize, _now_ms: u64) {}
+    pub fn has_dirty_head() -> bool {
+        false
+    }
     pub fn tick(_slot: usize, _ped: usize, _want: [f32; NUM_MESH_SLIDERS], _other_peds: &[usize], _now_ms: u64) {}
     pub fn shutdown() {}
 }
 
 pub fn note_heartbeat(slot: usize, ped: usize, now_ms: u64) {
     runtime::note_heartbeat(slot, ped, now_ms);
+}
+
+pub fn has_dirty_head() -> bool {
+    runtime::has_dirty_head()
 }
 
 pub fn tick(
@@ -2368,5 +2423,44 @@ mod tests {
             c[2] -= 0.50;
         }
         assert!(!is_head_shaped_mesh(&foot), "low-Z foot mesh must be rejected");
+    }
+
+    #[test]
+    fn restore_face_to_vanilla_bypasses_debounce_on_single_tick_and_clears_dirty_state() {
+        let mut db = MeshDebounce::new();
+        let zero = [0.0f32; NUM_MESH_SLIDERS];
+        let mut sculpted = zero;
+        sculpted[FM_JAW_S] = 0.12;
+        sculpted[FM_CHIN_F] = 0.010; // 10.0 mm deformation (matching bobinson's beta.56 log!)
+
+        // 1. Sculpt face -> applied immediately on first edit, head state becomes dirty.
+        assert!(db.ready_to_apply(&sculpted, &zero, false, 10_000));
+        db.note_applied();
+        let mut mine = true;
+        let mut display_pending = false;
+        let mut has_applied = true;
+        let mut applied = sculpted;
+        assert!(
+            is_head_state_dirty(mine, display_pending, has_applied, &applied),
+            "deformed head must stay dirty so lib.rs keeps ticking face_mesh"
+        );
+
+        // 2. Click `Restore Face to Vanilla` 16 ms later (well under 60 ms DRAG_DEBOUNCE_MS!):
+        //    must fire immediately on that exact single tick (never swallowed by debounce!).
+        assert!(
+            db.ready_to_apply(&zero, &applied, has_applied, 10_016),
+            "Restore Face to Vanilla must bypass 60 ms drag debounce on the very first tick"
+        );
+
+        // 3. Simulate `restore_head()` completing with GPU refresh delivered:
+        mine = false;
+        display_pending = false;
+        has_applied = false;
+        applied = zero;
+        db.note_applied();
+        assert!(
+            !is_head_state_dirty(mine, display_pending, has_applied, &applied),
+            "restored head must transition cleanly from dirty=true -> dirty=false"
+        );
     }
 }
