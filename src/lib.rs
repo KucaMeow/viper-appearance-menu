@@ -1136,10 +1136,20 @@ struct Wardrobe {
     studio_reset_was_down: bool,
     /// Top row index currently scrolled to on the active Studio screen.
     studio_top: usize,
-    /// Last timestamp (ms) `FsXtra` companion/cutscene protagonist copies were scanned (500 ms interval).
-    face_xtra_poll_ms: u64,
+    /// Last timestamp (ms) the single shared world-ped scan ran (`500 ms` interval, invalidated
+    /// immediately on player address / scale change so regular frames do ZERO `g.peds()` walks!).
+    world_ped_poll_ms: u64,
+    /// Last timestamp (ms) `auto_align_intimacy` ran a nearby-partner check (`100 ms` interval,
+    /// gated strictly on non-vanilla body height!).
+    auto_align_poll_ms: u64,
+    /// Last observed live player entity address (invalidates world-ped caches on switch/respawn).
+    cached_player_addr: usize,
+    /// Last published `(height, head)` signature per slot (triggers immediate `hair_hit` publish).
+    cached_hair_sig: [u64; 2],
     /// Cached `(ped_addr, slot)` list of non-player protagonist copies for `FsXtra` cutscene persistence.
     face_xtra_cache: Vec<(usize, usize)>,
+    /// Cached addresses of other live peds sharing the player's model hash (for `face_mesh` shared-head guard).
+    face_same_model_cache: Vec<usize>,
     /// Tracks whether `face_mesh` / `face_sculpt` runtime has ever been armed so resetting back to
     /// Vanilla always delivers a clean restore tick before idling.
     face_runtime_armed: bool,
@@ -6152,6 +6162,19 @@ impl Wardrobe {
         jiggle_mult: f32,
         force_restore_vanilla: bool,
     ) -> usize {
+        self.apply_scales_with_peds(g, slot, mult, head_mult, jiggle_mult, force_restore_vanilla, None)
+    }
+
+    fn apply_scales_with_peds(
+        &mut self,
+        g: &Game<'_>,
+        slot: usize,
+        mult: f32,
+        head_mult: f32,
+        jiggle_mult: f32,
+        force_restore_vanilla: bool,
+        world_peds: Option<&[viper::Ped<'_>]>,
+    ) -> usize {
         if slot >= 2 {
             return 0;
         }
@@ -6186,7 +6209,7 @@ impl Wardrobe {
         let lead_model = if slot == 0 { LEAD_MAN } else { LEAD_WOMAN };
         let target_model = self.lead_redirects[slot].unwrap_or(lead_model);
         let mut applied = 0usize;
-        let mut seen = Vec::new();
+        let mut player_seen = 0usize;
 
         if let Ok(me) = g.player() {
             if me.is_alive() {
@@ -6208,7 +6231,7 @@ impl Wardrobe {
                         jm,
                         force_restore_vanilla,
                     ) {
-                        seen.push(addr);
+                        player_seen = addr;
                         applied += 1;
                         if out.wrote {
                             if let Ok(p) = me.position() {
@@ -6244,43 +6267,60 @@ impl Wardrobe {
             }
         }
 
-        for ped in g.peds() {
-            if !ped.is_alive() {
-                continue;
+        // Only scan companion/world peds when explicitly requested (one-shot edit or 500 ms shared
+        // world scan — NEVER on every single frame!).
+        let owned_peds;
+        let scan_slice: &[viper::Ped<'_>] = match world_peds {
+            Some(s) => s,
+            None => {
+                owned_peds = g.peds();
+                &owned_peds
             }
-            let addr = ped.entity().address();
-            if seen.contains(&addr) {
-                continue;
-            }
-            if ped
-                .model()
-                .ok()
-                .is_some_and(|md| md == lead_model || md == target_model)
-            {
-                if let Some(out) = height::apply_to_ped_full(
-                    addr,
-                    Some(slot),
-                    m,
-                    hm,
-                    jm,
-                    force_restore_vanilla,
-                ) {
-                    seen.push(addr);
-                    applied += 1;
-                    if (out.wrote || !height::is_vanilla_head(hm) || !height::is_vanilla_jiggle(jm))
-                        && !all_vanilla
-                        && !self.height_apply_logged[slot]
-                    {
-                        self.height_apply_logged[slot] = true;
-                        let who = if slot == 0 { "Jason" } else { "Lucia" };
-                        viper::log!(
-                            "height: active on {who} (body={m:.2}x head={}% jiggle={}%, natural={:.3}, effective={:.3}, skel={:#x})",
-                            height::head_to_x100(hm),
-                            height::jiggle_to_x100(jm),
-                            out.natural,
-                            out.effective,
-                            out.skel_addr
-                        );
+        };
+        if !scan_slice.is_empty() {
+            let mut seen_extra: [usize; 8] = [0; 8];
+            let mut seen_n = 0usize;
+            for ped in scan_slice {
+                if !ped.is_alive() {
+                    continue;
+                }
+                let addr = ped.entity().address();
+                if addr == player_seen || seen_extra[..seen_n].contains(&addr) {
+                    continue;
+                }
+                if ped
+                    .model()
+                    .ok()
+                    .is_some_and(|md| md == lead_model || md == target_model)
+                {
+                    if let Some(out) = height::apply_to_ped_full(
+                        addr,
+                        Some(slot),
+                        m,
+                        hm,
+                        jm,
+                        force_restore_vanilla,
+                    ) {
+                        if seen_n < seen_extra.len() {
+                            seen_extra[seen_n] = addr;
+                            seen_n += 1;
+                        }
+                        applied += 1;
+                        if (out.wrote || !height::is_vanilla_head(hm) || !height::is_vanilla_jiggle(jm))
+                            && !all_vanilla
+                            && !self.height_apply_logged[slot]
+                        {
+                            self.height_apply_logged[slot] = true;
+                            let who = if slot == 0 { "Jason" } else { "Lucia" };
+                            viper::log!(
+                                "height: active on {who} (body={m:.2}x head={}% jiggle={}%, natural={:.3}, effective={:.3}, skel={:#x})",
+                                height::head_to_x100(hm),
+                                height::jiggle_to_x100(jm),
+                                out.natural,
+                                out.effective,
+                                out.skel_addr
+                            );
+                        }
                     }
                 }
             }
@@ -6366,6 +6406,64 @@ impl Wardrobe {
         if !in_wardrobe_ui {
             self.wardrobe_open_pos = None;
         }
+
+        // Snapshot `g.player()` ONCE (O(1)) and schedule at most ONE shared `g.peds()` world-pool
+        // scan every 500 ms (or 100 ms ONLY when body height != 1.00x + `auto_align_intimacy`),
+        // cutting 8x per-frame `g.peds()` scans down to ZERO on ~98% of frames!
+        let player_info: Option<(usize, Option<Model>, [f32; 3], bool, f32)> = g
+            .player()
+            .ok()
+            .filter(|me| me.is_alive())
+            .and_then(|me| {
+                let p = me.position().ok()?;
+                let on_foot = me.vehicle().ok().flatten().is_none();
+                let speed = me.entity().speed().unwrap_or(0.0);
+                Some((me.entity().address(), me.model().ok(), [p.x, p.y, p.z], on_foot, speed))
+            });
+        let cur_player_addr = player_info.map_or(0, |p| p.0);
+        let player_changed = cur_player_addr != self.cached_player_addr;
+        self.cached_player_addr = cur_player_addr;
+
+        let hair_sig = [
+            (u64::from(height::to_x100(s0.0)) << 32)
+                | (u64::from(height::head_to_x100(s0.1)) << 1)
+                | u64::from(height::slot_yielding_active(0)),
+            (u64::from(height::to_x100(s1.0)) << 32)
+                | (u64::from(height::head_to_x100(s1.1)) << 1)
+                | u64::from(height::slot_yielding_active(1)),
+        ];
+        let hair_sig_changed = hair_sig != self.cached_hair_sig;
+        let do_world_scan = self.world_ped_poll_ms == 0
+            || player_changed
+            || hair_sig_changed
+            || now_ms.saturating_sub(self.world_ped_poll_ms) >= 500;
+        let need_any_auto_align = self.sliders.auto_align_intimacy
+            && !in_wardrobe_ui
+            && !self.hc_tracker.is_in_car_scene()
+            && !self.hc_tracker.cuddle_active
+            && ((!height::is_vanilla(s0.0) && !height::slot_yielding_active(0))
+                || (!height::is_vanilla(s1.0) && !height::slot_yielding_active(1)));
+        let do_align_scan = need_any_auto_align
+            && (self.auto_align_poll_ms == 0
+                || now_ms.saturating_sub(self.auto_align_poll_ms) >= 100);
+        if do_world_scan {
+            self.world_ped_poll_ms = now_ms.max(1);
+        }
+        if do_align_scan {
+            self.auto_align_poll_ms = now_ms.max(1);
+        }
+        let shared_peds: Option<Vec<viper::Ped<'_>>> = if do_world_scan || do_align_scan {
+            Some(g.peds())
+        } else {
+            None
+        };
+        let empty_peds: &[viper::Ped<'_>] = &[];
+        let scan_peds_for_world: &[viper::Ped<'_>] = if do_world_scan {
+            shared_peds.as_deref().unwrap_or(empty_peds)
+        } else {
+            empty_peds
+        };
+
         for (slot, active, (desired, head_m, jig_m)) in [
             (0usize, scale_active0, s0),
             (1usize, scale_active1, s1),
@@ -6373,28 +6471,15 @@ impl Wardrobe {
             if !active {
                 continue;
             }
-            // Locate the live protagonist ped for `slot` (either `g.player()` or spawned companion
-            // lead ped so auto-alignment & auto-reset keep working even after character switches!).
+            // Locate the live protagonist ped for `slot` (either `g.player()` in O(1), or spawned
+            // companion lead from the single shared scan so regular frames do ZERO `g.peds()`!).
             let lead_model = if slot == 0 { LEAD_MAN } else { LEAD_WOMAN };
             let target_model = self.lead_redirects[slot].unwrap_or(lead_model);
-            let subject: Option<(usize, Option<Model>, [f32; 3], bool, f32)> = g
-                .player()
-                .ok()
-                .filter(|me| {
-                    me.is_alive()
-                        && me
-                            .model()
-                            .ok()
-                            .is_some_and(|md| md == lead_model || md == target_model)
-                })
-                .and_then(|me| {
-                    let p = me.position().ok()?;
-                    let on_foot = me.vehicle().ok().flatten().is_none();
-                    let speed = me.entity().speed().unwrap_or(0.0);
-                    Some((me.entity().address(), me.model().ok(), [p.x, p.y, p.z], on_foot, speed))
-                })
+            let subject: Option<(usize, Option<Model>, [f32; 3], bool, f32)> = player_info
+                .filter(|p| p.1.is_some_and(|md| md == lead_model || md == target_model))
                 .or_else(|| {
-                    for ped in g.peds() {
+                    let peds = shared_peds.as_deref()?;
+                    for ped in peds {
                         if !ped.is_alive() {
                             continue;
                         }
@@ -6420,7 +6505,7 @@ impl Wardrobe {
                 });
 
             // Disable foot-grounding Z shift while seated inside a vehicle or Hot-CofVIe car scene,
-            // and run context-aware intimacy auto-alignment when keeping custom scale on foot!
+            // and run context-aware intimacy auto-alignment when keeping custom height on foot!
             if let Some((me_addr, me_model, cur, on_foot, my_speed)) = subject {
                 let hc_car = self.hc_tracker.is_in_car_scene();
                 height::set_slot_ground_enabled(slot, on_foot && !hc_car);
@@ -6431,70 +6516,78 @@ impl Wardrobe {
                     .hint(slot == 0)
                     .or(self.bbc_anim_hints[slot].as_ref());
 
-                // Auto-align whenever the user enabled it AND this slot is NOT actively yielding to
-                // 1.00x (and skip during Hot-CofVIe car scenes or bed cuddles!).
+                // Auto-align ONLY when body height != 1.00x (NEVER when only head/jiggle/face is
+                // active!) and throttled to 100 ms using the single shared ped list with fast
+                // distance-first rejection!
                 let slot_yielding = height::slot_yielding_active(slot);
                 let auto_align_on = self.sliders.auto_align_intimacy
+                    && !height::is_vanilla(desired)
                     && !slot_yielding
                     && !hc_car
                     && !self.hc_tracker.cuddle_active;
                 if auto_align_on && on_foot && !in_wardrobe_ui {
-                    let mut best_partner: Option<(usize, Option<usize>, f32, f32, f32)> = None;
-                    let mut check_candidate = |ped: &viper::Ped<'_>| {
-                        if !ped.is_alive() {
-                            return;
-                        }
-                        let p_addr = ped.entity().address();
-                        if p_addr == me_addr || p_addr < 0x1_0000 {
-                            return;
-                        }
-                        if ped.vehicle().ok().flatten().is_some() {
-                            return;
-                        }
-                        // Skip Wardrobe duplicate clones of the exact same model.
-                        let p_model = ped.model().ok();
-                        if p_model == me_model {
-                            return;
-                        }
-                        let Ok(pp) = ped.position() else { return };
-                        let dx = pp.x - cur[0];
-                        let dy = pp.y - cur[1];
-                        let dz = pp.z - cur[2];
-                        let d2 = dx * dx + dy * dy + dz * dz;
-                        if d2 <= 2.50 * 2.50 && best_partner.is_none_or(|b| d2 < b.3) {
+                    if do_align_scan {
+                        let mut best_partner: Option<(usize, Option<usize>, f32, f32, f32)> = None;
+                        let mut check_candidate = |ped: &viper::Ped<'_>| {
+                            if !ped.is_alive() {
+                                return;
+                            }
+                            let p_addr = ped.entity().address();
+                            if p_addr == me_addr || p_addr < 0x1_0000 {
+                                return;
+                            }
+                            // Fast distance rejection FIRST (3 float muls) before reading vehicle/model!
+                            let Ok(pp) = ped.position() else { return };
+                            let dx = pp.x - cur[0];
+                            let dy = pp.y - cur[1];
+                            let dz = pp.z - cur[2];
+                            let d2 = dx * dx + dy * dy + dz * dz;
+                            if d2 > 2.50 * 2.50 || best_partner.is_some_and(|b| d2 >= b.3) {
+                                return;
+                            }
+                            if ped.vehicle().ok().flatten().is_some() {
+                                return;
+                            }
+                            // Skip Wardrobe duplicate clones of the exact same model.
+                            let p_model = ped.model().ok();
+                            if p_model == me_model {
+                                return;
+                            }
                             let p_slot = p_model.and_then(|m| self.active_lead_slot(m));
                             let p_mult = p_slot
                                 .map(|ps| self.effective_scales(ps).0)
                                 .unwrap_or(height::VANILLA_SCALE);
                             let p_speed = ped.entity().speed().unwrap_or(0.0);
                             best_partner = Some((p_addr, p_slot, p_mult, d2, p_speed));
+                        };
+                        if let Ok(pl) = g.player() {
+                            check_candidate(&pl);
                         }
-                    };
-                    if let Ok(pl) = g.player() {
-                        check_candidate(&pl);
-                    }
-                    for ped in g.peds() {
-                        check_candidate(&ped);
-                    }
-                    if let Some((p_addr, p_slot, p_mult, d2, p_speed)) = best_partner {
-                        let anim_lock = active_hint.and_then(|h| h.lock);
-                        let contact = height::update_intimacy_auto_align(
-                            slot, me_addr, p_addr, desired, p_slot, p_mult, my_speed, p_speed,
-                            anim_lock,
-                        );
-                        if contact == height::ActiveContact::None
-                            && d2 <= 1.35 * 1.35
-                            && now_ms.saturating_sub(self.auto_align_diag_ms[slot]) >= 5_000
-                        {
-                            self.auto_align_diag_ms[slot] = now_ms;
-                            let who = if slot == 0 { "Jason" } else { "Lucia" };
-                            viper::log!(
-                                "height: auto_align standby on {who} (scale={desired:.2}x, mode={}, d2={d2:.3}, spd={my_speed:.2}/{p_speed:.2}, partner={p_addr:#x}, on_foot={on_foot}, yielding={slot_yielding}, in_wardrobe_ui={in_wardrobe_ui})",
-                                self.sliders.align_contact_mode.label(),
+                        if let Some(peds) = shared_peds.as_deref() {
+                            for ped in peds {
+                                check_candidate(ped);
+                            }
+                        }
+                        if let Some((p_addr, p_slot, p_mult, d2, p_speed)) = best_partner {
+                            let anim_lock = active_hint.and_then(|h| h.lock);
+                            let contact = height::update_intimacy_auto_align(
+                                slot, me_addr, p_addr, desired, p_slot, p_mult, my_speed, p_speed,
+                                anim_lock,
                             );
+                            if contact == height::ActiveContact::None
+                                && d2 <= 1.35 * 1.35
+                                && now_ms.saturating_sub(self.auto_align_diag_ms[slot]) >= 5_000
+                            {
+                                self.auto_align_diag_ms[slot] = now_ms;
+                                let who = if slot == 0 { "Jason" } else { "Lucia" };
+                                viper::log!(
+                                    "height: auto_align standby on {who} (scale={desired:.2}x, mode={}, d2={d2:.3}, spd={my_speed:.2}/{p_speed:.2}, partner={p_addr:#x}, on_foot={on_foot}, yielding={slot_yielding}, in_wardrobe_ui={in_wardrobe_ui})",
+                                    self.sliders.align_contact_mode.label(),
+                                );
+                            }
+                        } else {
+                            height::decay_auto_align(slot);
                         }
-                    } else {
-                        height::decay_auto_align(slot);
                     }
                 } else {
                     height::decay_auto_align(slot);
@@ -6589,26 +6682,16 @@ impl Wardrobe {
                 }
                 // Check player ped against `ExternalLockGuard` so we yield cleanly if VISF intimacy
                 // locks `CPed +0x5C/+0x6C` to exact `0.0` every frame (only when toggle is ON).
-                let lead_model = if slot == 0 { LEAD_MAN } else { LEAD_WOMAN };
-                let target_model = self.lead_redirects[slot].unwrap_or(lead_model);
-                if let Ok(me) = g.player() {
-                    if me.is_alive()
-                        && me
-                            .model()
-                            .ok()
-                            .is_some_and(|md| md == lead_model || md == target_model)
-                    {
-                        let addr = me.entity().address();
-                        if let (Ok(p), Some((cur_xy, cur_z))) =
-                            (me.position(), height::read_live_encoded(addr))
-                        {
+                if let Some((addr, Some(md), cur, _, _)) = player_info {
+                    if md == lead_model || md == target_model {
+                        if let Some((cur_xy, cur_z)) = height::read_live_encoded(addr) {
                             let nat = height::natural_scale_of(addr, Some(slot));
                             let target_enc = height::encode_mat34v_scale(nat, desired);
                             let hits = height::apply_scale_hits(slot);
                             match self.height_lock_guards[slot].step(
                                 now_ms,
                                 addr,
-                                [p.x, p.y, p.z],
+                                cur,
                                 cur_xy,
                                 cur_z,
                                 target_enc,
@@ -6638,70 +6721,77 @@ impl Wardrobe {
                     }
                 }
             }
-            let _ = self.apply_scales_now(g, slot, desired, head_m, jig_m, false);
+            let _ = self.apply_scales_with_peds(
+                g,
+                slot,
+                desired,
+                head_m,
+                jig_m,
+                false,
+                Some(scan_peds_for_world),
+            );
         }
 
-        // Publish live scaled protagonist/companion targets to `hair_hit`: pass `desired` (relative
-        // to the character's stock authored bounds, NOT `nat * desired`!) plus `head_m` so head
-        // capsules scale cleanly by `desired * head_m` with zero double-shrinking at `< 1.0x`.
-        let mut hair_targets: Vec<(usize, f32, f32)> = Vec::new();
-        for (slot, (desired, head_m, _)) in [(0usize, s0), (1usize, s1)] {
-            let need_hair = !height::is_vanilla(desired) || !height::is_vanilla_head(head_m);
-            if !need_hair || height::slot_yielding_active(slot) {
-                continue;
-            }
-            let body_s = height::clamp(desired);
-            let head_s = height::clamp_head(head_m);
-            let lead_model = if slot == 0 { LEAD_MAN } else { LEAD_WOMAN };
-            let target_model = self.lead_redirects[slot].unwrap_or(lead_model);
-            if let Ok(me) = g.player() {
-                if me.is_alive()
-                    && me.model().ok().is_some_and(|md| md == lead_model || md == target_model)
-                {
-                    let addr = me.entity().address();
-                    if !hair_targets.iter().any(|&(p, _, _)| p == addr) {
+        // Publish live scaled protagonist/companion targets to `hair_hit` on the 500 ms shared
+        // scan (or immediately on player/scale change) — ZERO per-frame `g.peds()` scans!
+        if do_world_scan {
+            self.cached_hair_sig = hair_sig;
+            let mut hair_targets: Vec<(usize, f32, f32)> = Vec::new();
+            for (slot, (desired, head_m, _)) in [(0usize, s0), (1usize, s1)] {
+                let need_hair = !height::is_vanilla(desired) || !height::is_vanilla_head(head_m);
+                if !need_hair || height::slot_yielding_active(slot) {
+                    continue;
+                }
+                let body_s = height::clamp(desired);
+                let head_s = height::clamp_head(head_m);
+                let lead_model = if slot == 0 { LEAD_MAN } else { LEAD_WOMAN };
+                let target_model = self.lead_redirects[slot].unwrap_or(lead_model);
+                if let Some((addr, Some(md), _, _, _)) = player_info {
+                    if (md == lead_model || md == target_model)
+                        && !hair_targets.iter().any(|&(p, _, _)| p == addr)
+                    {
                         hair_targets.push((addr, body_s, head_s));
                     }
                 }
-            }
-            for ped in g.peds() {
-                if !ped.is_alive() || hair_targets.len() >= hair_hit::MAX_TARGETS {
-                    break;
-                }
-                if ped.model().ok().is_some_and(|md| md == lead_model || md == target_model) {
-                    let addr = ped.entity().address();
-                    if !hair_targets.iter().any(|&(p, _, _)| p == addr) {
-                        hair_targets.push((addr, body_s, head_s));
+                for ped in scan_peds_for_world {
+                    if !ped.is_alive() || hair_targets.len() >= hair_hit::MAX_TARGETS {
+                        break;
+                    }
+                    if ped.model().ok().is_some_and(|md| md == lead_model || md == target_model) {
+                        let addr = ped.entity().address();
+                        if !hair_targets.iter().any(|&(p, _, _)| p == addr) {
+                            hair_targets.push((addr, body_s, head_s));
+                        }
                     }
                 }
             }
-        }
-        if !hair_targets.is_empty() {
-            self.hair_targets_armed = true;
-            hair_hit::publish_targets(&hair_targets, now_ms);
-        } else if self.hair_targets_armed {
-            self.hair_targets_armed = false;
-            hair_hit::publish_targets(&[], now_ms);
+            if !hair_targets.is_empty() {
+                self.hair_targets_armed = true;
+                hair_hit::publish_targets(&hair_targets, now_ms);
+            } else if self.hair_targets_armed {
+                self.hair_targets_armed = false;
+                hair_hit::publish_targets(&[], now_ms);
+            }
         }
 
         // Drive 38-slider Face Sculptor runtime: 21 skinned face bones (+ 6 FsXtra companion /
-        // cutscene protagonist copies scanned every 500 ms) + 17 LOD0 `0x4042` head-mesh sliders.
+        // cutscene protagonist copies) + 17 LOD0 `0x4042` head-mesh sliders, reusing the single
+        // 500 ms shared ped scan for BOTH `face_xtra_cache` and `face_same_model_cache`!
         if face_any || self.face_runtime_armed {
             self.face_runtime_armed = face_any;
-            let (player_addr, player_model_hash, player_slot) = match g.player() {
-                Ok(me) if me.is_alive() => {
-                    let md = me.model().ok();
+            let (player_addr, player_model_hash, player_slot) = match player_info {
+                Some((addr, md, _, _, _)) => {
                     let ps = md
                         .and_then(|m| self.active_lead_slot(m))
                         .unwrap_or_else(|| self.slider_slot(g));
-                    (me.entity().address(), md.map_or(0, |m| m.hash()), ps)
+                    (addr, md.map_or(0, |m| m.hash()), ps)
                 }
-                _ => (0, 0, self.slider_slot(g)),
+                None => (0, 0, self.slider_slot(g)),
             };
-            if now_ms.saturating_sub(self.face_xtra_poll_ms) >= 500 {
-                self.face_xtra_poll_ms = now_ms;
+            if do_world_scan {
                 self.face_xtra_cache.clear();
-                for ped in g.peds() {
+                self.face_same_model_cache.clear();
+                for ped in scan_peds_for_world {
                     if !ped.is_alive() {
                         continue;
                     }
@@ -6709,37 +6799,31 @@ impl Wardrobe {
                     if addr == 0 || addr == player_addr {
                         continue;
                     }
-                    if let Some(ps) = ped.model().ok().and_then(|m| self.active_lead_slot(m)) {
-                        if !self.face_xtra_cache.iter().any(|&(p, _)| p == addr) {
-                            self.face_xtra_cache.push((addr, ps));
+                    if let Ok(md) = ped.model() {
+                        if let Some(ps) = self.active_lead_slot(md) {
+                            if !self.face_xtra_cache.iter().any(|&(p, _)| p == addr) {
+                                self.face_xtra_cache.push((addr, ps));
+                            }
+                        }
+                        if player_model_hash != 0
+                            && md.hash() == player_model_hash
+                            && !self.face_same_model_cache.contains(&addr)
+                        {
+                            self.face_same_model_cache.push(addr);
                         }
                     }
                 }
             }
             face_sculpt::tick(player_addr, player_slot, &self.face_xtra_cache, now_ms);
             if player_addr != 0 && player_slot < 2 {
-                // Strictly filter `other_peds` to peds matching the player's exact model hash
-                // (0..1 ped instead of ~60 random world NPCs!) — eliminates the 160 ms stutter!
-                let mut candidates: Vec<(usize, u64)> = Vec::new();
-                if player_model_hash != 0 {
-                    for ped in g.peds() {
-                        if !ped.is_alive() {
-                            continue;
-                        }
-                        if let Ok(md) = ped.model() {
-                            if md.hash() == player_model_hash {
-                                candidates.push((ped.entity().address(), md.hash()));
-                            }
-                        }
-                    }
-                }
-                let other_peds = face_mesh::filter_same_model_peds(
-                    player_addr,
-                    player_model_hash,
-                    candidates,
-                );
                 let mesh_want = face_sculpt::snapshot_mesh_slot(player_slot);
-                face_mesh::tick(player_slot, player_addr, mesh_want, &other_peds, now_ms);
+                face_mesh::tick(
+                    player_slot,
+                    player_addr,
+                    mesh_want,
+                    &self.face_same_model_cache,
+                    now_ms,
+                );
             }
         }
     }

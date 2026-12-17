@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.1.22-beta.48
+
+- **Eliminated Heavy FPS Drop / Per-Frame Pool-Scan & VEH Fault Storms (`src/lib.rs`, `src/height.rs`, `src/hair_hit.rs`, `src/face_mesh.rs`, `src/animal.rs`)**:
+  - **240×–576× reduction in world-ped scans**: Collapsed up to **8× per-frame `g.peds()` world-pool walks** inside `tick_live_heights` (`g.every(0)`) down to **ZERO `g.peds()` scans on ~98% of frames**, sharing ONE single `g.peds()` pass every `500 ms` across companion scales, `hair_hit` targets, `FsXtra`, and `face_mesh` `other_peds`! Strictly gated `auto_align_intimacy` proximity scans to non-vanilla body height (`!= 1.00x`) at `100 ms` with distance-first rejection.
+  - **Eliminated `face_mesh::fm_ped_head` VEH exception storms**: Tightened `plain_ptr` (`>= 0x1000_0000`), probed the first qword before full 1 KiB reads (zero double-faults), and capped hop-2 VEH faults cleanly.
+  - **Zero-cost fast-path gates on all hot hooks**: Added a 3-instruction naked tail-jump on `hair_hit` (`0x04EE_4640` / `0x04EE_49C0`) when `TARGETS_ACTIVE == 0` and a 1-instruction `TRACKED_NON_EMPTY` fast-path gate across all 7 `height.rs` engine hooks when running vanilla.
+  - **Zero per-frame control natives for human players**: `animal::Attacks::tick` now caches `kind_of(me.model())` (refreshed every 250 ms via pure memory read), eliminating 6 per-frame `IS_CONTROL_*` natives when playing as Jason/Lucia.
+  - **Missing-log filesystem backoff**: Backed off missing `bbc-mods.log` (`10 s`) and `hotcofvie.log` (`30 s`) checks so non-BBC users never hammer disk 4×/sec.
+
 ## v0.1.22-beta.43
 
 - **Eliminated 160 ms / 435 ms Face-Morphs FPS Hitch (`src/safe_mem.rs`, `src/face_mesh.rs`, `src/face_sculpt.rs`, `src/hair_hit.rs`, `src/lib.rs`)**:

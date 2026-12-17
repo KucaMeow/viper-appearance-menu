@@ -128,6 +128,9 @@ pub fn strike(g: &Game<'_>, me: &Ped<'_>, t: &Ped<'_>, kind: &Kind) -> Result<()
 pub struct Attacks {
     held: bool,
     next: u64,
+    cached_model: u64,
+    cached_kind: Option<Kind>,
+    last_model_check_ms: u64,
     /// An attack asked for by the `animal_attack` action (a key of the player's choice).
     pub queued: bool,
 }
@@ -135,20 +138,42 @@ pub struct Attacks {
 impl Attacks {
     /// Call on every hook tick; `blocked` while the mod's menu is open.
     pub fn tick(&mut self, g: &Game<'_>, blocked: bool) -> Result<()> {
+        let now = g.now_ms();
+        // Refresh cached animal-kind at most every 250 ms via pure memory read (`me.model()`),
+        // skipping all 6 per-frame `IS_CONTROL_*` script natives completely for human characters!
+        if self.last_model_check_ms == 0 || now.saturating_sub(self.last_model_check_ms) >= 250 || self.queued {
+            self.last_model_check_ms = now;
+            if let Ok(me) = g.player() {
+                if let Ok(model) = me.model() {
+                    let h = model.hash();
+                    if h != self.cached_model {
+                        self.cached_model = h;
+                        self.cached_kind = kind_of(model);
+                    }
+                }
+            } else {
+                self.cached_model = 0;
+                self.cached_kind = None;
+            }
+        }
+        let Some(kind) = self.cached_kind else {
+            self.held = false;
+            self.queued = false;
+            return Ok(());
+        };
         let down = ATTACK_CONTROLS.iter().any(|c| controls::pressed(g, *c) || controls::just_pressed(g, *c));
         let pressed = (down && !self.held) || core::mem::take(&mut self.queued);
         self.held = down;
-        if !pressed || blocked || g.now_ms() < self.next {
+        if !pressed || blocked || now < self.next {
             return Ok(());
         }
         let me = g.player()?;
-        let Some(kind) = kind_of(me.model()?) else { return Ok(()) };
         if me.vehicle()?.is_some() || me.death_state()?.is_dead() {
             return Ok(());
         }
         let found: Vec<Ped<'_>> = target(g, &me, &kind)?.into_iter().collect();
         let Some(t) = found.first() else { return Ok(()) };
-        self.next = g.now_ms() + kind.cooldown;
+        self.next = now + kind.cooldown;
         let before = t.health().unwrap_or(-1);
         strike(g, &me, t, &kind)?;
         viper::log!(

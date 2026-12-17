@@ -1363,10 +1363,15 @@ mod runtime {
 
     #[inline]
     fn plain_ptr(v: usize) -> bool {
-        v >= 0x1_0000 && v < 0x0000_7FFF_FFFF_FFFF && (v & 7) == 0
+        v >= 0x1000_0000 && v < 0x0000_7FFF_FFFF_FFFF && (v & 7) == 0
     }
 
     fn read_node_u64s(at: usize, out: &mut [u64; 128]) -> usize {
+        // Probe the first qword before reading a full 1 KiB block so an unmapped integer/float
+        // value never triggers TWO back-to-back Windows VEH kernel exceptions!
+        let Some(first) = safe_read_u64(at) else {
+            return 0;
+        };
         let byte_out = unsafe { core::slice::from_raw_parts_mut(out.as_mut_ptr() as *mut u8, 0x400) };
         if safe_read(at, byte_out) {
             return 128;
@@ -1375,7 +1380,8 @@ mod runtime {
         if rem >= 8 && safe_read(at, &mut byte_out[..rem]) {
             rem / 8
         } else {
-            0
+            out[0] = first;
+            1
         }
     }
 
@@ -1421,6 +1427,8 @@ mod runtime {
         let mut roots: BTreeSet<usize> = BTreeSet::new();
         let mut seen: BTreeSet<usize> = BTreeSet::new();
         let mut hops = 0usize;
+        let faults0 = crate::safe_mem::faults();
+        const MAX_HOP_FAULTS: u64 = 24;
 
         for e in 0..(cnt as usize) {
             // Check highest detail (LOD0) first (`l = 2, 1, 0`) so story head is found in microseconds!
@@ -1439,7 +1447,11 @@ mod runtime {
                     if check_or_register_head_blob(mgr, va) {
                         return va;
                     }
-                    if !plain_ptr(va) || hops >= 512 || !seen.insert(va) {
+                    if !plain_ptr(va)
+                        || hops >= 256
+                        || crate::safe_mem::faults().saturating_sub(faults0) >= MAX_HOP_FAULTS
+                        || !seen.insert(va)
+                    {
                         continue;
                     }
                     hops += 1;

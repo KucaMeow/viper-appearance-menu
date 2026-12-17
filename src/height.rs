@@ -2166,6 +2166,10 @@ pub fn slot_yielding_active(slot: usize) -> bool {
     slot < 2 && YIELD_IN_INTIMACY.load(Ordering::Acquire) && SLOT_YIELDING[slot].load(Ordering::Acquire)
 }
 
+/// Fast-path gate: `false` until at least one ped is tracked, so all 7 engine hooks exit in 1
+/// relaxed atomic load for every NPC when running at vanilla scale/head/jiggle/align!
+static TRACKED_NON_EMPTY: AtomicBool = AtomicBool::new(false);
+
 /// Registers (or updates) a live protagonist ped + skeleton for zero-flicker hooks (`ApplyScale`,
 /// `CPed::SetMatrix`, `crSkeleton::PoseAndUpdateFused`, `crSkeleton::Update`).
 pub fn track_ped_full(
@@ -2179,6 +2183,7 @@ pub fn track_ped_full(
     if ped_addr < 0x1_0000 || slot >= 2 {
         return;
     }
+    TRACKED_NON_EMPTY.store(true, Ordering::Release);
     let mx = u32::from(to_x100(mult));
     let hx = u32::from(head_to_x100(head_mult));
     let jx = u32::from(jiggle_to_x100(jiggle_mult));
@@ -2331,7 +2336,7 @@ pub fn clear_tracked_peds() {
 
 #[inline]
 fn lookup_tracked_ped(ped_addr: usize) -> Option<(usize, u16)> {
-    if ped_addr < 0x1_0000 {
+    if !TRACKED_NON_EMPTY.load(Ordering::Relaxed) || ped_addr < 0x1_0000 {
         return None;
     }
     for i in 0..MAX_TRACKED_PEDS {
@@ -2348,7 +2353,7 @@ fn lookup_tracked_ped(ped_addr: usize) -> Option<(usize, u16)> {
 
 #[inline]
 fn lookup_tracked_skel(skel_addr: usize) -> Option<(usize, usize, usize, u16, u16, u16)> {
-    if skel_addr < 0x1_0000 {
+    if !TRACKED_NON_EMPTY.load(Ordering::Relaxed) || skel_addr < 0x1_0000 {
         return None;
     }
     for i in 0..MAX_TRACKED_PEDS {
@@ -3687,6 +3692,9 @@ mod runtime {
     /// Resolves a tracked entry from `skel`, falling back to matching `*(skel + 0x08) == ped + 0x40`
     /// in case GTA VI rebuilt the skeleton pointer between script ticks.
     fn match_tracked_for_skel(skel: usize) -> Option<(usize, usize, usize, u16, u16, u16)> {
+        if !TRACKED_NON_EMPTY.load(Ordering::Relaxed) {
+            return None;
+        }
         if let Some(hit) = lookup_tracked_skel(skel) {
             return Some(hit);
         }
@@ -4508,8 +4516,34 @@ mod runtime {
         contact
     }
 
+    static BBC_LOG_MISSING_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
+
     pub fn poll_bbc_log_text(last_stamp: &mut (u64, u64)) -> Option<String> {
-        poll_rel_log_tail("bbc-mods.log", last_stamp)
+        let now = viper_rt::sys::now_ms();
+        if now < BBC_LOG_MISSING_UNTIL_MS.load(Ordering::Relaxed) {
+            return None;
+        }
+        let dir = viper_rt::sys::exe_dir();
+        if dir.is_empty() {
+            return None;
+        }
+        let path = viper_rt::sys::WidePath::join(&[&dir], "bbc-mods.log");
+        let Some(stamp) = viper_rt::sys::file_stamp(&path) else {
+            // Back off 10 s when `bbc-mods.log` is not installed so non-BBC users never hit disk 4x/sec!
+            BBC_LOG_MISSING_UNTIL_MS.store(now.saturating_add(10_000), Ordering::Relaxed);
+            return None;
+        };
+        if stamp == *last_stamp {
+            return None;
+        }
+        *last_stamp = stamp;
+        let bytes = viper_rt::sys::read_file(&path, 2 * 1024 * 1024)?;
+        let tail = if bytes.len() > 16_384 {
+            &bytes[bytes.len() - 16_384..]
+        } else {
+            &bytes[..]
+        };
+        Some(String::from_utf8_lossy(tail).into_owned())
     }
 
     fn resolve_hotcofvie_log_path(now_ms: u64) -> Option<viper_rt::sys::WidePath> {
@@ -4520,7 +4554,7 @@ mod runtime {
             }
         }
         let last_probe = HC_LOG_PROBE_MS.load(Ordering::Acquire);
-        if last_probe != 0 && now_ms.saturating_sub(last_probe) < 5_000 {
+        if last_probe != 0 && now_ms.saturating_sub(last_probe) < 30_000 {
             return None;
         }
         HC_LOG_PROBE_MS.store(now_ms.max(1), Ordering::Release);
@@ -4573,26 +4607,6 @@ mod runtime {
 
     pub fn poll_hotcofvie_log_text(now_ms: u64, last_stamp: &mut (u64, u64)) -> Option<String> {
         let path = resolve_hotcofvie_log_path(now_ms)?;
-        let stamp = viper_rt::sys::file_stamp(&path)?;
-        if stamp == *last_stamp {
-            return None;
-        }
-        *last_stamp = stamp;
-        let bytes = viper_rt::sys::read_file(&path, 2 * 1024 * 1024)?;
-        let tail = if bytes.len() > 16_384 {
-            &bytes[bytes.len() - 16_384..]
-        } else {
-            &bytes[..]
-        };
-        Some(String::from_utf8_lossy(tail).into_owned())
-    }
-
-    fn poll_rel_log_tail(rel_path: &str, last_stamp: &mut (u64, u64)) -> Option<String> {
-        let dir = viper_rt::sys::exe_dir();
-        if dir.is_empty() {
-            return None;
-        }
-        let path = viper_rt::sys::WidePath::join(&[&dir], rel_path);
         let stamp = viper_rt::sys::file_stamp(&path)?;
         if stamp == *last_stamp {
             return None;

@@ -373,6 +373,9 @@ mod runtime {
     #[unsafe(naked)]
     unsafe extern "system" fn hair_cap_stub() {
         core::arch::naked_asm!(
+            "movzx eax, byte ptr [rip + {active}]",
+            "test al, al",
+            "jz 1f",
             "push rbx",
             "push rcx",
             "push rdx",
@@ -387,7 +390,9 @@ mod runtime {
             "pop rdx",
             "pop rcx",
             "pop rbx",
+            "1:",
             "jmp qword ptr [rip + {orig}]",
+            active = sym TARGETS_ACTIVE,
             cb = sym hh_cb,
             orig = sym ORIG_HAIR_CAP,
         );
@@ -396,6 +401,9 @@ mod runtime {
     #[unsafe(naked)]
     unsafe extern "system" fn hair_sph_stub() {
         core::arch::naked_asm!(
+            "movzx eax, byte ptr [rip + {active}]",
+            "test al, al",
+            "jz 1f",
             "push rbx",
             "push rcx",
             "push rdx",
@@ -410,7 +418,9 @@ mod runtime {
             "pop rdx",
             "pop rcx",
             "pop rbx",
+            "1:",
             "jmp qword ptr [rip + {orig}]",
+            active = sym TARGETS_ACTIVE,
             cb = sym hh_cb,
             orig = sym ORIG_HAIR_SPH,
         );
