@@ -60,26 +60,31 @@ pub const fn is_bbc_safe_anchor_kind(kind: u32) -> bool {
 
 /// Priority for picking 1 tiny unobtrusive anchor accessory (lower is preferred).
 ///
-/// - When `bbc_safe_only` is `true` (`bbc-mods` / CBBE detected): ONLY returns `Some(...)` for
-///   kinds outside `bbc-mods`'s `FULL_NAKED_STRIP` (`0..=6`), preferring tiny ear/body piercings
-///   and anklets so `wardrobe_naked` never strips the anchor back off.
-/// - When `bbc_safe_only` is `false` (standalone): matches `Outfit Tools v0.5.16` priority
-///   (`rings` -> `anklets` -> `bracelets` -> `watches` -> `necklaces` -> `piercings` -> small gear).
+/// - `0..=5`: non-floating wrist/ankle/finger accessories eligible for catalog fallback and memory.
+/// - `6`: live-only accessories (including ear/face/body piercings) — preserved ONLY if the player
+///   was ALREADY wearing them, NEVER auto-synthesized onto a character (prevents generic `_mr1_`
+///   earrings / body piercings from floating away from Jason's or Lucia's head/body!).
+/// - `None`: excluded (bulky gear, necklaces/bodychains that clip through the chest, or slots
+///   stripped by `bbc-mods`'s `FULL_NAKED_STRIP` when `bbc_safe_only == true`).
 pub const fn anchor_priority(kind: u32, bbc_safe_only: bool) -> Option<u8> {
     if bbc_safe_only {
         return match kind {
-            0xCC22_98F7 => Some(0), // piercinginvearlobes (tiny earlobe stud)
-            0x3F69_BB8E | 0x93D0_787E => Some(1), // upper ear studs
-            0x8009_30D2 => Some(2), // bodypiercings
-            0xC612_EE21 => Some(3), // anklets
-            0x192E_2C0B => Some(4), // braceletleft
-            0xDF1E_409B | 0x0F32_7CC6 | 0x5C24_26FA | 0xC003_799B => Some(5), // face piercings
-            0x30A1_9102 => Some(6), // bodychains (live-only fallback)
+            0xC612_EE21 => Some(0), // anklets (non-floating, bbc-safe)
+            0x192E_2C0B => Some(1), // braceletleft (non-floating, bbc-safe)
+            // Piercings are live-only (prio 6): kept if already worn, NEVER auto-synthesized!
+            0xCC22_98F7
+            | 0x3F69_BB8E
+            | 0x93D0_787E
+            | 0x8009_30D2
+            | 0xDF1E_409B
+            | 0x0F32_7CC6
+            | 0x5C24_26FA
+            | 0xC003_799B => Some(6),
             _ => None,
         };
     }
     if is_piercing_kind(kind) {
-        return Some(5);
+        return Some(6); // live-only: NEVER auto-synthesized as a fallback anchor!
     }
     match kind {
         0x7939_AA29 => Some(0),               // rings
@@ -187,26 +192,53 @@ impl AnchorMemory {
 /// GTA VI's standard base variant hash (`USUAL_VARIANT` in `catalog.rs`).
 pub const USUAL_VARIANT: u32 = 0x44E2_1C90;
 
-/// Verified always-resident base-game tiny anchor accessories from GTA VI 1.0.2.1 (`pieces.json`)
-/// strictly separated by skeleton gender (`_mr1_` male ONLY on Jason, `_fr1_` female ONLY on Lucia!)
-/// so a male earring NEVER floats away from Lucia's head!
+/// Legacy `_mr1_` NPC ear/body piercing hashes that `beta.43..beta.52` previously used as
+/// resident anchors and that float visibly off Jason's & Lucia's head/body:
+/// - `0x1C69_E1D1` / `0xD8BA_063D`: `piercinginvearlobesstud_mr1_000_regular_base_full`
+/// - `0x59BC_045A`: `bodypiercingsmulti_mr1_000_combo_ws00_full`
+pub const LEGACY_FLOATING_ANCHORS: [u32; 3] = [0x1C69_E1D1, 0xD8BA_063D, 0x59BC_045A];
+
+#[inline]
+pub const fn is_legacy_floating_anchor(hash: u32) -> bool {
+    matches!(hash, 0x1C69_E1D1 | 0xD8BA_063D | 0x59BC_045A)
+}
+
+/// Strips any stale `beta.43..beta.52` legacy floating piercing anchor hashes from `items`.
+/// Returns `Some(cleaned)` iff at least one stale hash was removed.
+pub fn strip_legacy_floating_anchors(items: &[Item]) -> Option<Vec<Item>> {
+    if !items.iter().any(|i| is_legacy_floating_anchor(i.hash)) {
+        return None;
+    }
+    Some(
+        items
+            .iter()
+            .copied()
+            .filter(|i| !is_legacy_floating_anchor(i.hash))
+            .collect(),
+    )
+}
+
+/// Verified always-resident base-game tiny NON-FLOATING anchor accessories from GTA VI 1.0.2.1
+/// (`pieces.json`) strictly separated by skeleton gender (`_mr1_` on Jason, `_fr1_` on Lucia)
+/// — NEVER earrings, face piercings, body piercings, or necklaces!
 ///
 /// Each entry is `(piece_hash, variant_hash, bbc_safe)`:
 /// - Male (`_mr1_`):
-///   - `0x1C69_E1D1` / `0xD8BA_063D`: `piercinginvearlobesstud_mr1_000_regular_base_full` (`0xCC22_98F7`, bbc-safe)
-///   - `0x59BC_045A`: `bodypiercingsmulti_mr1_000_combo_ws00_full` (`0x8009_30D2`, bbc-safe)
-/// - Female (`_fr1_` ONLY — NEVER put `_mr1_` hashes here!):
-///   - `0x71FA_0D78`: `ankletsprison_fr1_000_large_ws00_full` (`0xC612_EE21`, bbc-safe)
-///   - `0x8F02_3C5E`: `piercingsmulti_fr1_010_combo_c_ws00_full` (standalone stud piercing)
+///   - `0xBD78_0BCC`: `braceletbangle_mr1_002_large_ws00_full` (`0x192E_2C0B` `braceletleft`, bbc-safe)
+///   - `0x3C0C_BB33`: `ringssignet_mr1_002_regular_ws00_full` (`0x7939_AA29` `rings`, standalone)
+///   - `0x82F4_0164`: `ringsassort_mr1_009_regular_ws00_full` (`0x7939_AA29` `rings`, standalone)
+/// - Female (`_fr1_`):
+///   - `0x71FA_0D78`: `ankletsprison_fr1_000_large_ws00_full` (`0xC612_EE21` `anklets`, bbc-safe)
+///   - `0x2416_B112`: `ringsassort_fr1_004_regular_ws00_full` (`0x7939_AA29` `rings`, standalone)
 const RESIDENT_ANCHORS_MALE: [(u32, u32, bool); 3] = [
-    (0x1C69_E1D1, USUAL_VARIANT, true),
-    (0xD8BA_063D, USUAL_VARIANT, true),
-    (0x59BC_045A, USUAL_VARIANT, true),
+    (0xBD78_0BCC, USUAL_VARIANT, true),
+    (0x3C0C_BB33, USUAL_VARIANT, false),
+    (0x82F4_0164, USUAL_VARIANT, false),
 ];
 
 const RESIDENT_ANCHORS_FEMALE: [(u32, u32, bool); 2] = [
     (0x71FA_0D78, USUAL_VARIANT, true),
-    (0x8F02_3C5E, USUAL_VARIANT, false),
+    (0x2416_B112, USUAL_VARIANT, false),
 ];
 
 /// Returns an always-resident base-game tiny anchor accessory for `is_male`, skipping any item in
@@ -294,12 +326,13 @@ mod tests {
                 "bbc-safe priority must reject stripped kind {k:#010x}"
             );
         }
-        // Earlobe stud, upper ear studs, body piercings, anklets, left bracelet ARE safe.
-        assert_eq!(anchor_priority(0xCC22_98F7, true), Some(0));
-        assert_eq!(anchor_priority(0x3F69_BB8E, true), Some(1));
-        assert_eq!(anchor_priority(0x8009_30D2, true), Some(2));
-        assert_eq!(anchor_priority(0xC612_EE21, true), Some(3));
-        assert_eq!(anchor_priority(0x192E_2C0B, true), Some(4));
+        // Non-floating anklets & left bracelet are primary bbc-safe anchors (prio 0..=1);
+        // piercings are strictly live-only (prio 6) so they are NEVER auto-synthesized!
+        assert_eq!(anchor_priority(0xC612_EE21, true), Some(0));
+        assert_eq!(anchor_priority(0x192E_2C0B, true), Some(1));
+        assert_eq!(anchor_priority(0xCC22_98F7, true), Some(6));
+        assert_eq!(anchor_priority(0x3F69_BB8E, true), Some(6));
+        assert_eq!(anchor_priority(0x8009_30D2, true), Some(6));
     }
 
     #[test]
@@ -307,19 +340,21 @@ mod tests {
         let body = Item { hash: 0x0001, variant: 1 };
         let jeans = Item { hash: 0x0002, variant: 1 };
         let ring = Item { hash: 0x0003, variant: 1 };
-        let ear_stud = Item { hash: 0x0004, variant: 1 };
+        let anklet = Item { hash: 0x0004, variant: 1 };
+        let ear_stud = Item { hash: 0x0005, variant: 1 };
 
         let kind_of = |h: u32| match h {
             0x0001 => Some(0xC8F7_2E9C), // bodyuppers
             0x0002 => Some(0x1D4C_528A), // pants
             0x0003 => Some(0x7939_AA29), // rings (stripped by bbc-mods!)
-            0x0004 => Some(0xCC22_98F7), // piercinginvearlobes (bbc-safe!)
+            0x0004 => Some(0xC612_EE21), // anklets (non-floating, bbc-safe prio 0!)
+            0x0005 => Some(0xCC22_98F7), // piercinginvearlobes (live-only prio 6!)
             _ => None,
         };
-        let is_identity = |h: u32| matches!(h, 0x0001 | 0x0004);
+        let is_identity = |h: u32| matches!(h, 0x0001 | 0x0005);
 
         let mut mem = AnchorMemory::default();
-        mem.observe(42, &[body, jeans, ring, ear_stud], kind_of);
+        mem.observe(42, &[body, jeans, ring, anklet, ear_stud], kind_of);
 
         // 1. Clothed outfit -> complete no-op.
         let mut clothed = vec![body, jeans];
@@ -347,7 +382,7 @@ mod tests {
         assert_eq!(added, Some(ring));
         assert!(bare_standalone.contains(&ring));
 
-        // 3. Bare outfit (bbc-mods active) -> picks earlobe stud (bbc-safe prio 0), NOT ring!
+        // 3. Bare outfit (bbc-mods active) -> picks non-floating anklet (bbc-safe prio 0), NOT ring or earring!
         let mut bare_bbc = vec![body];
         let added_bbc = ensure_anchor(
             true,
@@ -362,18 +397,18 @@ mod tests {
             |_| None,
             &[],
         );
-        assert_eq!(added_bbc, Some(ear_stud));
-        assert!(bare_bbc.contains(&ear_stud));
+        assert_eq!(added_bbc, Some(anklet));
+        assert!(bare_bbc.contains(&anklet));
         assert!(!bare_bbc.contains(&ring));
 
-        // 4. Bare outfit already wearing earlobe stud -> complete no-op!
+        // 4. Bare outfit already wearing earlobe stud -> complete no-op (respects player's own piercing!).
         let mut already_anchored = vec![body, ear_stud];
         assert_eq!(
             ensure_anchor(true, true, 42, &mem, &[], &[], &mut already_anchored, kind_of, is_identity, |_| None, &[]),
             None
         );
 
-        // 5. Fresh save with zero remembered anchors -> falls back cleanly to catalog stud.
+        // 5. Fresh save with zero remembered anchors -> falls back cleanly to catalog non-floating anklet.
         let empty_mem = AnchorMemory::default();
         let mut bare_fresh = vec![body];
         let added_cat = ensure_anchor(
@@ -386,32 +421,49 @@ mod tests {
             &mut bare_fresh,
             kind_of,
             is_identity,
-            |bbc| bbc.then_some(ear_stud),
+            |bbc| bbc.then_some(anklet),
             &[],
         );
-        assert_eq!(added_cat, Some(ear_stud));
+        assert_eq!(added_cat, Some(anklet));
     }
 
     #[test]
-    fn resident_fallback_anchor_is_strictly_gender_matched_and_never_equips_mr1_on_female() {
-        let m1 = resident_fallback_anchor(true, true, &[]).expect("male resident stud");
-        assert_eq!(m1.hash, 0x1C69_E1D1);
-        let m2 = resident_fallback_anchor(true, true, &[m1]).expect("male second stud");
-        assert_eq!(m2.hash, 0xD8BA_063D);
+    fn resident_fallback_anchors_never_equip_floating_earrings_or_piercings_on_jason_or_lucia() {
+        // Male (Jason) MUST receive non-floating wrist/finger anchors (`0xBD78_0BCC` bbc-safe left
+        // bracelet, `0x3C0C_BB33` / `0x82F4_0164` standalone rings) — NEVER floating `_mr1_` earrings!
+        let m_bbc = resident_fallback_anchor(true, true, &[]).expect("male bbc-safe left bracelet");
+        assert_eq!(m_bbc.hash, 0xBD78_0BCC);
+        assert!(!is_legacy_floating_anchor(m_bbc.hash));
+        assert_eq!(resident_fallback_anchor(true, true, &[m_bbc]), None);
 
-        // Female MUST NEVER receive male `_mr1_` earlobe stud `0x1C69_E1D1` (which floats above Lucia's head!).
-        let f1 = resident_fallback_anchor(false, true, &[]).expect("female resident bbc-safe anchor");
-        assert_eq!(f1.hash, 0x71FA_0D78);
-        assert_ne!(f1.hash, 0x1C69_E1D1);
-        // When female bbc-safe anchor is refused, bbc_safe_only must NOT fall back to non-bbc-safe piercing.
-        assert_eq!(resident_fallback_anchor(false, true, &[f1]), None);
-        // Standalone allows the female `_fr1_` stud piercing.
-        assert_eq!(
-            resident_fallback_anchor(false, false, &[f1]).map(|i| i.hash),
-            Some(0x8F02_3C5E)
-        );
-        // Chest-clipping necklaces must NEVER be selected as automatic anchors.
+        let m_ring = resident_fallback_anchor(true, false, &[m_bbc]).expect("male standalone ring");
+        assert_eq!(m_ring.hash, 0x3C0C_BB33);
+        let m_ring2 = resident_fallback_anchor(true, false, &[m_bbc, m_ring]).expect("male second ring");
+        assert_eq!(m_ring2.hash, 0x82F4_0164);
+
+        // Female (Lucia) MUST receive non-floating `_fr1_` anklet / ring — NEVER earrings or piercings!
+        let f_bbc = resident_fallback_anchor(false, true, &[]).expect("female bbc-safe anklet");
+        assert_eq!(f_bbc.hash, 0x71FA_0D78);
+        assert!(!is_legacy_floating_anchor(f_bbc.hash));
+        assert_eq!(resident_fallback_anchor(false, true, &[f_bbc]), None);
+        let f_ring = resident_fallback_anchor(false, false, &[f_bbc]).expect("female standalone ring");
+        assert_eq!(f_ring.hash, 0x2416_B112);
+
+        // Chest-clipping necklaces & auto-synthesized piercings must NEVER be priority <= 5.
         assert_eq!(anchor_priority(0x284F_1925, false), None);
         assert_eq!(anchor_priority(0x284F_1925, true), None);
+        assert_eq!(anchor_priority(0xCC22_98F7, false), Some(6));
+        assert_eq!(anchor_priority(0x8009_30D2, false), Some(6));
+
+        // Legacy floating anchor cleanup removes stale beta.43..beta.52 hashes while keeping everything else.
+        let body = Item { hash: 0x0001, variant: 1 };
+        let jeans = Item { hash: 0x0002, variant: 1 };
+        let stale_ear = Item { hash: 0x1C69_E1D1, variant: USUAL_VARIANT };
+        let stale_body = Item { hash: 0x59BC_045A, variant: USUAL_VARIANT };
+        assert_eq!(strip_legacy_floating_anchors(&[body, jeans]), None);
+        assert_eq!(
+            strip_legacy_floating_anchors(&[body, jeans, stale_ear, stale_body]),
+            Some(vec![body, jeans])
+        );
     }
 }

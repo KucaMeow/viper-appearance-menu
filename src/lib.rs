@@ -1215,6 +1215,9 @@ struct Wardrobe {
     vi_body_preview_dirty: Option<(usize, u64)>,
     /// Tracks whether the user has live unsaved slider edits active in `live_preview.json` for `[Jason, Lucia]`.
     vi_body_live_edited: [bool; 2],
+    /// One-shot per-session auto-cleanup flag for stale `beta.43..beta.52` floating piercing anchors
+    /// (`0x1C69_E1D1`, `0xD8BA_063D`, `0x59BC_045A`) on `[Jason, Lucia]`.
+    legacy_anchor_cleaned: [bool; 2],
 }
 
 /// A section of the lists that is open in the menu.
@@ -4680,19 +4683,16 @@ impl Wardrobe {
         };
         let mut best: Option<(u8, u8, u8, Item)> = None;
         for p in &self.pieces {
+            // NEVER auto-synthesize ear/face/body piercings or legacy floating anchors from the catalog!
+            if anchor::is_piercing_kind(p.kind_hash) || anchor::is_legacy_floating_anchor(p.hash) {
+                continue;
+            }
             let Some(prio) = anchor::anchor_priority(p.kind_hash, bbc_safe_only) else { continue };
             if prio > 5 {
                 continue;
             }
             if let Some(w) = want_who {
-                // Strictly require exact protagonist gender (`Who::Man` for Jason, `Who::Woman` for
-                // Lucia) on piercings/jewelry so a male `_mr1_` earring or cross-rigged jewelry
-                // piece NEVER floats away from Lucia's head or clips through her chest!
-                if anchor::is_piercing_kind(p.kind_hash) {
-                    if p.who != w {
-                        continue;
-                    }
-                } else if p.who != w && p.who != Who::Anyone {
+                if p.who != w {
                     continue;
                 }
             }

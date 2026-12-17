@@ -1613,6 +1613,52 @@ impl Wardrobe {
         self.change_from_restore_silent(g, who, current_items, target, msg, None)
     }
 
+    /// One-shot per-session cleanup for stale `beta.43..beta.52` floating `_mr1_` ear/body piercing
+    /// anchors (`0x1C69_E1D1`, `0xD8BA_063D`, `0x59BC_045A`) that may have persisted onto Jason or
+    /// Lucia in a savegame or `Outfit Tools` live-kept piercing state.
+    fn try_clean_legacy_floating_anchors(
+        &mut self,
+        g: &Game<'_>,
+        who: ScriptHandle,
+        current_items: &[viper::appearance::Item],
+        model: Model,
+        slot: usize,
+        is_partner: bool,
+    ) -> bool {
+        if slot >= 2 || self.legacy_anchor_cleaned[slot] {
+            return false;
+        }
+        if !crate::fallback_guard::has_core_identity_pieces(
+            current_items,
+            !self.pieces.is_empty(),
+            |h| self.is_identity_hash(h),
+        ) {
+            return false;
+        }
+        self.legacy_anchor_cleaned[slot] = true;
+        let Some(mut cleaned) = crate::anchor::strip_legacy_floating_anchors(current_items) else {
+            return false;
+        };
+        // If stripping the stale piercing left a bare 0-wearable outfit and anchor protection is ON,
+        // replace it with a clean non-floating ring/bracelet/anklet (never a piercing!).
+        let cleaned_snap = cleaned.clone();
+        let _ = self.ensure_anchor_on_target(g, who, &cleaned_snap, &mut cleaned);
+        self.last_pin_apply = 2;
+        viper::log!(
+            "appearance: stripped stale legacy floating anchor(s) from {} ({:016X})",
+            if is_partner { "partner" } else { "player" },
+            model.hash(),
+        );
+        self.change_from_restore_silent(
+            g,
+            who,
+            current_items,
+            cleaned,
+            String::from("Removed stale floating anchor accessory"),
+            None,
+        )
+    }
+
     /// Background watcher: re-applies Jason's or Lucia's pinned preset (both active player and
     /// nearby non-played partner ped) after character switches, partner calls, save loads, or
     /// forced outfit changes — waiting until savegame loading and transitions have settled.
@@ -1711,12 +1757,14 @@ impl Wardrobe {
         let need_any_body_only = self.preset_mode == PresetMode::BodyOnly && self.profiles.has_any_saved_body();
         let need_any_hair = self.sliders.persist_body_hair && !self.body_hair.is_empty();
         let need_any_anchor = self.sliders.keep_anchor_accessory;
+        let need_any_legacy_clean = !self.legacy_anchor_cleaned[0] || !self.legacy_anchor_cleaned[1];
         if self.preset_pins[0].is_empty()
             && self.preset_pins[1].is_empty()
             && !need_any_hair
             && !self.profiles.has_any_pending()
             && !need_any_body_only
             && !need_any_anchor
+            && !need_any_legacy_clean
         {
             return;
         }
@@ -1751,15 +1799,21 @@ impl Wardrobe {
         let need_me_hair =
             self.sliders.persist_body_hair && self.body_hair.get(model.hash()).is_some();
         let need_me_anchor = self.sliders.keep_anchor_accessory;
-        if need_me_staged || need_me_pin || need_me_body || need_me_hair || need_me_anchor {
+        let need_me_legacy_clean = !self.legacy_anchor_cleaned[slot];
+        if need_me_staged || need_me_pin || need_me_body || need_me_hair || need_me_anchor || need_me_legacy_clean {
             if let Some(current_items) = Self::snapshot_outfit_items(g, &me) {
                 let fp = Self::items_fingerprint(model.hash(), &current_items);
                 let state_sig = self.persist_state_sig(slot, model, who);
                 let steady_key = (who, model.hash(), fp, state_sig);
-                if self.persist_steady[0] != Some(steady_key) {
+                if self.persist_steady[0] != Some(steady_key) || need_me_legacy_clean {
                     let in_cooldown = self.last.as_ref().is_some_and(|(j, until)| j.who == who && now < *until);
                     let mut acted = false;
-                    if need_me_staged && self.try_apply_staged(g, who, &current_items, model, slot, false) {
+                    if need_me_legacy_clean
+                        && self.try_clean_legacy_floating_anchors(g, who, &current_items, model, slot, false)
+                    {
+                        acted = true;
+                    }
+                    if !acted && need_me_staged && self.try_apply_staged(g, who, &current_items, model, slot, false) {
                         acted = true;
                     }
                     if !acted && need_me_pin && self.try_restore_pin(g, who, &current_items, model, slot, false) {
@@ -1801,7 +1855,8 @@ impl Wardrobe {
         let need_other_hair =
             self.sliders.persist_body_hair && self.body_hair.get(other_model.hash()).is_some();
         let need_other_anchor = self.sliders.keep_anchor_accessory;
-        if !need_other_staged && !need_other_pin && !need_other_body && !need_other_hair && !need_other_anchor {
+        let need_other_legacy_clean = !self.legacy_anchor_cleaned[other_slot];
+        if !need_other_staged && !need_other_pin && !need_other_body && !need_other_hair && !need_other_anchor && !need_other_legacy_clean {
             return;
         }
         let me_handle = Some(who);
@@ -1818,10 +1873,15 @@ impl Wardrobe {
                     let fp = Self::items_fingerprint(other_model.hash(), &other_items);
                     let state_sig = self.persist_state_sig(other_slot, other_model, other_who);
                     let steady_key = (other_who, other_model.hash(), fp, state_sig);
-                    if self.persist_steady[1] != Some(steady_key) {
+                    if self.persist_steady[1] != Some(steady_key) || need_other_legacy_clean {
                         let in_cooldown = self.last.as_ref().is_some_and(|(j, until)| j.who == other_who && now < *until);
                         let mut acted = false;
-                        if need_other_staged && self.try_apply_staged(g, other_who, &other_items, other_model, other_slot, true) {
+                        if need_other_legacy_clean
+                            && self.try_clean_legacy_floating_anchors(g, other_who, &other_items, other_model, other_slot, true)
+                        {
+                            acted = true;
+                        }
+                        if !acted && need_other_staged && self.try_apply_staged(g, other_who, &other_items, other_model, other_slot, true) {
                             acted = true;
                         }
                         if !acted && need_other_pin && self.try_restore_pin(g, other_who, &other_items, other_model, other_slot, true) {
