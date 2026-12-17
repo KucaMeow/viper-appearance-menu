@@ -1997,6 +1997,31 @@ impl Wardrobe {
             || g.cameras_rendering()
             || viper::stats::is_saving(g)
         {
+            // While inside Safehouse Wardrobe / Shop or Appearance Menu, keep `last_valid` synced
+            // to the outfit the player intentionally equips so exiting Wardrobe never reverts a
+            // newly picked outfit (and exiting `OUTFITS -> Naked` protects Naked on motel exit!).
+            if (in_wardrobe_or_shop || self.menu_open)
+                && !self.pieces.is_empty()
+                && !g.cutscene_active()
+            {
+                if let Ok(model) = me.model() {
+                    if let Some(slot) = self.active_lead_slot(model) {
+                        crate::fallback_guard::publish_lead_ped(slot, addr);
+                        if let Some(live_items) = Self::snapshot_outfit_items(g, &me) {
+                            let mut wd = core::mem::take(&mut self.fallback_watchdog);
+                            wd.record_valid_outfit(
+                                slot,
+                                model.hash(),
+                                &live_items,
+                                true,
+                                |h| self.piece_kind_of(h),
+                                |h| self.is_identity_hash(h),
+                            );
+                            self.fallback_watchdog = wd;
+                        }
+                    }
+                }
+            }
             self.watchdog_was_in_transition = true;
             // Hold a 3-second post-transition window after exiting a motel door / Wardrobe /
             // camera so delayed stock fallback swaps (250..3000 ms after exit) are always caught!
@@ -2029,6 +2054,7 @@ impl Wardrobe {
         let Some(current_items) = Self::snapshot_outfit_items(g, &me) else { return };
         let catalog_ready = !self.pieces.is_empty();
         let keep_anchor = self.sliders.keep_anchor_accessory;
+        let ext_outfit_mod = crate::fallback_guard::external_outfit_mod_active();
         let mut wd = core::mem::take(&mut self.fallback_watchdog);
         let action = wd.evaluate(
             slot,
@@ -2037,6 +2063,7 @@ impl Wardrobe {
             catalog_ready,
             ext_gen,
             just_exited,
+            ext_outfit_mod,
             now,
             keep_anchor,
             |h| self.piece_kind_of(h),
@@ -2048,7 +2075,7 @@ impl Wardrobe {
                 let mut target = current_items.clone();
                 if let Some(anchor) = self.ensure_anchor_on_target(g, who, &current_items, &mut target) {
                     viper::log!(
-                        "fallback_guard: fast 250ms anchor {:08X}:{:08X} attached (model={:016X}, ext={ext_changed}, exit={just_exited})",
+                        "fallback_guard: fast 250ms anchor {:08X}:{:08X} attached (model={:016X}, ext={ext_changed}, exit={just_exited}, ext_mod={ext_outfit_mod})",
                         anchor.hash,
                         anchor.variant,
                         model.hash(),
@@ -2066,7 +2093,7 @@ impl Wardrobe {
             Some(crate::fallback_guard::FallbackAction::RestoreLastValid(mut saved)) => {
                 let _ = self.ensure_anchor_on_target(g, who, &current_items, &mut saved);
                 viper::log!(
-                    "fallback_guard: blocked sudden fallback outfit swap on slot={slot} (restoring {} items, ext={ext_changed}, exit={just_exited})",
+                    "fallback_guard: blocked sudden fallback outfit swap on slot={slot} (restoring {} items, ext={ext_changed}, exit={just_exited}, ext_mod={ext_outfit_mod})",
                     saved.len(),
                 );
                 let _ = self.change_from_restore_silent(

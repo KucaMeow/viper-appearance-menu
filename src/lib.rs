@@ -464,6 +464,7 @@ impl MenuHandler for SharedMenu {
 
     fn closed(&mut self, g: &Game<'_>) {
         let mut w = self.0.borrow_mut();
+        w.commit_vi_body_live_edits_on_close(g);
         w.flush_sliders_now(g);
         w.menu_open = false;
         studio_mouse::set_active(false);
@@ -5940,6 +5941,72 @@ impl Wardrobe {
             if now.saturating_sub(since) >= 500 {
                 self.write_sliders(g);
             }
+        }
+    }
+
+    /// Commits any live Appearance Menu CBBE slider edits into the character's assigned
+    /// `vi_body.dll` preset JSON on menu close and clears `live_preview.json` ("last editor wins"),
+    /// so Safehouse Wardrobe Body Studio and Appearance Menu Studio stay 100% bidirectionally in
+    /// sync and edits persist across restarts with zero stale `live_preview.json` shadowing.
+    fn commit_vi_body_live_edits_on_close(&mut self, g: &Game<'_>) {
+        if !self.sliders.cbbe_yielding() {
+            return;
+        }
+        let mut any_committed = false;
+        for slot in 0..2 {
+            if !self.vi_body_live_edited[slot] {
+                continue;
+            }
+            let char_key = self.resolve_vi_body_char_key(g, slot);
+            let assigned = sliders::read_cbbe_assigned_slug_from_disk(char_key);
+            let existing_name = assigned.as_deref().and_then(|slug| {
+                self.sliders
+                    .cbbe_presets
+                    .iter()
+                    .find(|p| p.slug.eq_ignore_ascii_case(slug))
+                    .map(|p| p.name.as_str())
+            });
+            let (target_slug, target_name) = sliders::commit_target_for_vi_body(
+                char_key,
+                assigned.as_deref(),
+                existing_name,
+            );
+            let is_male = slot == 0 || char_key == "jason";
+            let preset = sliders::CbbeDiskPreset {
+                slug: target_slug.clone(),
+                name: target_name.clone(),
+                author: String::from("Appearance Menu"),
+                description: String::from("Custom body preset edited in Appearance Menu Studio."),
+                gender: if is_male {
+                    sliders::PresetGender::Male
+                } else {
+                    sliders::PresetGender::Female
+                },
+                uncapped: self.sliders.uncapped,
+                normal_tier: String::from("auto"),
+                values: self.sliders.leads[slot].values.clone(),
+                is_custom: true,
+            };
+            let disk_base = sliders::read_cbbe_preset_raw_json_from_disk(&target_slug);
+            let base_json = self.sliders.vi_body_base_json[slot]
+                .as_deref()
+                .or(disk_base.as_deref());
+            if let Some(saved_slug) = sliders::save_cbbe_preset_to_disk_with_base(&preset, base_json) {
+                let assigned_ok = sliders::sync_cbbe_assignment_to_disk(char_key, &saved_slug);
+                self.sliders.vi_body_base_json[slot] =
+                    sliders::read_cbbe_preset_raw_json_from_disk(&saved_slug);
+                self.sliders.leads[slot].active_preset = target_name.clone();
+                viper::log!(
+                    "sliders: committed live edits for slot={slot} ({char_key}) -> preset '{}' (slug={saved_slug}, assign_ok={assigned_ok}) and cleared live_preview.json",
+                    target_name,
+                );
+                any_committed = true;
+            }
+            self.vi_body_live_edited[slot] = false;
+        }
+        if any_committed {
+            self.vi_body_preview_dirty = None;
+            let _ = sliders::clear_cbbe_live_preview_on_disk();
         }
     }
 

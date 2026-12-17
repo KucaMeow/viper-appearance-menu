@@ -1624,6 +1624,58 @@ pub fn is_am_live_preset_slug(slug: &str) -> bool {
     slug.starts_with("am_live_")
 }
 
+/// True if `slug` is one of VICBBE's built-in starter presets (never overwritten in place).
+pub fn is_starter_cbbe_slug(slug: &str) -> bool {
+    let s = slug.trim();
+    if s.is_empty() {
+        return true;
+    }
+    const STARTERS: &[&str] = &[
+        "cbbe_curvy_hourglass",
+        "thick_soft_curves",
+        "slim_petite",
+        "fit_athletic_sixpack",
+        "bombshell_voluptuous",
+        "female_jacked_bodybuilder",
+        "lucia_steroid_bodybuilder_lv5",
+        "jason_hung_alpha",
+        "jason_lean_runner",
+        "jason_muscular_bulk",
+        "jason_shredded_athletic",
+        "jason_heavy_brawler",
+        "fit_fantasy_body_v3_preset",
+    ];
+    STARTERS.iter().any(|st| st.eq_ignore_ascii_case(s))
+}
+
+/// Resolves the `(slug, display_name)` target when committing live Appearance Menu slider edits
+/// to `mods\body_studio\presets\` on menu close ("last editor wins"):
+/// - If a user custom preset is currently assigned (not empty, not a starter, not `am_live_*`),
+///   commits directly into that preset so Wardrobe Body Studio & Appearance Menu share it seamlessly.
+/// - Otherwise commits to `<char>_custom` / `<Char> Custom` (matching `vi_body.dll`'s convention
+///   so built-in starter presets stay pristine).
+pub fn commit_target_for_vi_body(
+    char_key: &str,
+    assigned_slug: Option<&str>,
+    existing_name: Option<&str>,
+) -> (String, String) {
+    if let Some(slug) = assigned_slug.map(str::trim).filter(|s| !s.is_empty()) {
+        if !is_starter_cbbe_slug(slug) && !is_am_live_preset_slug(slug) {
+            let name = existing_name
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+                .unwrap_or(slug);
+            return (String::from(slug), String::from(name));
+        }
+    }
+    match char_key {
+        "jason" => (String::from("jason_custom"), String::from("Jason Custom")),
+        "mandy" => (String::from("mandy_custom"), String::from("Mandy Custom")),
+        "vicky" => (String::from("vicky_custom"), String::from("Vicky Custom")),
+        _ => (String::from("lucia_custom"), String::from("Lucia Custom")),
+    }
+}
+
 /// Parses `characters[char_key]` (`"jason"` / `"lucia"`) from `mods\body_studio\assignments.json`.
 /// Returns `Some(slug)` when non-empty and enabled, `None` when stock/unassigned or disabled.
 pub fn parse_assignments_slot(json: &str, char_key: &str) -> Option<String> {
@@ -3973,6 +4025,30 @@ mod tests {
         assert_eq!(parse_assignments_slot(initial, "lucia").as_deref(), Some("cbbe_curvy_hourglass"));
         assert_eq!(parse_assignments_slot(initial, "jason").as_deref(), Some("jason_shredded_athletic"));
         assert_eq!(parse_assignments_slot(&updated, "lucia").as_deref(), Some("lucia_preset_1"));
+    }
+
+    #[test]
+    fn commit_target_preserves_custom_preset_and_protects_built_in_starters() {
+        assert_eq!(
+            commit_target_for_vi_body("lucia", Some("lucia_custom"), Some("Lucia Custom")),
+            (String::from("lucia_custom"), String::from("Lucia Custom"))
+        );
+        assert_eq!(
+            commit_target_for_vi_body("lucia", Some("my_favorite_look"), Some("My Favorite Look")),
+            (String::from("my_favorite_look"), String::from("My Favorite Look"))
+        );
+        assert_eq!(
+            commit_target_for_vi_body("lucia", Some("cbbe_curvy_hourglass"), Some("CBBE Curvy Hourglass")),
+            (String::from("lucia_custom"), String::from("Lucia Custom"))
+        );
+        assert_eq!(
+            commit_target_for_vi_body("jason", None, None),
+            (String::from("jason_custom"), String::from("Jason Custom"))
+        );
+        assert_eq!(
+            commit_target_for_vi_body("mandy", Some("am_live_mandy"), None),
+            (String::from("mandy_custom"), String::from("Mandy Custom"))
+        );
     }
 
     #[test]

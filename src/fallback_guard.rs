@@ -45,6 +45,37 @@ where
     items.iter().any(|i| i.hash != 0 && is_identity(i.hash))
 }
 
+/// Returns `true` iff `prev` and `cur` belong to the same character body identity (not a
+/// `bbc-mods` Lucia <-> Mandy <-> Vicki character swap where core body/head pieces change).
+pub fn same_body_identity<I>(prev: &[Item], cur: &[Item], is_identity: I) -> bool
+where
+    I: Fn(u32) -> bool,
+{
+    let prev_mandy = prev.iter().any(|i| crate::sliders::MANDY_BODY_PIECES.contains(&i.hash));
+    let cur_mandy = cur.iter().any(|i| crate::sliders::MANDY_BODY_PIECES.contains(&i.hash));
+    if prev_mandy != cur_mandy {
+        return false;
+    }
+    let prev_vicki = prev.iter().any(|i| crate::sliders::VICKI_BODY_PIECES.contains(&i.hash));
+    let cur_vicki = cur.iter().any(|i| crate::sliders::VICKI_BODY_PIECES.contains(&i.hash));
+    if prev_vicki != cur_vicki {
+        return false;
+    }
+    let prev_ids: Vec<u32> = prev
+        .iter()
+        .filter(|i| i.hash != 0 && is_identity(i.hash))
+        .map(|i| i.hash)
+        .collect();
+    if prev_ids.is_empty() {
+        return true;
+    }
+    let shared = prev_ids
+        .iter()
+        .filter(|&&h| cur.iter().any(|c| c.hash == h))
+        .count();
+    shared * 2 >= prev_ids.len()
+}
+
 /// Decision emitted by [`FallbackWatchdog::evaluate`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FallbackAction {
@@ -134,6 +165,7 @@ impl FallbackWatchdog {
         catalog_ready: bool,
         ext_gen: u32,
         just_exited_wardrobe_or_scene: bool,
+        external_outfit_mod_active: bool,
         now_ms: u64,
         keep_anchor: bool,
         kind_of: K,
@@ -183,49 +215,50 @@ impl FallbackWatchdog {
             return Some(FallbackAction::AttachAnchor);
         }
 
-        // Case 2: Post-Wardrobe / motel / intimacy / cutscene transition forced GTA VI's stock
-        // fallback outfit (jeans + tank) onto the ped via `0x0277_8520`.
-        // Strictly gated on `just_exited_wardrobe_or_scene` so intentional mid-freeroam outfit swaps
-        // by external outfit mods (e.g. `Outfit Tools v0.5.21`) are NEVER fought or reverted!
-        if just_exited_wardrobe_or_scene && !st.tripped {
+        // Case 2: Forced GTA VI stock fallback outfit (jeans + tank) via `0x0277_8520`:
+        // - Transition exits (`just_exited_wardrobe_or_scene`: Wardrobe / motel camera / character
+        //   switch / cutscene), OR
+        // - Seamless freeroam motel-doorway clothing threshold (`external_triggered == true` when
+        //   no external outfit-lock mod like `Outfit Tools` is already guarding `0x0277_8520`!).
+        // Never fires on `bbc-mods` Character Swaps (`same_body_identity` guard) or `bbc-mods`
+        // Undress (`all_disjoint && cur_wearables >= 2` guard).
+        let check_fallback = !st.tripped
+            && (just_exited_wardrobe_or_scene
+                || (external_triggered && !external_outfit_mod_active));
+        if check_fallback {
             if let Some(prev) = st.last_valid.as_ref() {
-                let prev_wearables: Vec<u32> = prev
-                    .iter()
-                    .filter(|i| i.hash != 0 && (!is_identity(i.hash) || kind_of(i.hash).is_some_and(anchor::is_piercing_kind)))
-                    .map(|i| i.hash)
-                    .collect();
-                let cur_wearables: Vec<u32> = cur_items
-                    .iter()
-                    .filter(|i| i.hash != 0 && (!is_identity(i.hash) || kind_of(i.hash).is_some_and(anchor::is_piercing_kind)))
-                    .map(|i| i.hash)
-                    .collect();
-                // Signature of GTA VI's forced fallback swap on exit:
-                // (a) previous valid outfit had <= 1 wearable (e.g. naked+anchor) and suddenly the
-                //     game threw 2+ disjoint clothing items onto the ped on exit, OR
-                // (b) exiting a motel / safehouse / scene transition with an external `0x0277_8520`
-                //     apply replaced a custom clothed outfit (`prev >= 2`) with a completely
-                //     disjoint 2+ item stock fallback outfit (`cur >= prev` so intentional Undress
-                //     which removes items is NEVER treated as a fallback!).
-                let prev_was_minimal = prev_wearables.len() <= 1;
-                let all_disjoint = cur_wearables.len() >= 2
-                    && prev_wearables.iter().all(|h| !cur_wearables.contains(h));
-                let sudden_clothed_swap = all_disjoint
-                    && (prev_was_minimal
-                        || (keep_anchor
-                            && cur_wearables.len() >= prev_wearables.len().min(2)));
-                if sudden_clothed_swap {
-                    if st.last_restore_ms != 0
-                        && now_ms.saturating_sub(st.last_restore_ms) < FALLBACK_RESTORE_COOLDOWN_MS
-                    {
-                        return None;
+                if same_body_identity(prev, cur_items, &is_identity) {
+                    let prev_wearables: Vec<u32> = prev
+                        .iter()
+                        .filter(|i| i.hash != 0 && (!is_identity(i.hash) || kind_of(i.hash).is_some_and(anchor::is_piercing_kind)))
+                        .map(|i| i.hash)
+                        .collect();
+                    let cur_wearables: Vec<u32> = cur_items
+                        .iter()
+                        .filter(|i| i.hash != 0 && (!is_identity(i.hash) || kind_of(i.hash).is_some_and(anchor::is_piercing_kind)))
+                        .map(|i| i.hash)
+                        .collect();
+                    let prev_was_minimal = prev_wearables.len() <= 1;
+                    let all_disjoint = cur_wearables.len() >= 2
+                        && prev_wearables.iter().all(|h| !cur_wearables.contains(h));
+                    let sudden_clothed_swap = all_disjoint
+                        && (prev_was_minimal
+                            || (keep_anchor
+                                && cur_wearables.len() >= prev_wearables.len().min(2)));
+                    if sudden_clothed_swap {
+                        if st.last_restore_ms != 0
+                            && now_ms.saturating_sub(st.last_restore_ms) < FALLBACK_RESTORE_COOLDOWN_MS
+                        {
+                            return None;
+                        }
+                        if st.strikes >= MAX_FALLBACK_STRIKES {
+                            st.tripped = true;
+                            return None;
+                        }
+                        st.strikes = st.strikes.saturating_add(1);
+                        st.last_restore_ms = now_ms;
+                        return Some(FallbackAction::RestoreLastValid(prev.clone()));
                     }
-                    if st.strikes >= MAX_FALLBACK_STRIKES {
-                        st.tripped = true;
-                        return None;
-                    }
-                    st.strikes = st.strikes.saturating_add(1);
-                    st.last_restore_ms = now_ms;
-                    return Some(FallbackAction::RestoreLastValid(prev.clone()));
                 }
             }
         }
@@ -314,6 +347,8 @@ mod hook_rt {
 
     static ORIG_APPLY_OUTFIT: AtomicUsize = AtomicUsize::new(0);
     static DETECTOR_ACTIVE: AtomicBool = AtomicBool::new(false);
+    static TARGET_ADDR: AtomicUsize = AtomicUsize::new(0);
+    static INSTALLED_ENTRY_5B: AtomicU64 = AtomicU64::new(0);
 
     unsafe extern "win64" fn observe_apply_outfit(ped: usize) {
         if ped != 0 {
@@ -372,6 +407,14 @@ mod hook_rt {
             )
         } {
             Ok(mode) => {
+                let target = viper_rt::link::game_base().saturating_add(RVA_APPLY_OUTFIT as usize);
+                if target != 0 {
+                    let mut buf = [0u8; 8];
+                    if unsafe { crate::safe_mem::try_read_bytes(target, &mut buf[..5]) } {
+                        INSTALLED_ENTRY_5B.store(u64::from_le_bytes(buf), Ordering::Release);
+                        TARGET_ADDR.store(target, Ordering::Release);
+                    }
+                }
                 DETECTOR_ACTIVE.store(true, Ordering::Release);
                 viper::log!(
                     "fallback_guard: 0x0277_8520 (S_APPLY_OUTFIT) observer installed ({mode})"
@@ -383,6 +426,21 @@ mod hook_rt {
         }
     }
 
+    /// True if another VIper outfit mod (e.g. `Outfit Tools v0.5.21`) chained onto `0x0277_8520`
+    /// after `Appearance Menu` installed its observer, so Appearance Menu yields freeroam swaps.
+    pub fn external_outfit_mod_active() -> bool {
+        let target = TARGET_ADDR.load(Ordering::Acquire);
+        let expected = INSTALLED_ENTRY_5B.load(Ordering::Acquire);
+        if target == 0 || expected == 0 {
+            return false;
+        }
+        let mut buf = [0u8; 8];
+        if !unsafe { crate::safe_mem::try_read_bytes(target, &mut buf[..5]) } {
+            return false;
+        }
+        u64::from_le_bytes(buf) != expected
+    }
+
     pub fn shutdown_detector() {
         DETECTOR_ACTIVE.store(false, Ordering::SeqCst);
     }
@@ -392,9 +450,12 @@ mod hook_rt {
 mod hook_rt {
     pub fn install_detector() {}
     pub fn shutdown_detector() {}
+    pub fn external_outfit_mod_active() -> bool {
+        false
+    }
 }
 
-pub use hook_rt::{install_detector, shutdown_detector};
+pub use hook_rt::{external_outfit_mod_active, install_detector, shutdown_detector};
 
 #[cfg(test)]
 mod tests {
@@ -460,6 +521,7 @@ mod tests {
                 true,
                 strike as u32,
                 true,
+                false,
                 strike * 2_000,
                 true,
                 kind_of,
@@ -477,6 +539,7 @@ mod tests {
             true,
             4,
             true,
+            false,
             10_000,
             true,
             kind_of,
@@ -492,17 +555,17 @@ mod tests {
         let bare = vec![it(BODY_UP), it(BODY_LO), it(HEAD), it(HAIR)];
         // Before catalog is loaded (`catalog_ready = false`), watchdog MUST be a strict no-op!
         assert_eq!(
-            wd.evaluate(1, 0xABCD, &bare, false, 0, true, 1_000, true, kind_of, is_identity),
+            wd.evaluate(1, 0xABCD, &bare, false, 0, true, false, 1_000, true, kind_of, is_identity),
             None
         );
 
-        // In normal freeroam (`just_exited_wardrobe_or_scene = false`), an intentional outfit swap
-        // from an external mod (`Outfit Tools v0.5.21`) MUST NEVER be reverted!
+        // In normal freeroam (`just_exited = false`), when `Outfit Tools` IS active
+        // (`external_outfit_mod_active = true`), intentional outfit swaps MUST NEVER be reverted!
         let outfit_a = vec![it(BODY_UP), it(BODY_LO), it(HEAD), it(HAIR), it(STUD)];
         let outfit_b = vec![it(BODY_UP), it(BODY_LO), it(HEAD), it(HAIR), it(JEANS), it(TANK)];
         wd.record_valid_outfit(1, 0xABCD, &outfit_a, true, kind_of, is_identity);
         assert_eq!(
-            wd.evaluate(1, 0xABCD, &outfit_b, true, 1, false, 5_000, true, kind_of, is_identity),
+            wd.evaluate(1, 0xABCD, &outfit_b, true, 1, false, true, 5_000, true, kind_of, is_identity),
             None
         );
     }
@@ -511,7 +574,7 @@ mod tests {
     fn watchdog_attaches_anchor_on_zero_wearable_strip() {
         let mut wd = FallbackWatchdog::default();
         let bare = vec![it(BODY_UP), it(BODY_LO), it(HEAD), it(HAIR)];
-        let act = wd.evaluate(0, 0x1234, &bare, true, 0, true, 5_000, true, kind_of, is_identity);
+        let act = wd.evaluate(0, 0x1234, &bare, true, 0, true, false, 5_000, true, kind_of, is_identity);
         assert_eq!(act, Some(FallbackAction::AttachAnchor));
     }
 
@@ -533,14 +596,16 @@ mod tests {
 
         wd.record_valid_outfit(1, 0xABCD, &custom_outfit, true, kind_of, is_identity);
 
-        // Motel-exit external apply replaces custom 2-piece outfit with disjoint jeans+tank -> restored!
+        // Seamless freeroam motel-exit doorway (`just_exited=false`, `ext_gen=1`, no Outfit Tools)
+        // replaces custom 2-piece outfit with disjoint jeans+tank -> restored immediately!
         let act = wd.evaluate(
             1,
             0xABCD,
             &fallback_outfit,
             true,
             1,
-            true,
+            false,
+            false,
             3_000,
             true,
             kind_of,
@@ -555,7 +620,8 @@ mod tests {
             &partial_undress,
             true,
             2,
-            true,
+            false,
+            false,
             6_000,
             true,
             kind_of,
@@ -565,7 +631,7 @@ mod tests {
     }
 
     #[test]
-    fn watchdog_catches_character_switch_fallback_without_external_apply_gen_while_preserving_freeroam_swaps() {
+    fn watchdog_catches_character_switch_fallback_and_never_reverts_bbc_character_swap() {
         let mut wd = FallbackWatchdog::default();
         let custom_top = 0x3001u32;
         let custom_skirt = 0x3002u32;
@@ -578,11 +644,18 @@ mod tests {
             it(custom_skirt),
         ];
         let fallback_outfit = vec![it(BODY_UP), it(BODY_LO), it(HEAD), it(HAIR), it(JEANS), it(TANK)];
+        let mandy_swap_outfit = vec![
+            it(crate::sliders::MANDY_BODY_PIECES[0]),
+            it(crate::sliders::MANDY_BODY_PIECES[1]),
+            it(HEAD),
+            it(HAIR),
+            it(JEANS),
+            it(TANK),
+        ];
 
         wd.record_valid_outfit(1, 0xABCD, &custom_outfit, true, kind_of, is_identity);
 
-        // Character switch back to Lucia (`just_exited=true`, `ext_gen=0` because GTA VI reset
-        // Lucia before `PLAYER_PED_ADDR` switched back): MUST restore Lucia's saved outfit!
+        // Character switch back to Lucia (`just_exited=true`, `ext_gen=0`): MUST restore saved outfit!
         let act = wd.evaluate(
             1,
             0xABCD,
@@ -590,6 +663,7 @@ mod tests {
             true,
             0,
             true,
+            false,
             4_000,
             true,
             kind_of,
@@ -597,19 +671,20 @@ mod tests {
         );
         assert_eq!(act, Some(FallbackAction::RestoreLastValid(custom_outfit.clone())));
 
-        // Intentional freeroam outfit swap (e.g. `Outfit Tools`, `just_exited=false`): NEVER reverted!
-        let act_freeroam = wd.evaluate(
+        // `bbc-mods` Character Swap to Mandy (Mandy body pieces changed) -> NEVER reverted!
+        let act_mandy = wd.evaluate(
             1,
             0xABCD,
-            &fallback_outfit,
+            &mandy_swap_outfit,
             true,
             1,
+            false,
             false,
             8_000,
             true,
             kind_of,
             is_identity,
         );
-        assert_eq!(act_freeroam, None);
+        assert_eq!(act_mandy, None);
     }
 }
