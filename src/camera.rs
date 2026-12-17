@@ -471,6 +471,8 @@ struct State {
     held: Vec<ScriptHandle>,
     /// When the camera was last put on screen.
     shown: u64,
+    /// Last timestamp (ms) we synced the mirrored script camera when `S_CAM_FINAL_SET` is active.
+    last_look_ms: u64,
     /// Last monotonic QPC timestamp (microseconds) for silky 60-240 Hz `dt`.
     last_us: u64,
     /// Focus generation counter bumped whenever `focus` / `target` changes so `render_hook`
@@ -727,6 +729,67 @@ fn read_game_device_unified() -> UnifiedPad {
     UnifiedPad::default()
 }
 
+/// Bitmask of XInput user indices `0..4` that answered connected on the last probe.
+/// Polling disconnected XInput slots on Windows 11 triggers synchronous kernel HID re-enumeration
+/// stalls (0.5–3 ms per slot -> up to 12 ms stutter per render frame for DualSense users!).
+/// Connected slots are polled at full 60–240 Hz; disconnected slots re-probe only every 2,000 ms!
+static XINPUT_CONNECTED_MASK: AtomicU32 = AtomicU32::new(0);
+static XINPUT_LAST_PROBE_MS: AtomicU64 = AtomicU64::new(0);
+static GAMEINPUT_MISS_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
+
+#[inline]
+fn poll_xinput_and_gameinput_fast(now_ms: u64, mut out: UnifiedPad) -> UnifiedPad {
+    if viper_rt::win32::focused_window().is_some() {
+        let last_probe = XINPUT_LAST_PROBE_MS.load(Ordering::Relaxed);
+        let probe_all = last_probe == 0 || now_ms.saturating_sub(last_probe) >= 2_000;
+        let mask = if probe_all {
+            XINPUT_LAST_PROBE_MS.store(now_ms.max(1), Ordering::Relaxed);
+            0xFu32
+        } else {
+            XINPUT_CONNECTED_MASK.load(Ordering::Relaxed)
+        };
+        if mask != 0 {
+            let mut next_mask = XINPUT_CONNECTED_MASK.load(Ordering::Relaxed);
+            for user_index in 0..4u32 {
+                let bit = 1u32 << user_index;
+                if (mask & bit) == 0 {
+                    continue;
+                }
+                if let Some(st) = viper_rt::win32::xinput_get_state(user_index) {
+                    next_mask |= bit;
+                    let gp = st.gamepad;
+                    let pad = UnifiedPad {
+                        buttons: gp.buttons,
+                        rx: finite_unit(f32::from(gp.thumb_rx) / 32767.0),
+                        ry: finite_unit(f32::from(gp.thumb_ry) / 32767.0),
+                        lt: finite_trigger(f32::from(gp.left_trigger) / 255.0),
+                        rt: finite_trigger(f32::from(gp.right_trigger) / 255.0),
+                    };
+                    out = combine_unified_pad(out, pad);
+                } else {
+                    next_mask &= !bit;
+                }
+            }
+            XINPUT_CONNECTED_MASK.store(next_mask, Ordering::Relaxed);
+        }
+    }
+    if now_ms >= GAMEINPUT_MISS_UNTIL_MS.load(Ordering::Relaxed) {
+        if let Some(gi) = viper_rt::pad::read_gameinput() {
+            let pad = UnifiedPad {
+                buttons: viper_rt::pad::gameinput_to_xinput(gi.buttons),
+                rx: finite_unit(gi.right_x),
+                ry: finite_unit(gi.right_y),
+                lt: finite_trigger(gi.left_trigger),
+                rt: finite_trigger(gi.right_trigger),
+            };
+            out = combine_unified_pad(out, pad);
+        } else {
+            GAMEINPUT_MISS_UNTIL_MS.store(now_ms.saturating_add(5_000), Ordering::Relaxed);
+        }
+    }
+    out
+}
+
 /// Unified controller reader merging XInput, VIper bus buttons, GameInput, and GTA VI `PAD_DEVICES`.
 /// Works identically across Xbox, DualSense, GameInput, and LARP/VODKA/Darner pads for both Studio
 /// Camera and slider D-Pad/LT/RT controls.
@@ -739,73 +802,23 @@ pub fn read_unified_pad(now_ms: u64, keyboard_busy: bool) -> UnifiedPad {
     out.buttons |= gp_state.buttons;
     out.lt = out.lt.max(f32::from(gp_state.left_trigger) / 255.0);
     out.rt = out.rt.max(f32::from(gp_state.right_trigger) / 255.0);
-    if viper_rt::win32::focused_window().is_some() {
-        for user_index in 0..4u32 {
-            if let Some(st) = viper_rt::win32::xinput_get_state(user_index) {
-                let gp = st.gamepad;
-                let pad = UnifiedPad {
-                    buttons: gp.buttons,
-                    rx: finite_unit(f32::from(gp.thumb_rx) / 32767.0),
-                    ry: finite_unit(f32::from(gp.thumb_ry) / 32767.0),
-                    lt: finite_trigger(f32::from(gp.left_trigger) / 255.0),
-                    rt: finite_trigger(f32::from(gp.right_trigger) / 255.0),
-                };
-                out = combine_unified_pad(out, pad);
-            }
-        }
-    }
-    if let Some(gi) = viper_rt::pad::read_gameinput() {
-        let pad = UnifiedPad {
-            buttons: viper_rt::pad::gameinput_to_xinput(gi.buttons),
-            rx: finite_unit(gi.right_x),
-            ry: finite_unit(gi.right_y),
-            lt: finite_trigger(gi.left_trigger),
-            rt: finite_trigger(gi.right_trigger),
-        };
-        out = combine_unified_pad(out, pad);
-    }
+    out = poll_xinput_and_gameinput_fast(now_ms, out);
     if !keyboard_busy {
         out = combine_unified_pad(out, read_game_device_unified());
     }
     out
 }
 
-/// Fast zero-stall 60–240 Hz render-thread controller read merging real hardware XInput,
-/// free-threaded `IGameInput` (DualSense / Xbox / HID), and GTA VI `PAD_DEVICES` volatile state!
-/// Used directly inside `S_CAM_FINAL_SET` (`0x05DB_2BD0`) for silky 60–240 Hz Studio Camera motion
-/// AND zero-drop D-Pad slider edge latching!
-fn read_unified_pad_60hz(keyboard_busy: bool) -> UnifiedPad {
-    let mut out = if !keyboard_busy {
+/// Fast zero-stall 60–240 Hz render-thread controller read merging connected hardware XInput,
+/// free-threaded `IGameInput`, and GTA VI `PAD_DEVICES` volatile state — ZERO disconnected-slot
+/// XInput HID stalls!
+fn read_unified_pad_60hz(now_ms: u64, keyboard_busy: bool) -> UnifiedPad {
+    let out = if !keyboard_busy {
         read_game_device_unified()
     } else {
         UnifiedPad::default()
     };
-    if viper_rt::win32::focused_window().is_some() {
-        for user_index in 0..4u32 {
-            if let Some(st) = viper_rt::win32::xinput_get_state(user_index) {
-                let gp = st.gamepad;
-                let pad = UnifiedPad {
-                    buttons: gp.buttons,
-                    rx: finite_unit(f32::from(gp.thumb_rx) / 32767.0),
-                    ry: finite_unit(f32::from(gp.thumb_ry) / 32767.0),
-                    lt: finite_trigger(f32::from(gp.left_trigger) / 255.0),
-                    rt: finite_trigger(f32::from(gp.right_trigger) / 255.0),
-                };
-                out = combine_unified_pad(out, pad);
-            }
-        }
-    }
-    if let Some(gi) = viper_rt::pad::read_gameinput() {
-        let pad = UnifiedPad {
-            buttons: viper_rt::pad::gameinput_to_xinput(gi.buttons),
-            rx: finite_unit(gi.right_x),
-            ry: finite_unit(gi.right_y),
-            lt: finite_trigger(gi.left_trigger),
-            rt: finite_trigger(gi.right_trigger),
-        };
-        out = combine_unified_pad(out, pad);
-    }
-    out
+    poll_xinput_and_gameinput_fast(now_ms, out)
 }
 
 impl State {
@@ -866,7 +879,8 @@ impl State {
         // we mirror its pose back to `cam.look_at` so game culling/streaming stays 100% aligned.
         render_hook::publish_anchor(pos, front, focus, self.focus_gen);
 
-        let (from, target) = if render_hook::is_firing(now_us) {
+        let hook_live = render_hook::is_firing(now_us);
+        let (from, target) = if hook_live {
             if let Some(mirrored) = render_hook::read_mirrored_pose() {
                 mirrored
             } else {
@@ -898,19 +912,25 @@ impl State {
                 }
                 viper::log!("camera: on");
                 self.shown = now;
+                self.last_look_ms = now;
                 self.cam = Some(c);
                 c
             }
         };
-        if cam.look_at(from, target).is_err() {
-            // The game took the camera away (a cutscene, a loading screen).
-            viper::log!("camera: gone");
-            self.cam = None;
-        } else if now > self.shown + SHOWN_MS && !g.cameras_rendering() {
-            // The game went back to its own camera by itself.
-            viper::log!("camera: the game switched it off; on again");
-            self.shown = now;
-            g.render_cameras(&cam, 0)?;
+        // When `S_CAM_FINAL_SET` drives `0x0A02_CF40` directly on every display frame, only sync
+        // the backing script camera every 100 ms for streaming/frustum alignment (zero script fight!).
+        if !hook_live || now.saturating_sub(self.last_look_ms) >= 100 {
+            self.last_look_ms = now;
+            if cam.look_at(from, target).is_err() {
+                // The game took the camera away (a cutscene, a loading screen).
+                viper::log!("camera: gone");
+                self.cam = None;
+            } else if now > self.shown + SHOWN_MS && !g.cameras_rendering() {
+                // The game went back to its own camera by itself.
+                viper::log!("camera: the game switched it off; on again");
+                self.shown = now;
+                g.render_cameras(&cam, 0)?;
+            }
         }
         Ok(())
     }
@@ -1066,11 +1086,11 @@ mod render_hook {
         if SLIDER_LATCH_CLEAR_REQ.swap(false, Ordering::AcqRel) {
             (*core::ptr::addr_of_mut!(RENDER_SLIDER_LATCH)).reset_state();
         }
+        let now_ms = viper_rt::sys::now_ms();
         let mut cached_pad: Option<UnifiedPad> = None;
         if slider_armed {
-            let up = read_unified_pad_60hz(false);
+            let up = read_unified_pad_60hz(now_ms, false);
             cached_pad = Some(up);
-            let now_ms = viper_rt::sys::now_ms();
             let left_held = (up.buttons & viper_rt::pad::BTN_DPAD_LEFT != 0)
                 || viper_rt::win32::async_key_down(0x25);
             let right_held = (up.buttons & viper_rt::pad::BTN_DPAD_RIGHT != 0)
@@ -1150,9 +1170,9 @@ mod render_hook {
         let table = keys::read_game_keyboard();
         let kb_cam_busy = keyboard_camera_busy(&table);
         let up = if !kb_cam_busy {
-            cached_pad.unwrap_or_else(|| read_unified_pad_60hz(false))
+            cached_pad.unwrap_or_else(|| read_unified_pad_60hz(now_ms, false))
         } else {
-            read_unified_pad_60hz(true)
+            read_unified_pad_60hz(now_ms, true)
         };
         let pad = PadAxes::from(up);
         let input = combine_input_with_opts(&table, pad, is_trigger_zoom_suppressed());

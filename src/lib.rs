@@ -231,6 +231,10 @@ fn register(m: &mut Mod) {
         let w_ht = w_pin.clone();
         g.every(0, move |g| {
             if let Ok(mut w) = w_ht.try_borrow_mut() {
+                if w.screen.is_shown() {
+                    let (cx, cy, active) = studio_mouse::peek_cursor();
+                    w.screen.set_cursor(g, f64::from(cx), f64::from(cy), active);
+                }
                 w.tick_live_heights(g);
             }
             Ok(Flow::Continue)

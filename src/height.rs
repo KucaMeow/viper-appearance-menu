@@ -752,10 +752,11 @@ pub struct FrameShiftTracker {
     pub state_frame: usize,
     pub input_frame: usize,
     pub state_bytes: usize,
-    pub work_frames: [usize; 16],
+    pub work_frames: [usize; 32],
     pub work_next: usize,
-    pub entries: [FrameShiftEntry; 16],
+    pub entries: [FrameShiftEntry; 64],
     pub entry_next: usize,
+    pub last_written_frame_z: f32,
 }
 
 impl FrameShiftTracker {
@@ -766,10 +767,11 @@ impl FrameShiftTracker {
             state_frame: 0,
             input_frame: 0,
             state_bytes: 0,
-            work_frames: [0; 16],
+            work_frames: [0; 32],
             work_next: 0,
-            entries: [FrameShiftEntry { frame: 0, z_bits: 0, shift: 0.0 }; 16],
+            entries: [FrameShiftEntry { frame: 0, z_bits: 0, shift: 0.0 }; 64],
             entry_next: 0,
+            last_written_frame_z: f32::NAN,
         }
     }
 
@@ -779,10 +781,11 @@ impl FrameShiftTracker {
         self.state_frame = 0;
         self.input_frame = 0;
         self.state_bytes = 0;
-        self.work_frames = [0; 16];
+        self.work_frames = [0; 32];
         self.work_next = 0;
-        self.entries = [FrameShiftEntry { frame: 0, z_bits: 0, shift: 0.0 }; 16];
+        self.entries = [FrameShiftEntry { frame: 0, z_bits: 0, shift: 0.0 }; 64];
         self.entry_next = 0;
+        self.last_written_frame_z = f32::NAN;
     }
 
     /// Returns `true` if any tracked frame entry currently carries a non-zero root-Z shift
@@ -801,19 +804,23 @@ impl FrameShiftTracker {
         if frame == 0 || self.is_work(frame) {
             return;
         }
-        self.work_frames[self.work_next % 16] = frame;
-        self.work_next = (self.work_next + 1) % 16;
+        self.work_frames[self.work_next % 32] = frame;
+        self.work_next = (self.work_next + 1) % 32;
     }
 
     pub fn note_pose_job(&mut self, owner: usize, map: usize, work_frame: usize) {
-        if self.owner != 0 && (self.owner != owner || self.map != map) {
+        // Only reset frame tracking when `owner` changes (ped/skeleton switch) — NEVER wipe
+        // `work_frames` / `entries` on transient `map` clip switches, which caused 1-2 Hz hair &
+        // shirt flicker during idle animations!
+        if self.owner != 0 && self.owner != owner {
             self.state_frame = 0;
             self.input_frame = 0;
             self.state_bytes = 0;
-            self.work_frames = [0; 16];
+            self.work_frames = [0; 32];
             self.work_next = 0;
-            self.entries = [FrameShiftEntry { frame: 0, z_bits: 0, shift: 0.0 }; 16];
+            self.entries = [FrameShiftEntry { frame: 0, z_bits: 0, shift: 0.0 }; 64];
             self.entry_next = 0;
+            self.last_written_frame_z = f32::NAN;
         }
         self.owner = owner;
         self.map = map;
@@ -849,10 +856,10 @@ impl FrameShiftTracker {
         if self.entries[self.entry_next].frame != 0
             && self.entries[self.entry_next].frame == self.state_frame
         {
-            self.entry_next = (self.entry_next + 1) % 16;
+            self.entry_next = (self.entry_next + 1) % 64;
         }
         self.entries[self.entry_next] = FrameShiftEntry { frame, z_bits: bits, shift };
-        self.entry_next = (self.entry_next + 1) % 16;
+        self.entry_next = (self.entry_next + 1) % 64;
     }
 
     /// Reconciles `PoseAndUpdateFused(skel, frame_data, map)`:
@@ -874,12 +881,15 @@ impl FrameShiftTracker {
         if desired_shift_z.abs() > 1e-4 && desired_shift_z.abs() <= 1.20 {
             let new_z = base_z + desired_shift_z;
             self.set_shift(frame, new_z, desired_shift_z);
+            self.last_written_frame_z = new_z;
             let write = (new_z - cur_z).abs() > 1e-6;
             (obj_delta_z, write.then_some(new_z))
         } else if pre.abs() > 1e-4 {
             self.set_shift(frame, base_z, 0.0);
+            self.last_written_frame_z = f32::NAN;
             (obj_delta_z, Some(base_z))
         } else {
+            self.last_written_frame_z = f32::NAN;
             (0.0, None)
         }
     }
@@ -2699,7 +2709,12 @@ mod runtime {
 
     static FRAME_TRACKERS: [TryFrameLock; 2] = [TryFrameLock::new(), TryFrameLock::new()];
     static FRAME_OWNER_CACHE: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
+    static FRAME_MAP_CACHE: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
     static SLOT_GROUND_Z_BITS: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
+    static LAST_WRITTEN_FRAME_Z_BITS: [AtomicU32; 2] = [
+        AtomicU32::new(f32::NAN.to_bits()),
+        AtomicU32::new(f32::NAN.to_bits()),
+    ];
     /// Fast-path gate checked directly inside `hook_pose_job_naked` / `hook_copy_job_naked`!
     /// Stays `0` during boot, loading screens, character title cards, and vanilla `1.00x` play so
     /// both job hooks execute a 3-instruction direct tail-jump (`jmp [orig]`) with ZERO overhead!
@@ -3408,12 +3423,29 @@ mod runtime {
             if let Some((frame_data, map)) = frame_ctx {
                 if let Some(zptr) = frame_root_z_ptr(frame_data, map, 0) {
                     if let Some(cur_z) = crate::safe_mem::try_read::<f32>(zptr) {
-                        if let Some(mut tr) = FRAME_TRACKERS[slot].try_lock(16) {
+                        if let Some(mut tr) = FRAME_TRACKERS[slot].try_lock(4096) {
                             let (dz, write_z) = tr.on_pose_update(frame_data, cur_z, shift_z);
+                            let last_fz = tr.last_written_frame_z;
                             drop(tr);
+                            LAST_WRITTEN_FRAME_Z_BITS[slot].store(last_fz.to_bits(), Ordering::Release);
                             obj_shift_z = dz;
                             if let Some(nz) = write_z {
                                 wr_f32(zptr, nz);
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Invoked from `hook_skel_update` (`0x04DA_4DB0`) after `PoseAndUpdateFused`:
+                // if `local[0].z` already holds our written grounded frame Z, `orig_skel_update`
+                // already propagated the Z shift into `obj[]` — do NOT double-shift!
+                let last_fz = f32::from_bits(LAST_WRITTEN_FRAME_Z_BITS[slot].load(Ordering::Acquire));
+                if last_fz.is_finite() {
+                    let root_sl = rd::<i16>(remap_base).unwrap_or(0);
+                    if root_sl >= 0 && (root_sl as i32) < active_slots {
+                        if let Some(lz) = rd::<f32>(pose_buf + (root_sl as usize) * 0x30 + 0x18) {
+                            if (lz - last_fz).abs() <= 2e-4 {
+                                obj_shift_z = 0.0;
                             }
                         }
                     }
@@ -3584,7 +3616,8 @@ mod runtime {
             return;
         };
         FRAME_OWNER_CACHE[slot].store(owner, Ordering::Release);
-        if let Some(mut tr) = FRAME_TRACKERS[slot].try_lock(16) {
+        FRAME_MAP_CACHE[slot].store(map, Ordering::Release);
+        if let Some(mut tr) = FRAME_TRACKERS[slot].try_lock(4096) {
             tr.note_pose_job(owner, map, work_f);
         }
     }
@@ -3659,11 +3692,10 @@ mod runtime {
             return;
         }
         let desired_z = f32::from_bits(SLOT_GROUND_Z_BITS[slot].load(Ordering::Acquire));
-        let Some(map) = FRAME_TRACKERS[slot].try_lock(16).and_then(|tr| {
-            if tr.owner == owner { Some(tr.map) } else { None }
-        }) else {
+        let map = FRAME_MAP_CACHE[slot].load(Ordering::Acquire);
+        if !valid_ptr(map) {
             return;
-        };
+        }
         let (Some(zt_ptr), Some(zf_ptr)) =
             (frame_root_z_ptr(to, map, lim), frame_root_z_ptr(from, map, lim))
         else {
@@ -3675,9 +3707,13 @@ mod runtime {
         ) else {
             return;
         };
-        let write_z = FRAME_TRACKERS[slot]
-            .try_lock(16)
-            .and_then(|mut tr| tr.on_copy_job(to, from, lim, vt, vf, desired_z));
+        let write_z = FRAME_TRACKERS[slot].try_lock(4096).and_then(|mut tr| {
+            if tr.owner == owner {
+                tr.on_copy_job(to, from, lim, vt, vf, desired_z)
+            } else {
+                None
+            }
+        });
         if let Some(nz) = write_z {
             wr_f32(zt_ptr, nz);
             if desired_z.abs() > 1e-4 && !COPY_JOB_SYNC_LOGGED[slot].swap(true, Ordering::AcqRel) {
@@ -3925,6 +3961,7 @@ mod runtime {
         if orig == 0 {
             return;
         }
+        let mut post_zero_secmo: Option<usize> = None;
         if HOOK_ENABLED.load(Ordering::Acquire) && valid_ptr(anim_dir) {
             if let Some(ent) = rd::<usize>(anim_dir).filter(|&p| valid_ptr(p)) {
                 if let Some((slot, mult_x100)) = lookup_tracked_ped(ent) {
@@ -3950,6 +3987,7 @@ mod runtime {
                                     let p_18c = (secmo + 0x18C) as *mut f32;
                                     let cur_18c = p_18c.read_unaligned();
                                     if slot_needs_skinned_hair_cloth(slot) {
+                                        post_zero_secmo = Some(secmo);
                                         if cur_18c.is_finite()
                                             && cur_18c > 0.001
                                             && cur_18c <= 1.05
@@ -3985,6 +4023,15 @@ mod runtime {
         }
         let f: unsafe extern "win64" fn(usize, f32, usize) = core::mem::transmute(orig);
         f(anim_dir, dt, arg2);
+        // Re-clamp `[secmo + 0x18C] = 0.0` AFTER `UpdateMotionTree` too so animation clip
+        // transitions inside `orig` can NEVER bounce cloth simulation weight back to `1.0`!
+        if let Some(secmo) = post_zero_secmo {
+            let p_18c = (secmo + 0x18C) as *mut f32;
+            let after_18c = p_18c.read_unaligned();
+            if after_18c.is_finite() && after_18c > 0.001 && after_18c <= 1.05 {
+                p_18c.write_unaligned(0.0f32);
+            }
+        }
     }
 
     static POSE_HOOK_DEFERRED: AtomicBool = AtomicBool::new(false);

@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.1.22-beta.49
+
+- **Fixed Invisible Studio Slider Menus (`screen/Screen.hx`, `src/screen.gfx`, `src/studio_ui.rs`)**:
+  - Rebuilt `Screen.hx` -> `src/screen.gfx` using **100% proven GTA VI Scaleform GFx AS3 primitives ONLY** (`beginFill`/`drawRect`/`endFill`, `beginGradientFill`, 2-arg `lineStyle`, `TextField.{x,y,width,height,text,textColor}`), eliminating every unproven AS3 API (`drawRoundRect`, `drawCircle`, `setTextFormat`, `textWidth`, `Std.parseFloat`, `Std.parseInt`) that caused silent AS3 exceptions on Scaleform's worker thread (making the panel blank while only the cursor appeared!).
+  - Added clean Rust-side label fitting (`studio_ui::fit_label`) and upgraded SWF framerate from `30` -> **`60 FPS`**.
+- **Eliminated Studio Camera & Mouse Cursor Choppiness (`src/camera.rs`, `src/studio_mouse.rs`, `src/lib.rs`)**:
+  - Eliminated the Windows 11 disconnected-XInput-slot HID re-enumeration stall inside `S_CAM_FINAL_SET` (`0x05DB_2BD0`): connected XInput slots + `PAD_DEVICES` (DualSense / Xbox) still poll at full 60–240 Hz, while disconnected XInput slots only re-probe every `2,000 ms` (and missing `GameInput` every `5,000 ms`), killing up to 12 ms/frame render stalls!
+  - Throttled backing `cam.look_at` sync to `100 ms` while `S_CAM_FINAL_SET` drives `0x0A02_CF40` directly on every display frame.
+  - Drove `screen.set_cursor` on every frame (`g.every(0)`) via lock-free `studio_mouse::peek_cursor()` so the 60 FPS cursor glides smoothly instead of stalling on `SharedMenu::tick`.
+- **Fixed 1–2 Hz Hair & Shirt Flicker at Small Scale `< 1.0x` (`src/height.rs`)**:
+  - Clamped `[secmo + 0x18C] = 0.0` **BOTH before AND after** `fwAnimDirector::UpdateMotionTree` (`0x04EE_CDC0`) so animation clip transitions inside `orig` can never bounce cloth sim weight back to `1.0`.
+  - Expanded `FrameShiftTracker` from `16/16` -> **`32 work_frames / 64 entries`** (matching RAGE's rotating scratch ring buffers!), preserved tracking across transient `map` clip switches, consolidated `post_copy_job` to a single `try_lock(4096)` (eliminating 50 ns contention drops), and guarded `hook_skel_update` (`0x04DA_4DB0`) against double-shifting `obj[]` when `local[0].z` already carries our grounded frame Z.
+
 ## v0.1.22-beta.48
 
 - **Eliminated Heavy FPS Drop / Per-Frame Pool-Scan & VEH Fault Storms (`src/lib.rs`, `src/height.rs`, `src/hair_hit.rs`, `src/face_mesh.rs`, `src/animal.rs`)**:

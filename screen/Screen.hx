@@ -1,9 +1,15 @@
 // Modern wide Appearance Studio screen (`src/screen.gfx`):
-// - 680 px translucent glass panel with left accent bar & live scrollbar thumb
-// - Auto-downscaling non-truncating labels (22pt -> 17pt + clean ellipsis)
+// - 680 px translucent dark glass panel with left accent bar & live scrollbar thumb
 // - Interactive single-row graphical slider bars (`kind == "s"`): track, vanilla 0 tick,
-//   colored fill bar from 0 to thumb, circular handle, and crisp numeric value badge
-// - Dedicated `wr_cursor(x, y, on)` overlay dot for silky 60 FPS mouse interaction
+//   colored fill bar from 0 to thumb, crisp thumb handle, and right-aligned value readout
+// - Dedicated `wr_cursor(x, y, on)` overlay cursor at 60 FPS
+//
+// CRITICAL (GTA VI Scaleform GFx AVM2):
+// Uses ONLY the exact AS3 primitives proven rock-solid in stock Appearance Menu (`79506a6`):
+// `beginFill` + `drawRect` + `endFill`, `beginGradientFill`, 2-arg `lineStyle` + `moveTo`/`lineTo`,
+// and `TextField.{x, y, width, height, text, textColor}`.
+// ZERO `drawRoundRect`, ZERO `drawCircle`, ZERO `setTextFormat`, ZERO `textWidth`,
+// ZERO `Std.parseFloat` / `Std.parseInt`!
 //
 // Build: build.sh (needs Haxe 4 and Python 3); the result is ../src/screen.gfx.
 
@@ -66,13 +72,13 @@ class View extends Sprite {
 		bg = new Shape();
 		addChild(bg);
 
-		title = text(bold, 36, 0xFFFFFF, TextFormatAlign.LEFT);
+		title = text(bold, 34, 0xFFFFFF, TextFormatAlign.LEFT);
 		sub = text(regular, 19, 0xA8B8D4, TextFormatAlign.LEFT);
 		counter = text(bold, 19, 0xA8B8D4, TextFormatAlign.RIGHT);
 
 		for (i in 0...ROWS) {
-			labels.push(text(regular, 22, 0xFFFFFF, TextFormatAlign.LEFT));
-			details.push(text(bold, 18, 0xD0DCF2, TextFormatAlign.RIGHT));
+			labels.push(text(regular, 20, 0xFFFFFF, TextFormatAlign.LEFT));
+			details.push(text(bold, 17, 0xD0DCF2, TextFormatAlign.RIGHT));
 		}
 
 		styleHead = text(regular, 18, 0xA8B8D4, TextFormatAlign.LEFT);
@@ -83,25 +89,21 @@ class View extends Sprite {
 		about.wordWrap = true;
 		about.multiline = true;
 
-		hints = text(regular, 18, 0xC6D4EC, TextFormatAlign.RIGHT);
+		hints = text(regular, 17, 0xC6D4EC, TextFormatAlign.RIGHT);
 		hints.wordWrap = true;
 		hints.multiline = true;
 
+		// Crisp pure-rect pointer crosshair/diamond (zero drawCircle!).
 		cursor = new Shape();
-		try {
-			cursor.graphics.lineStyle(2.5, 0x0A1020, 0.95);
-			cursor.graphics.beginFill(0xFFFFFF, 0.98);
-			cursor.graphics.drawCircle(0, 0, 7.5);
-			cursor.graphics.endFill();
-			cursor.graphics.lineStyle();
-			cursor.graphics.beginFill(0x2D8CFF, 1.0);
-			cursor.graphics.drawCircle(0, 0, 3.0);
-			cursor.graphics.endFill();
-		} catch (_:Dynamic) {
-			cursor.graphics.beginFill(0xFFFFFF, 0.98);
-			cursor.graphics.drawRect(-6, -6, 12, 12);
-			cursor.graphics.endFill();
-		}
+		cursor.graphics.beginFill(0x0A1020, 0.95);
+		cursor.graphics.drawRect(-8, -8, 16, 16);
+		cursor.graphics.endFill();
+		cursor.graphics.beginFill(0xFFFFFF, 0.98);
+		cursor.graphics.drawRect(-6, -6, 12, 12);
+		cursor.graphics.endFill();
+		cursor.graphics.beginFill(0x2D8CFF, 1.0);
+		cursor.graphics.drawRect(-3, -3, 6, 6);
+		cursor.graphics.endFill();
 		cursor.visible = false;
 		addChild(cursor);
 
@@ -122,67 +124,14 @@ class View extends Sprite {
 		t.y = y;
 		t.width = w;
 		t.height = h;
-		t.text = s;
+		t.text = s == null ? "" : s;
 		if (color != null) t.textColor = color;
 	}
 
-	// Auto-downscales font size from `maxSize` down to `minSize` so long labels never truncate,
-	// falling back to a clean "…" ellipsis only if still wider at `minSize`.
-	// IMPORTANT (Scaleform GFx AS3): NEVER call `t.setTextFormat(fmt)` before `t.text = s` or on
-	// an empty string — GFx throws an AS3 RangeError on empty `TextField.setTextFormat`!
-	function placeFit(t:TextField, font:String, maxSize:Int, minSize:Int, align:TextFormatAlign,
-			x:Float, y:Float, w:Float, h:Float, s:String, color:Int) {
-		var txt = s == null ? "" : s;
-		t.x = x;
-		t.y = y;
-		t.width = w;
-		t.height = h;
-		var sz = maxSize;
-		var fmt = new TextFormat(font, sz, color, null, null, null, null, null, align);
-		t.defaultTextFormat = fmt;
-		t.text = txt;
-		if (txt.length > 0) {
-			t.setTextFormat(fmt);
-			while (sz > minSize && t.textWidth > w - 8) {
-				sz -= 1;
-				fmt.size = sz;
-				t.defaultTextFormat = fmt;
-				t.setTextFormat(fmt);
-			}
-			if (t.textWidth > w - 8 && txt.length > 4) {
-				var lo = 1;
-				var hi = txt.length;
-				while (lo < hi) {
-					var mid = (lo + hi + 1) >> 1;
-					t.text = txt.substr(0, mid) + "…";
-					t.setTextFormat(fmt);
-					if (t.textWidth <= w - 8) {
-						lo = mid;
-					} else {
-						hi = mid - 1;
-					}
-				}
-				t.text = txt.substr(0, lo) + "…";
-				t.setTextFormat(fmt);
-			}
-		}
-		// Vertically center slightly when shrunk.
-		t.y = y + (maxSize - sz) * 0.45;
-	}
-
 	function rect(x:Float, y:Float, w:Float, h:Float, color:Int, alpha:Float) {
+		if (w <= 0 || h <= 0) return;
 		bg.graphics.beginFill(color, alpha);
 		bg.graphics.drawRect(x, y, w, h);
-		bg.graphics.endFill();
-	}
-
-	function roundRect(x:Float, y:Float, w:Float, h:Float, r:Float, color:Int, alpha:Float) {
-		bg.graphics.beginFill(color, alpha);
-		try {
-			bg.graphics.drawRoundRect(x, y, w, h, r, r);
-		} catch (_:Dynamic) {
-			bg.graphics.drawRect(x, y, w, h);
-		}
 		bg.graphics.endFill();
 	}
 
@@ -194,12 +143,55 @@ class View extends Sprite {
 		bg.graphics.endFill();
 	}
 
-	static function parseClamp01(s:String, fallback:Float):Float {
-		var v = Std.parseFloat(s);
-		if (Math.isNaN(v)) return fallback;
+	// Pure ASCII unit-interval float parser (`"0.5000"` -> `0.5`) — zero Std.parseFloat!
+	static function parseUnit(s:String, fallback:Float):Float {
+		if (s == null || s.length == 0) return fallback;
+		var intPart = 0.0;
+		var fracPart = 0.0;
+		var fracDiv = 1.0;
+		var inFrac = false;
+		var neg = false;
+		var anyDigit = false;
+		for (i in 0...s.length) {
+			var c = s.charCodeAt(i);
+			if (i == 0 && c == 45) {
+				neg = true;
+			} else if (c == 46) {
+				inFrac = true;
+			} else if (c >= 48 && c <= 57) {
+				anyDigit = true;
+				var d = c - 48;
+				if (inFrac) {
+					fracDiv *= 10.0;
+					fracPart += d / fracDiv;
+				} else {
+					intPart = intPart * 10.0 + d;
+				}
+			}
+		}
+		if (!anyDigit) return fallback;
+		var v = intPart + fracPart;
+		if (neg) v = -v;
 		if (v < 0.0) return 0.0;
 		if (v > 1.0) return 1.0;
 		return v;
+	}
+
+	// Pure ASCII non-negative int parser (`"12"` -> `12`) — zero Std.parseInt!
+	static function parsePosInt(s:String):Int {
+		if (s == null || s.length == 0) return -1;
+		var v = 0;
+		var any = false;
+		for (i in 0...s.length) {
+			var c = s.charCodeAt(i);
+			if (c >= 48 && c <= 57) {
+				any = true;
+				v = v * 10 + (c - 48);
+			} else if (any) {
+				break;
+			}
+		}
+		return any ? v : -1;
 	}
 
 	/**
@@ -211,42 +203,31 @@ class View extends Sprite {
 	 */
 	@:keep public function wr_set(scale:Float, titleText:String, subText:String, search:String, counterText:String, rows:String, highlighted:Int,
 			style:String, aboutText:String, hintText:String):Bool {
-		try {
-			return wr_set_inner(scale, titleText, subText, search, counterText, rows, highlighted, style, aboutText, hintText);
-		} catch (_:Dynamic) {
-			visible = true;
-			return true;
-		}
-	}
-
-	function wr_set_inner(scale:Float, titleText:String, subText:String, search:String, counterText:String, rows:String, highlighted:Int,
-			style:String, aboutText:String, hintText:String):Bool {
-		scaleX = scaleY = scale;
+		scaleX = scaleY = (scale > 0.05 && scale < 10.0) ? scale : 1.0;
 		bg.graphics.clear();
 
 		// Soft cinematic left & bottom vignettes so character on right stays bright.
-		fade(0, 0, 980, 1080, 0x090D1C, 0.72, 0.0, false);
+		fade(0, 0, 980, 1080, 0x090D1C, 0.78, 0.0, false);
 		fade(0, 910, 1920, 170, 0x070A14, 0.0, 0.88, true);
 
-		// Main translucent glass card around the studio panel.
+		// Main translucent dark glass card around the 680 px studio panel (pure drawRect!).
 		var hasStyle = style != null && style != "";
 		var panelBottom = hasStyle ? 884.0 : 776.0;
 		var panelX = X - 20.0;
 		var panelY = 38.0;
 		var panelW = W + 44.0;
 		var panelH = panelBottom - panelY;
-		bg.graphics.lineStyle(1.5, 0xFFFFFF, 0.16);
-		roundRect(panelX, panelY, panelW, panelH, 16, 0x0B1020, 0.88);
-		bg.graphics.lineStyle();
+		rect(panelX - 1, panelY - 1, panelW + 2, panelH + 2, 0xFFFFFF, 0.16);
+		rect(panelX, panelY, panelW, panelH, 0x0B1020, 0.90);
 		// Crisp top-left accent bar.
-		roundRect(panelX, panelY + 14, 4, 96, 4, 0x3B9BFF, 0.95);
+		rect(panelX, panelY + 14, 4, 96, 0x3B9BFF, 0.98);
 
-		// Header: breadcrumb title + subtitle/search + counter.
-		placeFit(title, bold, 34, 24, TextFormatAlign.LEFT, X, 52, W - 8, 48, titleText, 0xFFFFFF);
+		// Header: title + subtitle/search + counter.
+		place(title, X, 52, W - 8, 48, titleText, 0xFFFFFF);
 		var found = search != null && search != "";
-		placeFit(sub, regular, 19, 15, TextFormatAlign.LEFT, X, 106, W - 138, 30, found ? "Search: " + search + "_" : subText, found ? 0x67B8FF : 0xA8B8D4);
+		place(sub, X, 106, W - 138, 30, found ? "Search: " + search + "_" : subText, found ? 0x67B8FF : 0xA8B8D4);
 		place(counter, X + W - 130, 106, 130, 30, counterText, 0xA8B8D4);
-		rect(X, 148, W, 2, 0x3B9BFF, 0.45);
+		rect(X, 148, W, 2, 0x3B9BFF, 0.55);
 
 		var lines = rows == null || rows == "" ? [] : rows.split("\n");
 		var y = LIST_Y;
@@ -261,11 +242,11 @@ class View extends Sprite {
 			var isSlider = f.length >= 5 && f[2] == "s";
 
 			if (hi) {
-				roundRect(X, y, W, ROW_H - 5, 10, 0xEDF3FF, 0.96);
-				roundRect(X, y + 6, 4, ROW_H - 17, 4, 0x1E78FF, 1.0);
+				rect(X, y, W, ROW_H - 5, 0xEDF3FF, 0.96);
+				rect(X, y + 4, 5, ROW_H - 13, 0x1E78FF, 1.0);
 			} else {
-				roundRect(X, y, W, ROW_H - 5, 8, 0x151D34, 0.45);
-				rect(X + 10, y + ROW_H - 4, W - 20, 1, 0xFFFFFF, 0.08);
+				rect(X, y, W, ROW_H - 5, 0x151D34, 0.52);
+				rect(X + 10, y + ROW_H - 4, W - 20, 1, 0xFFFFFF, 0.10);
 			}
 
 			var labelColor = hi ? 0x0E1526 : 0xF4F7FF;
@@ -273,44 +254,38 @@ class View extends Sprite {
 
 			if (isSlider) {
 				var valText = f.length > 1 ? f[1] : "";
-				var norm = parseClamp01(f[3], 0.5);
-				var zeroNorm = parseClamp01(f[4], 0.5);
+				var norm = parseUnit(f[3], 0.5);
+				var zeroNorm = parseUnit(f[4], 0.5);
 
-				placeFit(labels[i], hi ? bold : regular, 21, 17, TextFormatAlign.LEFT,
-					LABEL_X, y + 13, SLIDER_LABEL_W, 34, f[0], labelColor);
+				place(labels[i], LABEL_X, y + 14, SLIDER_LABEL_W, 34, f[0], labelColor);
 
 				// Slider track
 				var cy = y + (ROW_H - 5) * 0.5;
-				roundRect(TRACK_X, cy - 4.0, TRACK_W, 8.0, 8.0, hi ? 0xC4D2E8 : 0x25304C, 0.98);
+				rect(TRACK_X, cy - 4.0, TRACK_W, 8.0, hi ? 0xC4D2E8 : 0x25304C, 0.98);
 
 				// Vanilla 0 origin tick mark
 				var zeroX = TRACK_X + zeroNorm * TRACK_W;
-				rect(zeroX - 1.0, cy - 9.0, 2.0, 18.0, hi ? 0x6A7A98 : 0x7A8CAE, 0.85);
+				rect(zeroX - 1.0, cy - 10.0, 2.0, 20.0, hi ? 0x6A7A98 : 0x7A8CAE, 0.90);
 
 				// Colored fill bar from vanilla 0 to current thumb
 				var thumbX = TRACK_X + norm * TRACK_W;
 				var fillL = thumbX < zeroX ? thumbX : zeroX;
-				var fillW = Math.abs(thumbX - zeroX);
+				var fillW = thumbX < zeroX ? (zeroX - thumbX) : (thumbX - zeroX);
 				if (fillW >= 1.0) {
-					roundRect(fillL, cy - 4.0, fillW, 8.0, 6.0, hi ? 0x1E78FF : 0x4EA6FF, 0.98);
+					rect(fillL, cy - 4.0, fillW, 8.0, hi ? 0x1E78FF : 0x4EA6FF, 0.98);
 				}
 
-				// Circular thumb handle
-				var rOuter = hi ? 9.5 : 7.5;
-				bg.graphics.lineStyle(2.0, hi ? 0x0D1B38 : 0x10182C, 0.95);
-				bg.graphics.beginFill(hi ? 0x1E78FF : 0xEAF2FF, 1.0);
-				bg.graphics.drawCircle(thumbX, cy, rOuter);
-				bg.graphics.endFill();
-				bg.graphics.lineStyle();
+				// Crisp thumb handle (pure drawRect — zero drawCircle!)
+				var hw = hi ? 9.0 : 7.0;
+				var hh = hi ? 11.0 : 9.0;
+				rect(thumbX - hw - 1.5, cy - hh - 1.5, (hw + 1.5) * 2.0, (hh + 1.5) * 2.0, hi ? 0x0D1B38 : 0x10182C, 0.98);
+				rect(thumbX - hw, cy - hh, hw * 2.0, hh * 2.0, hi ? 0x1E78FF : 0xEAF2FF, 1.0);
 				if (hi) {
-					bg.graphics.beginFill(0xFFFFFF, 1.0);
-					bg.graphics.drawCircle(thumbX, cy, 3.2);
-					bg.graphics.endFill();
+					rect(thumbX - 3.0, cy - 4.0, 6.0, 8.0, 0xFFFFFF, 1.0);
 				}
 
-				// Crisp right-aligned value readout badge
-				placeFit(details[i], bold, 18, 14, TextFormatAlign.RIGHT,
-					VALUE_X, y + 15, VALUE_W, 30, valText, hi ? 0x0E3A8A : 0x8EC5FF);
+				// Crisp right-aligned value readout
+				place(details[i], VALUE_X, y + 16, VALUE_W, 30, valText, hi ? 0x0E3A8A : 0x8EC5FF);
 			} else {
 				var detailText = f.length > 1 ? f[1] : "";
 				var tag = f.length > 2 ? f[2] : "";
@@ -319,20 +294,17 @@ class View extends Sprite {
 				var isOff = tag == "off";
 				var labelW = (isWorn || isOn || isOff) ? (W - 210.0) : (W - 186.0);
 
-				placeFit(labels[i], hi ? bold : regular, 22, 17, TextFormatAlign.LEFT,
-					LABEL_X, y + 12, labelW, 34, f[0], labelColor);
+				place(labels[i], LABEL_X, y + 14, labelW, 34, f[0], labelColor);
 
 				if (isOn || isOff) {
 					var pillColor = isOn ? (hi ? 0x178044 : 0x26A85C) : (hi ? 0x8C99B2 : 0x2A3550);
-					roundRect(X + W - 78, y + 13, 64, 28, 14, pillColor, 0.95);
-					placeFit(details[i], bold, 16, 13, TextFormatAlign.CENTER,
-						X + W - 78, y + 16, 64, 24, isOn ? "ON" : "OFF", 0xFFFFFF);
+					rect(X + W - 78, y + 13, 64, 28, pillColor, 0.96);
+					place(details[i], X + W - 82, y + 16, 64, 26, isOn ? "ON" : "OFF", 0xFFFFFF);
 				} else {
 					var detailRight = isWorn ? (X + W - 46) : (X + W - 16);
-					placeFit(details[i], regular, 18, 14, TextFormatAlign.RIGHT,
-						detailRight - 148, y + 15, 148, 30, detailText, detailColor);
+					place(details[i], detailRight - 148, y + 16, 148, 30, detailText, detailColor);
 					if (isWorn) {
-						bg.graphics.lineStyle(3.5, hi ? 0x16783E : 0x6DE69A);
+						bg.graphics.lineStyle(4, hi ? 0x16783E : 0x6DE69A);
 						bg.graphics.moveTo(X + W - 34, y + 27);
 						bg.graphics.lineTo(X + W - 26, y + 36);
 						bg.graphics.lineTo(X + W - 12, y + 17);
@@ -345,28 +317,30 @@ class View extends Sprite {
 
 		if (lines.length == 0) {
 			labels[0].visible = true;
-			placeFit(labels[0], regular, 22, 17, TextFormatAlign.LEFT, LABEL_X, LIST_Y + 12, W - 32, 36, "Nothing found", 0xB8C7E2);
+			place(labels[0], LABEL_X, LIST_Y + 14, W - 32, 36, "Nothing found", 0xB8C7E2);
 		}
 
 		// Live scrollbar thumb parsed from `counterText` ("pos/total") when total > ROWS.
-		if (counterText != null && counterText.indexOf("/") > 0) {
-			var parts = counterText.split("/");
-			var pos = Std.parseInt(parts[0]);
-			var total = Std.parseInt(parts[1]);
-			if (pos != null && total != null && total > ROWS) {
-				var sbX = X + W + 10.0;
-				var sbY = LIST_Y;
-				var sbH = ROWS * ROW_H - 6.0;
-				roundRect(sbX, sbY, 5.0, sbH, 4.0, 0xFFFFFF, 0.14);
-				var frac = ROWS / total;
-				var thumbH = sbH * frac;
-				if (thumbH < 36.0) thumbH = 36.0;
-				var maxPos = total - 1;
-				var t = maxPos > 0 ? (pos - 1) / maxPos : 0.0;
-				if (t < 0.0) t = 0.0;
-				if (t > 1.0) t = 1.0;
-				var thumbY = sbY + t * (sbH - thumbH);
-				roundRect(sbX, thumbY, 5.0, thumbH, 4.0, 0x4EA6FF, 0.90);
+		if (counterText != null) {
+			var slash = counterText.indexOf("/");
+			if (slash > 0) {
+				var pos = parsePosInt(counterText.substr(0, slash));
+				var total = parsePosInt(counterText.substr(slash + 1));
+				if (pos > 0 && total > ROWS) {
+					var sbX = X + W + 10.0;
+					var sbY = LIST_Y;
+					var sbH = ROWS * ROW_H - 6.0;
+					rect(sbX, sbY, 6.0, sbH, 0xFFFFFF, 0.16);
+					var frac = ROWS / total;
+					var thumbH = sbH * frac;
+					if (thumbH < 36.0) thumbH = 36.0;
+					var maxPos = total - 1;
+					var t = maxPos > 0 ? (pos - 1) / maxPos : 0.0;
+					if (t < 0.0) t = 0.0;
+					if (t > 1.0) t = 1.0;
+					var thumbY = sbY + t * (sbH - thumbH);
+					rect(sbX, thumbY, 6.0, thumbH, 0x4EA6FF, 0.92);
+				}
 			}
 		}
 
@@ -376,14 +350,14 @@ class View extends Sprite {
 		if (hasStyle) {
 			var f = style.split("\t");
 			var sy = LIST_Y + ROWS * ROW_H + 14.0;
-			roundRect(X, sy, W, 96, 10, 0x0A0E1B, 0.72);
+			rect(X, sy, W, 96, 0x0A0E1B, 0.78);
 			place(styleHead, X + 16, sy + 10, 200, 28, "Style", 0xA8B8D4);
 			place(styleCount, X + W - 136, sy + 10, 120, 28, f.length > 1 ? f[1] : "", 0xA8B8D4);
-			placeFit(styleName, bold, 24, 17, TextFormatAlign.CENTER, X + 16, sy + 46, W - 32, 38, "‹   " + f[0] + "   ›", 0xFFFFFF);
+			place(styleName, X + 16, sy + 46, W - 32, 38, "‹   " + f[0] + "   ›", 0xFFFFFF);
 		}
 
 		// Footer bar: wrapped multi-line description + right-aligned hotkey hints.
-		rect(X, 948, 1920 - 2 * X, 1.5, 0xFFFFFF, 0.24);
+		rect(X, 948, 1920 - 2 * X, 2, 0xFFFFFF, 0.28);
 		place(about, X, 960, 1020, 104, aboutText, 0xE8EEF8);
 		place(hints, 1920 - X - 760, 962, 760, 96, hintText, 0xC6D4EC);
 
@@ -392,13 +366,11 @@ class View extends Sprite {
 	}
 
 	@:keep public function wr_cursor(x:Float, y:Float, on:Bool):Bool {
-		try {
-			cursor.visible = on && visible;
-			if (on) {
-				cursor.x = x;
-				cursor.y = y;
-			}
-		} catch (_:Dynamic) {}
+		cursor.visible = on && visible;
+		if (on) {
+			cursor.x = x;
+			cursor.y = y;
+		}
 		return true;
 	}
 
@@ -418,9 +390,9 @@ class Screen {
 		root.wr_hide = v.wr_hide;
 		root.wr_cursor = v.wr_cursor;
 		#if preview
-		v.wr_set(1, "JAW & CHIN", "Face Sculptor  ›  Lucia", "", "2/8",
-			"Jaw Scale\t+1.5 mm\ts\t0.62\t0.50\nJaw Width\t-0.8 mm\ts\t0.38\t0.50\nChin Forward\t0.0 mm\ts\t0.50\t0.50",
-			1, "", "Controls lower jawline breadth without affecting teeth.", "L/R or Drag: Scrub  Shift/LT: Fine  R-Click/X: Reset  B: Back");
+		v.wr_set(1, "FACE SCULPTOR: JAW & CHIN", "Face Sculptor › Lucia", "", "2/8",
+			"Jaw Scale\t+1.2 mm\ts\t0.6200\t0.5000\nJaw Width\t0.0 mm\ts\t0.5000\t0.5000\nChin Forward\t-0.8 mm\ts\t0.3800\t0.5000\nUncapped\t\ton",
+			0, "", "Scales the jawline contour on Lucia's LOD0 head mesh.", "D-Pad Tap: +-1  |  Hold: Scroll  |  Shift/LT Fine  |  X Reset");
 		#end
 	}
 }

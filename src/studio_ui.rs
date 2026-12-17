@@ -100,6 +100,24 @@ pub fn scroll_top(selected: usize, total: usize) -> usize {
         .min(total.saturating_sub(screen::ROWS))
 }
 
+/// Cleanly trims long labels with a single `"…"` ellipsis so 20pt text inside the 340 px slider
+/// label column never overflows into the slider track (zero Scaleform `textWidth` / `setTextFormat` needed!).
+pub fn fit_label(s: &str, max_chars: usize) -> String {
+    let mut it = s.chars();
+    let mut out = String::new();
+    for _ in 0..max_chars {
+        match it.next() {
+            Some(c) => out.push(c),
+            None => return out,
+        }
+    }
+    if it.next().is_some() {
+        out.pop();
+        out.push('…');
+    }
+    out
+}
+
 /// Builds a `screen::View` for any Studio Slider / Wardrobe page, returning `(top, view)`.
 pub fn build_view(
     title: &str,
@@ -117,18 +135,22 @@ pub fn build_view(
     for (offset, r) in rows.iter().skip(top).take(screen::ROWS).enumerate() {
         let global = top + offset;
         if let Some(Some(spec)) = sliders.get(global) {
+            let lbl = fit_label(&spec.label, 28);
             encoded.push(screen::encode_slider_row(
-                &spec.label,
+                &lbl,
                 &spec.value_text,
                 spec.norm01(),
                 spec.zero_norm01(),
             ));
         } else if let RowKind::Toggle(on) = r.kind {
-            encoded.push(screen::encode_toggle_row(&r.label, on));
+            let lbl = fit_label(&r.label, 38);
+            encoded.push(screen::encode_toggle_row(&lbl, on));
         } else if r.detail == "ON" || r.detail == "OFF" {
-            encoded.push(screen::encode_toggle_row(&r.label, r.detail == "ON"));
+            let lbl = fit_label(&r.label, 38);
+            encoded.push(screen::encode_toggle_row(&lbl, r.detail == "ON"));
         } else {
-            encoded.push(screen::encode_normal_row(&r.label, &r.detail, false));
+            let lbl = fit_label(&r.label, 38);
+            encoded.push(screen::encode_normal_row(&lbl, &r.detail, false));
         }
     }
     let about = rows

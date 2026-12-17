@@ -917,6 +917,20 @@ mod win {
 
 pub use win::{ensure_hooked, install, poll_frame, shutdown};
 
+/// Lock-free, non-destructive read of the live virtual cursor `(sx, sy, active)` for per-frame
+/// (`g.every(0)`) 60 FPS Scaleform cursor updates.
+#[inline]
+pub fn peek_cursor() -> (f32, f32, bool) {
+    if !UI_ACTIVE.load(Ordering::Relaxed) || !MOUSE_SEEN.load(Ordering::Relaxed) {
+        return (0.0, 0.0, false);
+    }
+    (
+        f32::from_bits(CURSOR_SX_BITS.load(Ordering::Relaxed)),
+        f32::from_bits(CURSOR_SY_BITS.load(Ordering::Relaxed)),
+        true,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
