@@ -1150,8 +1150,14 @@ struct Wardrobe {
     auto_align_poll_ms: u64,
     /// Last observed live player entity address (invalidates world-ped caches on switch/respawn).
     cached_player_addr: usize,
+    /// Last observed live player `draw_handler` (`ped + 0x28`), invalidated immediately on
+    /// hairstyle/outfit swaps so `hair_hit` never holds a stale handler pointer!
+    cached_player_draw: usize,
     /// Last published `(height, head)` signature per slot (triggers immediate `hair_hit` publish).
     cached_hair_sig: [u64; 2],
+    /// Telemetry state for one-shot `hair_hit` swap confirmation in `viper_appearance_menu.log`.
+    hair_hit_armed_at_ms: u64,
+    hair_hit_telemetry_logged: bool,
     /// Cached `(ped_addr, slot)` list of non-player protagonist copies for `FsXtra` cutscene persistence.
     face_xtra_cache: Vec<(usize, usize)>,
     /// Cached addresses of other live peds sharing the player's model hash (for `face_mesh` shared-head guard).
@@ -6715,6 +6721,7 @@ impl Wardrobe {
             }
             if self.hair_targets_armed {
                 self.hair_targets_armed = false;
+                self.hair_hit_telemetry_logged = false;
                 hair_hit::publish_targets(&[], now_ms);
             }
             return;
@@ -6745,8 +6752,15 @@ impl Wardrobe {
                 Some((me.entity().address(), me.model().ok(), [p.x, p.y, p.z], on_foot, speed))
             });
         let cur_player_addr = player_info.map_or(0, |p| p.0);
-        let player_changed = cur_player_addr != self.cached_player_addr;
+        let cur_player_draw = if cur_player_addr >= 0x1_0000 {
+            safe_mem::try_read::<usize>(cur_player_addr + 0x28).unwrap_or(0)
+        } else {
+            0
+        };
+        let player_changed =
+            cur_player_addr != self.cached_player_addr || cur_player_draw != self.cached_player_draw;
         self.cached_player_addr = cur_player_addr;
+        self.cached_player_draw = cur_player_draw;
         let player_slot = player_info.and_then(|p| p.1).and_then(|m| self.active_lead_slot(m));
         let player_on_foot = player_info.map_or(false, |p| p.3);
         let player_speed = player_info.map_or(0.0, |p| p.4);
@@ -7106,25 +7120,34 @@ impl Wardrobe {
         }
 
         // Publish live scaled protagonist/companion targets to `hair_hit` immediately on
-        // player/scale change (using `player_info` in O(1) without needing `g.peds()`!) or when
-        // a companion world scan runs.
+        // player/draw_handler/scale change (using `player_info` in O(1) without needing `g.peds()`!)
+        // or when a companion world scan runs. Uses `effective = natural * desired` (matching
+        // Modmee `hairhit.inc:231`, since GTA VI's `defaultfemale_fr1_000_bounds` is authored at 1.000).
         if do_hair_refresh {
             self.cached_hair_sig = hair_sig;
             let mut hair_targets: Vec<(usize, f32, f32)> = Vec::new();
             for (slot, (desired, head_m, _)) in [(0usize, s0), (1usize, s1)] {
-                let need_hair = !height::is_vanilla(desired) || !height::is_vanilla_head(head_m);
-                if !need_hair || height::slot_yielding_active(slot) {
+                let need_body = !height::is_vanilla(desired);
+                let need_head = !height::is_vanilla_head(head_m);
+                if (!need_body && !need_head) || height::slot_yielding_active(slot) {
                     continue;
                 }
-                let body_s = height::clamp(desired);
                 let head_s = height::clamp_head(head_m);
                 let lead_model = if slot == 0 { LEAD_MAN } else { LEAD_WOMAN };
                 let target_model = self.lead_redirects[slot].unwrap_or(lead_model);
+                let eff_body_for = |addr: usize| -> f32 {
+                    if need_body {
+                        let nat = height::natural_scale_of(addr, Some(slot));
+                        (nat * height::clamp(desired)).clamp(hair_hit::MIN_EFF_SCALE, hair_hit::MAX_EFF_SCALE)
+                    } else {
+                        1.0
+                    }
+                };
                 if let Some((addr, Some(md), _, _, _)) = player_info {
                     if (md == lead_model || md == target_model)
                         && !hair_targets.iter().any(|&(p, _, _)| p == addr)
                     {
-                        hair_targets.push((addr, body_s, head_s));
+                        hair_targets.push((addr, eff_body_for(addr), head_s));
                     }
                 }
                 for ped in scan_peds_for_world {
@@ -7134,17 +7157,42 @@ impl Wardrobe {
                     if ped.model().ok().is_some_and(|md| md == lead_model || md == target_model) {
                         let addr = ped.entity().address();
                         if !hair_targets.iter().any(|&(p, _, _)| p == addr) {
-                            hair_targets.push((addr, body_s, head_s));
+                            hair_targets.push((addr, eff_body_for(addr), head_s));
                         }
                     }
                 }
             }
             if !hair_targets.is_empty() {
+                if !self.hair_targets_armed {
+                    self.hair_hit_armed_at_ms = now_ms;
+                    self.hair_hit_telemetry_logged = false;
+                }
                 self.hair_targets_armed = true;
                 hair_hit::publish_targets(&hair_targets, now_ms);
             } else if self.hair_targets_armed {
                 self.hair_targets_armed = false;
+                self.hair_hit_telemetry_logged = false;
                 hair_hit::publish_targets(&[], now_ms);
+            }
+        }
+        if self.hair_targets_armed && !self.hair_hit_telemetry_logged {
+            let (calls, matched, swaps) = hair_hit::stats();
+            if swaps > 0 || now_ms.saturating_sub(self.hair_hit_armed_at_ms) >= 3_000 {
+                self.hair_hit_telemetry_logged = true;
+                let (eff_b, eff_h) = match player_slot {
+                    Some(0) => {
+                        let nat = height::natural_scale_of(cur_player_addr, Some(0));
+                        (nat * height::clamp(s0.0), height::clamp_head(s0.1))
+                    }
+                    Some(1) => {
+                        let nat = height::natural_scale_of(cur_player_addr, Some(1));
+                        (nat * height::clamp(s1.0), height::clamp_head(s1.1))
+                    }
+                    _ => (1.0, 1.0),
+                };
+                viper::log!(
+                    "hair_hit: telemetry (eff_scale={eff_b:.3}, head={eff_h:.2}x, calls={calls}, matched={matched}, swaps={swaps})"
+                );
             }
         }
 

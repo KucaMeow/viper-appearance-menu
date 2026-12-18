@@ -30,6 +30,10 @@ pub const SLOT_HEADWEAR_SHARED: u32 = 0xB8F8_D0AE;
 /// Maximum number of concurrent hair worker threads given private `0x90`-byte scratch slots.
 pub const MAX_WORKERS: usize = 400;
 
+/// Effective body-collider scale range (`natural * desired`, e.g. `0.942 * 0.50 = 0.471` up to `2.00`).
+pub const MIN_EFF_SCALE: f32 = 0.40;
+pub const MAX_EFF_SCALE: f32 = 2.20;
+
 /// Maximum number of tracked height-scaled protagonist/companion peds.
 pub const MAX_TARGETS: usize = 4;
 
@@ -59,8 +63,8 @@ impl HairTarget {
     pub fn set_raw(&self, ped: usize, draw: usize, body_scale: f32, head_scale: f32, headwear: u32) {
         let hs = crate::height::clamp_head(head_scale);
         let body_custom = body_scale.is_finite()
-            && (crate::height::MIN_SCALE..=crate::height::MAX_SCALE).contains(&body_scale)
-            && !crate::height::is_vanilla(body_scale);
+            && (MIN_EFF_SCALE..=MAX_EFF_SCALE).contains(&body_scale)
+            && (body_scale - 1.0).abs() >= 0.005;
         let head_custom = !crate::height::is_vanilla_head(hs);
         let valid = ped >= 0x1_0000 && draw >= 0x1_0000 && (body_custom || head_custom);
         let eff_body = if body_custom { body_scale } else { 1.0 };
@@ -150,7 +154,7 @@ pub fn scale_bound_in_place(
     headwear_slot: u32,
 ) -> bool {
     if !body_scale.is_finite()
-        || !(crate::height::MIN_SCALE..=crate::height::MAX_SCALE).contains(&body_scale)
+        || !(MIN_EFF_SCALE..=MAX_EFF_SCALE).contains(&body_scale)
         || (kind != 1 && kind != 2)
         || buf[0x10] != kind
     {
@@ -184,9 +188,11 @@ pub fn scale_bound_in_place(
     } else {
         mul(buf, 0x70);
         mul(buf, 0x74);
-        // Match Modmee `hairbound.inc:86-92`: keep bare hair/body capsule axial lengths (`+0x78`)
-        // untouched; only scale axial length on the head capsule when wearing a hat/helmet.
-        if is_head && headwear_slot != 0 {
+        // For `< 1.0` shrunken peds (below Modmee's 0.942 floor), scale capsule axial length
+        // `+0x78` on ALL capsules so unscaled clavicle/shoulder/neck/chest capsules do NOT
+        // protrude past shrunken shoulders and push long hair outward! For `> 1.0` tall peds,
+        // keep Modmee `hairbound.inc:89-92` behavior (head axial length only when hatted).
+        if scale < 1.0 || (is_head && headwear_slot != 0) {
             mul(buf, 0x78);
         }
     }
@@ -236,7 +242,9 @@ mod runtime {
     static TARGETS: [HairTarget; MAX_TARGETS] = [const { HairTarget::empty() }; MAX_TARGETS];
     static CACHED_HEADWEAR: [AtomicU32; MAX_TARGETS] = [const { AtomicU32::new(0) }; MAX_TARGETS];
     static LAST_HEADWEAR_MS: AtomicU64 = AtomicU64::new(0);
-    static SWAPS: AtomicU32 = AtomicU32::new(0);
+    static CALLS: AtomicU64 = AtomicU64::new(0);
+    static MATCHED: AtomicU64 = AtomicU64::new(0);
+    static SWAPS: AtomicU64 = AtomicU64::new(0);
 
     #[repr(C)]
     struct HhRegs {
@@ -319,6 +327,7 @@ mod runtime {
         if !TARGETS_ACTIVE.load(Ordering::Relaxed) || !ENABLED.load(Ordering::Relaxed) || r.is_null() {
             return;
         }
+        CALLS.fetch_add(1, Ordering::Relaxed);
         let regs = unsafe { &mut *r };
         let base = GAME_BASE_CACHED.load(Ordering::Relaxed);
         if base == 0 {
@@ -351,6 +360,7 @@ mod runtime {
         if matched_idx == usize::MAX {
             return;
         }
+        MATCHED.fetch_add(1, Ordering::Relaxed);
         let pool = SCRATCH_POOL.load(Ordering::Acquire);
         if pool == 0 {
             return;
@@ -560,6 +570,14 @@ mod runtime {
         ENABLED.load(Ordering::Acquire)
     }
 
+    pub fn stats() -> (u64, u64, u64) {
+        (
+            CALLS.load(Ordering::Relaxed),
+            MATCHED.load(Ordering::Relaxed),
+            SWAPS.load(Ordering::Relaxed),
+        )
+    }
+
     pub fn shutdown() {
         ENABLED.store(false, Ordering::Release);
         TARGETS_ACTIVE.store(false, Ordering::Release);
@@ -575,6 +593,9 @@ mod runtime {
     pub fn is_active() -> bool {
         false
     }
+    pub fn stats() -> (u64, u64, u64) {
+        (0, 0, 0)
+    }
     pub fn publish_targets(_entries: &[(usize, f32, f32)], _now_ms: u64) {}
     pub fn shutdown() {}
 }
@@ -585,6 +606,10 @@ pub fn install() {
 
 pub fn is_active() -> bool {
     runtime::is_active()
+}
+
+pub fn stats() -> (u64, u64, u64) {
+    runtime::stats()
 }
 
 pub fn publish_targets(entries: &[(usize, f32, f32)], now_ms: u64) {
@@ -626,7 +651,7 @@ mod tests {
     }
 
     #[test]
-    fn capsule_scales_radii_and_only_scales_head_axial_when_hatted() {
+    fn capsule_scales_axial_for_lt_1_and_hatted_head_for_gt_1() {
         // scale > 1.0 bare head capsule -> +0x78 stays untouched!
         let mut bare_tall = make_capsule(0.095, 0.0775, 0.080);
         assert!(scale_bound_in_place(&mut bare_tall, 2, 1.50, 1.00, 0));
@@ -638,18 +663,19 @@ mod tests {
         assert!(scale_bound_in_place(&mut hat_tall, 2, 1.50, 1.00, SLOT_HATS));
         assert!((read_f32(&hat_tall, 0x78) - 0.080 * 1.50).abs() < 1e-5);
 
-        // scale < 1.0 bare torso/shoulder capsule -> radii scale, +0x78 stays untouched (Modmee `hairbound.inc:89`)!
+        // scale < 1.0 bare torso/shoulder capsule -> BOTH radii AND +0x78 scale down cleanly so
+        // shrunken shoulders (`0.75x * 0.942 = 0.7065`) never hold long hair floating outward!
         let mut torso_small = make_capsule(0.120, 0.110, 0.250);
-        assert!(scale_bound_in_place(&mut torso_small, 2, 0.65, 1.00, 0));
-        assert!((read_f32(&torso_small, 0x70) - 0.120 * 0.65).abs() < 1e-5);
-        assert!((read_f32(&torso_small, 0x78) - 0.250).abs() < 1e-6);
+        assert!(scale_bound_in_place(&mut torso_small, 2, 0.7065, 1.00, 0));
+        assert!((read_f32(&torso_small, 0x70) - 0.120 * 0.7065).abs() < 1e-5);
+        assert!((read_f32(&torso_small, 0x78) - 0.250 * 0.7065).abs() < 1e-5);
 
-        // scale < 1.0 hatted head capsule -> +0x78 scales!
-        let mut hat_small = make_capsule(0.095, 0.0775, 0.080);
-        assert!(scale_bound_in_place(&mut hat_small, 2, 0.85, 1.00, SLOT_HATS));
-        assert!((read_f32(&hat_small, 0x78) - 0.080 * 0.85).abs() < 1e-5);
+        // Extreme 0.50x Lucia (`0.942 * 0.50 = 0.471`) is accepted cleanly within MIN_EFF_SCALE!
+        let mut tiny_lucia = make_capsule(0.120, 0.110, 0.250);
+        assert!(scale_bound_in_place(&mut tiny_lucia, 2, 0.471, 1.00, 0));
+        assert!((read_f32(&tiny_lucia, 0x70) - 0.120 * 0.471).abs() < 1e-5);
 
-        // Head capsule multiplies `desired * head_scale` cleanly!
+        // Head capsule multiplies `effective_body * head_scale` cleanly!
         let mut head_combo = make_capsule(0.095, 0.0775, 0.080);
         assert!(scale_bound_in_place(&mut head_combo, 2, 0.80, 1.50, 0));
         assert!((read_f32(&head_combo, 0x70) - 0.095 * 1.20).abs() < 1e-5);

@@ -1057,6 +1057,15 @@ pub fn should_clear_groom_colliders(rigid_lbs: bool, hair_hit_active: bool) -> b
     rigid_lbs || !hair_hit_active
 }
 
+/// Returns `true` when `SecMo::SyncNodeFlags` / `InitNodeFlags` should temporarily switch cloth
+/// (`crmtNodeCloth` / `crmtNodeSecondaryMotion`) into pure GPU-skinned LBS mode for a scaled
+/// protagonist (`body_mult != 1.00x`, not yielding). At `1.00x` (even with custom jiggle/head),
+/// returns `false` so native GTA VI cloth physics runs 100% untouched!
+#[inline]
+pub fn should_use_skinned_cloth(mult_x100: u16, yielding: bool) -> bool {
+    !yielding && mult_x100 != VANILLA_X100
+}
+
 /// Returns `true` when a tracked protagonist is scaled (`< 1.0` OR `> 1.0`), head-scaled, or
 /// alignment-shifted away from vanilla 1.00x (and not yielding to 1.00x).
 pub fn should_use_skinned_hair_cloth(
@@ -2711,17 +2720,33 @@ mod runtime {
         0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x60,
     ];
 
-    /// Verified GTA VI 1.0.2.1 `fwAnimDirector::UpdateMotionTree(anim_dir, dt, arg2)` (`0x144EECDC0`)
-    /// & `CAnimDirectorComponentSecMo` component-type global (`0x14AB83D80`).
+    /// Verified GTA VI 1.0.2.1 `CAnimDirectorComponentSecMo::SyncNodeFlags(ctx, node)` (`0x02BA_5D80`)
+    /// & `InitNodeFlags(ctx, node)` (`0x02BA_64C0`). Scoped 4-field save/restore (identical to
+    /// Rockstar's native cloth-LOD switch used in `chainsaw`, `VISF`, and `lucia-emotes`): switches
+    /// `crmtNodeCloth` to clean GPU-skinned LBS while body height `!= 1.00x` so unscaled `1.00x`
+    /// torso/hip colliders NEVER balloon shirts outward into a cone, and restores 100% vanilla
+    /// cloth simulation the exact frame height returns to `1.00x`!
+    const RVA_SECMO_SYNC_NODE_FLAGS: u32 = 0x02BA_5D80;
+    const PROLOGUE_SECMO_SYNC_NODE_FLAGS: &[u8] = &[
+        0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x89, 0xCF, 0x48, 0x89, 0xD6, 0x48, 0x8B,
+        0x4A, 0x40,
+    ];
+    const RVA_SECMO_INIT_NODE_FLAGS: u32 = 0x02BA_64C0;
+    const PROLOGUE_SECMO_INIT_NODE_FLAGS: &[u8] = &[
+        0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x19, 0x48, 0x89, 0xD6,
+    ];
+    #[allow(dead_code)]
     const RVA_ANIM_DIR_UPDATE_MOTION: u32 = 0x04EE_CDC0;
+    #[allow(dead_code)]
     const PROLOGUE_ANIM_DIR_UPDATE_MOTION: &[u8] = &[
         0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x78,
     ];
+    #[allow(dead_code)]
     const RVA_SECMO_COMP_TYPE: usize = 0x0AB8_3D80;
 
     /// Verified GTA VI 1.0.2.1 animation pose job (`0x048AB3F0`) & frame copy job (`0x048ADB00`)
-    /// (adapted from Modmee `jiggle.inc:1207-1212`, GPL-3.0-or-later) used to propagate signed
-    /// foot-grounding Z shifts (`< 1.0x` and `> 1.0x`) into hair/lash/brow/cloth `crFrame` copies!
+    /// (adapted from Modmee `jiggle.inc:1207-1212`, GPL-3.0-or-later) used to propagate positive
+    /// foot-grounding Z lifts (`> 1.0x`) into hair/lash/brow/cloth `crFrame` copies!
     const RVA_POSE_JOB: u32 = 0x048A_B3F0;
     const PROLOGUE_POSE_JOB: &[u8] = &[
         0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x8B, 0x41, 0x40,
@@ -2733,6 +2758,9 @@ mod runtime {
     ];
 
     static ORIG_SMH_BUILD_SIM_DISPATCH: AtomicUsize = AtomicUsize::new(0);
+    static ORIG_SECMO_SYNC_NODE_FLAGS: AtomicUsize = AtomicUsize::new(0);
+    static ORIG_SECMO_INIT_NODE_FLAGS: AtomicUsize = AtomicUsize::new(0);
+    #[allow(dead_code)]
     static ORIG_ANIM_DIR_UPDATE_MOTION: AtomicUsize = AtomicUsize::new(0);
     static ORIG_POSE_JOB: AtomicUsize = AtomicUsize::new(0);
     static ORIG_COPY_JOB: AtomicUsize = AtomicUsize::new(0);
@@ -4141,6 +4169,86 @@ mod runtime {
     /// restored 5 µs later before async cloth worker jobs run! Cleanly restores the original weight
     /// the instant the character returns to vanilla `1.00x` or on `shutdown()`.
     /// NEVER mutates `[secmo + 0x1F0]` or `[secmo + 0x184/+0x188]` (0% teardown crash risk!).
+    /// Resolves `(secmo_comp, slot, mult_x100)` when `ctx` belongs to a tracked protagonist whose
+    /// body height is currently scaled (`!= 1.00x`, not yielding). Fast-path rejects all NPCs and
+    /// vanilla `1.00x` characters with zero writes!
+    #[inline]
+    fn secmo_scaled_comp(ctx: usize) -> Option<(usize, usize, u16)> {
+        if !HOOK_ENABLED.load(Ordering::Relaxed)
+            || !TRACKED_NON_EMPTY.load(Ordering::Relaxed)
+            || !valid_ptr(ctx)
+        {
+            return None;
+        }
+        let comp = rd::<usize>(ctx).filter(|&p| valid_ptr(p))?;
+        let anim_dir = rd::<usize>(comp + 0x08).filter(|&p| valid_ptr(p))?;
+        let ent = rd::<usize>(anim_dir).filter(|&p| valid_ptr(p))?;
+        let (slot, mult_x100) = lookup_tracked_ped(ent)?;
+        should_use_skinned_cloth(mult_x100, slot_yielding_active(slot)).then_some((comp, slot, mult_x100))
+    }
+
+    /// Scoped detour of `CAnimDirectorComponentSecMo::SyncNodeFlags(ctx, node)` (`0x02BA_5D80`):
+    /// temporarily masks `[comp + 0x1F0]` (`& !0x7C`), sets cloth LOD (`+0x184/+0x188`) to `3.0`,
+    /// and weight (`+0x18C`) to `0.0` ONLY during `orig(ctx, node)` while body height `!= 1.00x`,
+    /// then **immediately restores all 4 fields** on return!
+    /// Shirts/dresses skin cleanly onto the scaled skeleton (zero unscaled-collider A-line cone!)
+    /// and resume 100% vanilla cloth physics the exact frame height returns to `1.00x`.
+    unsafe extern "win64" fn hook_secmo_sync_node_flags(ctx: usize, node: usize) {
+        let orig = ORIG_SECMO_SYNC_NODE_FLAGS.load(Ordering::Acquire);
+        if orig == 0 {
+            return;
+        }
+        let f: unsafe extern "win64" fn(usize, usize) = core::mem::transmute(orig);
+        if let Some((comp, slot, mult_x100)) = secmo_scaled_comp(ctx) {
+            let p_1f0 = (comp + 0x1F0) as *mut u8;
+            let p_184 = (comp + 0x184) as *mut f32;
+            let p_188 = (comp + 0x188) as *mut f32;
+            let p_18c = (comp + 0x18C) as *mut f32;
+            let orig_1f0 = p_1f0.read();
+            let orig_184 = p_184.read_unaligned();
+            let orig_188 = p_188.read_unaligned();
+            let orig_18c = p_18c.read_unaligned();
+            p_1f0.write(orig_1f0 & !0x7C);
+            p_184.write_unaligned(3.0f32);
+            p_188.write_unaligned(3.0f32);
+            p_18c.write_unaligned(0.0f32);
+            f(ctx, node);
+            p_1f0.write(orig_1f0);
+            p_184.write_unaligned(orig_184);
+            p_188.write_unaligned(orig_188);
+            p_18c.write_unaligned(orig_18c);
+            if !SECMO_PROBE_LOGGED[slot].swap(true, Ordering::AcqRel) {
+                let who = if slot == 0 { "Jason" } else { "Lucia" };
+                viper::log!(
+                    "height: SecMo::SyncNodeFlags switched cloth to GPU-skinned LBS on {who} (scale={:.2}x)",
+                    from_x100(mult_x100),
+                );
+            }
+        } else {
+            f(ctx, node);
+        }
+    }
+
+    /// Scoped detour of `CAnimDirectorComponentSecMo::InitNodeFlags(ctx, node)` (`0x02BA_64C0`):
+    /// keeps outfit/cloth rebuilds cleanly GPU-skinned while body height `!= 1.00x`, restoring
+    /// `[comp + 0x1F0]` immediately on return.
+    unsafe extern "win64" fn hook_secmo_init_node_flags(ctx: usize, node: usize) {
+        let orig = ORIG_SECMO_INIT_NODE_FLAGS.load(Ordering::Acquire);
+        if orig == 0 {
+            return;
+        }
+        let f: unsafe extern "win64" fn(usize, usize) = core::mem::transmute(orig);
+        if let Some((comp, _, _)) = secmo_scaled_comp(ctx) {
+            let p_1f0 = (comp + 0x1F0) as *mut u8;
+            let orig_1f0 = p_1f0.read();
+            p_1f0.write(orig_1f0 & !0x7C);
+            f(ctx, node);
+            p_1f0.write(orig_1f0);
+        } else {
+            f(ctx, node);
+        }
+    }
+
     #[allow(dead_code)]
     unsafe extern "win64" fn hook_anim_dir_update_motion(anim_dir: usize, dt: f32, arg2: usize) {
         let orig = ORIG_ANIM_DIR_UPDATE_MOTION.load(Ordering::Acquire);
@@ -4422,10 +4530,22 @@ mod runtime {
                 &ORIG_SMH_BUILD_SIM_DISPATCH,
             )
         };
-        // Keep GTA VI's native `secmo` cloth sim 100% untouched (never mutate `[secmo + 0x18C] = 0.0`
-        // without the full 4-field `SyncNodeFlags` override, which broke cloth weighting & stuck shirts
-        // upward after returning to 1.00x). Matches Modmee Character Editor's clean scaling path.
-        let m_cloth: Result<&'static str, String> = Ok("native-secmo");
+        let m_sync = unsafe {
+            crate::wardrobe_native::detour_or_chain_rva(
+                RVA_SECMO_SYNC_NODE_FLAGS,
+                PROLOGUE_SECMO_SYNC_NODE_FLAGS,
+                hook_secmo_sync_node_flags as *const () as usize,
+                &ORIG_SECMO_SYNC_NODE_FLAGS,
+            )
+        };
+        let m_init = unsafe {
+            crate::wardrobe_native::detour_or_chain_rva(
+                RVA_SECMO_INIT_NODE_FLAGS,
+                PROLOGUE_SECMO_INIT_NODE_FLAGS,
+                hook_secmo_init_node_flags as *const () as usize,
+                &ORIG_SECMO_INIT_NODE_FLAGS,
+            )
+        };
         let m_pjob = unsafe {
             crate::wardrobe_native::detour_or_chain_rva(
                 RVA_POSE_JOB,
@@ -4443,8 +4563,8 @@ mod runtime {
             )
         };
         viper::log!(
-            "height: hooks ready (ApplyScale={:?}, SetMatrix={:?}, PoseUpdate={:?}, SkelUpdate={:?}, SmhBBox={:?}, SmhSim={:?}, Cloth={:?}, PoseJob={:?}, CopyJob={:?})",
-            m_apply, m_mat, m_pose, m_upd, m_smh, m_sim, m_cloth, m_pjob, m_cjob
+            "height: hooks ready (ApplyScale={:?}, SetMatrix={:?}, PoseUpdate={:?}, SkelUpdate={:?}, SmhBBox={:?}, SmhSim={:?}, SecMoSync={:?}, SecMoInit={:?}, PoseJob={:?}, CopyJob={:?})",
+            m_apply, m_mat, m_pose, m_upd, m_smh, m_sim, m_sync, m_init, m_pjob, m_cjob
         );
     }
 
@@ -5720,10 +5840,15 @@ mod tests {
         let work_clean = tr.on_copy_job(work, state, 0x400, st_z, st_z, dz).unwrap();
         assert!(work_clean.abs() < 1e-5, "input copy must strip positive lift back to 0.0, got {work_clean}");
 
-        // 4. Preserving groom[+0xAB] colliders when Live Physics + hair_hit active!
+        // 4. Preserving groom[+0xAB] colliders when Live Physics + hair_hit active,
+        //    and switching SecMo cloth to GPU-skinned LBS strictly when body height != 1.00x!
         assert!(!should_clear_groom_colliders(false, true));
         assert!(should_clear_groom_colliders(true, true));
         assert!(should_clear_groom_colliders(false, false));
+        assert!(!should_use_skinned_cloth(VANILLA_X100, false));
+        assert!(should_use_skinned_cloth(75, false));
+        assert!(should_use_skinned_cloth(125, false));
+        assert!(!should_use_skinned_cloth(75, true));
 
         // 5. Rotating scratch frame (`state -> fresh_work2`, then partial `fresh_work2 -> hair/cloth`
         //    with `lim = 0x180 < state_bytes` BEFORE `PoseJob` ever sees `fresh_work2`).
