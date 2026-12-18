@@ -734,6 +734,11 @@ static HAIR_RIGID_LBS: AtomicBool = AtomicBool::new(false);
 /// compat fallback (blends `[cloth_inst + 0x1F4/+0x1F8/+0x204]` without ever clearing `0x7C`!).
 static CLOTH_RIGID_LBS: AtomicBool = AtomicBool::new(false);
 static CLOTH_MODE_GEN: AtomicU32 = AtomicU32::new(1);
+/// Live A/B Physics Diagnostics toggles (accessible from `Height & Scale -> Physics Diagnostics`,
+/// zero reload needed!). Defaults keep full live physics enabled.
+static DEBUG_CLOTH_XPBD_ON: AtomicBool = AtomicBool::new(true);
+static DEBUG_HAIR_COLLIDERS_ON: AtomicBool = AtomicBool::new(true);
+static DEBUG_COL_SET_ZSHIFT_ON: AtomicBool = AtomicBool::new(true);
 
 pub fn hair_rigid_lbs() -> bool {
     HAIR_RIGID_LBS.load(Ordering::Acquire)
@@ -752,6 +757,33 @@ pub fn set_cloth_rigid_lbs(rigid: bool) {
     if prev != rigid {
         CLOTH_MODE_GEN.fetch_add(1, Ordering::AcqRel);
     }
+}
+
+pub fn debug_cloth_xpbd_on() -> bool {
+    DEBUG_CLOTH_XPBD_ON.load(Ordering::Acquire)
+}
+
+pub fn set_debug_cloth_xpbd_on(on: bool) {
+    let prev = DEBUG_CLOTH_XPBD_ON.swap(on, Ordering::AcqRel);
+    if prev != on {
+        CLOTH_MODE_GEN.fetch_add(1, Ordering::AcqRel);
+    }
+}
+
+pub fn debug_hair_colliders_on() -> bool {
+    DEBUG_HAIR_COLLIDERS_ON.load(Ordering::Acquire)
+}
+
+pub fn set_debug_hair_colliders_on(on: bool) {
+    DEBUG_HAIR_COLLIDERS_ON.store(on, Ordering::Release);
+}
+
+pub fn debug_col_set_zshift_on() -> bool {
+    DEBUG_COL_SET_ZSHIFT_ON.load(Ordering::Acquire)
+}
+
+pub fn set_debug_col_set_zshift_on(on: bool) {
+    DEBUG_COL_SET_ZSHIFT_ON.store(on, Ordering::Release);
 }
 
 /// Lock-free, wait-free 3-role `crFrame` signed root-Z shift tracker (adapted from Modmee
@@ -3153,15 +3185,35 @@ mod runtime {
         0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC,
         0xD8, 0x02, 0x00, 0x00,
     ];
-    /// Verified GTA VI 1.0.2.1 vtable method RVAs inside `phClothSim::Step` (`0x144F6B036..0x144F6B215`).
+    /// Verified GTA VI 1.0.2.1 vtable method RVAs inside `phClothSim::Step` (`0x144F6B036..0x144F6B215`,
+    /// Pass 2 pins `0x144F70B15..0x144F70CCC`, Pass 3 colliders `0x144F706D3..0x144F70887`).
     const RVA_VTABLE_PIN_LERP: usize = 0x05F2_A5E0;
     const RVA_VTABLE_PIN_LERP2: usize = 0x05F2_9E90;
+    const RVA_VTABLE_PIN_LERP3: usize = 0x05F2_9BC0;
+    const RVA_VTABLE_PIN_SOLVE1: usize = 0x05F2_A7B0;
+    const RVA_VTABLE_PIN_SOLVE2: usize = 0x05F2_A020;
+    const RVA_VTABLE_PIN_SOLVE3: usize = 0x05F2_9A70;
     const RVA_VTABLE_COL_XFORM: usize = 0x05F2_A0D0;
     const RVA_VTABLE_COL_XFORM2: usize = 0x05F2_A1E0;
     /// Verified GTA VI 1.0.2.1 `phInst::NotifyBoundChanged(ph_inst, flags)` (`0x1402B3BD0`),
     /// called at the end of `ColSet::Update` (`0x140075EF7`) to commit updated composite bounds
     /// to physics broadphase & `smhGroom` GPU hair collider snapshots (`0x144E4FA32`).
     const RVA_PH_INST_NOTIFY_BOUND: usize = 0x002B_3BD0;
+
+    /// Verified GTA VI 1.0.2.1 `GroomDispatch(args, out_state)` (`0x142BD4010`):
+    /// 19-byte PIC prologue (`push r15..rbx; sub rsp, 0x2A8`).
+    /// Builds the per-ped GPU strand hair simulation dispatch record, uploading curr/prev 3x4
+    /// transforms (`[args + 0x70..0xEF]`) and culling GPU hair body collider spheres
+    /// (`[args + 0x22C]` count, `[args + 0x230]` `f32x4 [cx, cy, cz, r]`, `[args + 0x38]` enable).
+    const RVA_GROOM_DISPATCH: u32 = 0x02BD_4010;
+    const PROLOGUE_GROOM_DISPATCH: &[u8] = &[
+        0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC,
+        0xA8, 0x02, 0x00, 0x00,
+    ];
+    /// Verified GTA VI 1.0.2.1 global `smhGroomInstance` handle generation (`+0x07C1_7778`) &
+    /// pointer table (`+0x07C1_77A8`) read inside `GroomDispatch` (`0x142BD40BF..0x142BD40F2`).
+    const RVA_GROOM_HANDLE_GEN: usize = 0x07C1_7778;
+    const RVA_GROOM_HANDLE_PTRS: usize = 0x07C1_77A8;
 
     /// Verified GTA VI 1.0.2.1 `ColSet::Update(col_set, pose_ctx, filter)` (`0x140075A70`):
     /// 19-byte PIC prologue (`push r15..rbx; sub rsp, 0x118`).
@@ -3215,6 +3267,7 @@ mod runtime {
     static ORIG_CLOTH_SIM_STEP: AtomicUsize = AtomicUsize::new(0);
     static ORIG_COL_SET_UPDATE: AtomicUsize = AtomicUsize::new(0);
     static ORIG_SECMO_PUBLISH_RENDER_WEIGHTS: AtomicUsize = AtomicUsize::new(0);
+    static ORIG_GROOM_DISPATCH: AtomicUsize = AtomicUsize::new(0);
     #[allow(dead_code)]
     static ORIG_ANIM_DIR_UPDATE_MOTION: AtomicUsize = AtomicUsize::new(0);
     static ORIG_POSE_JOB: AtomicUsize = AtomicUsize::new(0);
@@ -3227,9 +3280,29 @@ mod runtime {
         [const { AtomicUsize::new(0) }; MAX_CLOTH_SIMS_PER_SLOT],
         [const { AtomicUsize::new(0) }; MAX_CLOTH_SIMS_PER_SLOT],
     ];
+    static CLOTH_SIM_STEP_HITS: [[AtomicU32; MAX_CLOTH_SIMS_PER_SLOT]; 2] = [
+        [const { AtomicU32::new(0) }; MAX_CLOTH_SIMS_PER_SLOT],
+        [const { AtomicU32::new(0) }; MAX_CLOTH_SIMS_PER_SLOT],
+    ];
     static CLOTH_SIM_NEXT: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
-    static CLOTH_XPBD_LOGGED_KEY: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
+    static CLOTH_XPBD_LOGGED_KEY: [[AtomicU32; MAX_CLOTH_SIMS_PER_SLOT]; 2] = [
+        [const { AtomicU32::new(0) }; MAX_CLOTH_SIMS_PER_SLOT],
+        [const { AtomicU32::new(0) }; MAX_CLOTH_SIMS_PER_SLOT],
+    ];
     static COL_SET_LOGGED_KEY: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
+    static LAST_COL_SET_PTR: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
+    static GROOM_DISPATCH_HITS: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
+    static GROOM_DISPATCH_FLAGS30: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
+    static GROOM_DISPATCH_FLAG38: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
+    static GROOM_DISPATCH_COL_CNT: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
+    static GROOM_DISPATCH_MAT_POS: [[AtomicU32; 3]; 2] = [
+        [const { AtomicU32::new(0) }; 3],
+        [const { AtomicU32::new(0) }; 3],
+    ];
+    static GROOM_DISPATCH_SPHERES: [[[AtomicU32; 4]; 4]; 2] = [
+        [const { [const { AtomicU32::new(0) }; 4] }; 4],
+        [const { [const { AtomicU32::new(0) }; 4] }; 4],
+    ];
     const MAX_SECMO_SLOTS: usize = 6;
     static SECMO_PROBE_LOGGED: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
     static SECMO_LOGGED_GEN: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
@@ -3384,12 +3457,14 @@ mod runtime {
         }
         ACTIVE_GROOMS_NEXT[slot].store(0, Ordering::Release);
         GROOM_NEEDS_RESET[slot].store(true, Ordering::Release);
-        for p in &CLOTH_SIM_PTRS[slot] {
-            p.store(0, Ordering::Release);
+        for k in 0..MAX_CLOTH_SIMS_PER_SLOT {
+            CLOTH_SIM_PTRS[slot][k].store(0, Ordering::Release);
+            CLOTH_SIM_STEP_HITS[slot][k].store(0, Ordering::Release);
+            CLOTH_XPBD_LOGGED_KEY[slot][k].store(0, Ordering::Release);
         }
         CLOTH_SIM_NEXT[slot].store(0, Ordering::Release);
-        CLOTH_XPBD_LOGGED_KEY[slot].store(0, Ordering::Release);
         COL_SET_LOGGED_KEY[slot].store(0, Ordering::Release);
+        LAST_COL_SET_PTR[slot].store(0, Ordering::Release);
         for k in 0..MAX_SECMO_SLOTS {
             SECMO_SAVED_PTR[slot][k].store(0, Ordering::Release);
         }
@@ -4139,8 +4214,12 @@ mod runtime {
         if !is_valid_ped_matrix(ped) {
             return;
         }
-        // Only latch vanilla natural scale when `scale_override == 0.0` and within sane [0.85, 1.15] bounds!
-        if scale_override.abs() < 1e-4 {
+        // Only latch vanilla natural scale when `mult_x100 == VANILLA_X100`, `scale_override == 0.0`,
+        // AND not yet cached — never overwrite Lucia's true `0.942` with a scaled/CBBE transient!
+        if mult_x100 == VANILLA_X100
+            && scale_override.abs() < 1e-4
+            && cached_natural_scale(slot).is_none()
+        {
             if let Some(nat_enc) = rd::<f32>(ped + ENT_SCALE_XY_OFF) {
                 let nat = decode_mat34v_scale(nat_enc);
                 if (0.85..=1.15).contains(&nat) {
@@ -4611,7 +4690,8 @@ mod runtime {
                 let ea = out_dispatch.add(0xEA).read();
                 out_dispatch.add(0xEA).write(ea & !0x40);
             }
-            if should_clear_groom_colliders(rigid, hh_active) {
+            let hair_col_off = !DEBUG_HAIR_COLLIDERS_ON.load(Ordering::Relaxed);
+            if hair_col_off || should_clear_groom_colliders(rigid, hh_active) {
                 let p_ab = (groom as *mut u8).add(0xAB);
                 if p_ab.read() != 0 {
                     p_ab.write(0);
@@ -4696,11 +4776,11 @@ mod runtime {
     }
 
     #[inline]
-    fn lookup_cloth_sim_slot(sim: usize) -> Option<usize> {
+    fn lookup_cloth_sim_slot(sim: usize) -> Option<(usize, usize)> {
         for slot in 0..2 {
-            for entry in &CLOTH_SIM_PTRS[slot] {
+            for (k, entry) in CLOTH_SIM_PTRS[slot].iter().enumerate() {
                 if entry.load(Ordering::Relaxed) == sim {
-                    return Some(slot);
+                    return Some((slot, k));
                 }
             }
         }
@@ -4774,7 +4854,7 @@ mod runtime {
     }
 
     #[inline]
-    fn push_unique_buf(seen: &mut [usize; 96], seen_len: &mut usize, ptr: usize) -> bool {
+    fn push_unique_buf(seen: &mut [usize; 128], seen_len: &mut usize, ptr: usize) -> bool {
         if !valid_ptr(ptr) || *seen_len >= seen.len() {
             return false;
         }
@@ -4788,23 +4868,25 @@ mod runtime {
         true
     }
 
-    /// Transforms every `phClothSim` particle buffer, pin/tether target buffer, and body collider
-    /// position buffer by `factor` (`1 / s` pre-solve, `s` post-solve). Returns `(meshes, verts,
-    /// pin_bufs, col_bufs)`.
+    /// Transforms every `phClothSim` particle buffer (per-mesh AND sim-wide Pass 2/3 ping-pong
+    /// buffers `[sim + 0x150/+0x160/+0x1A0/+0x1B0]`), ALL 3 pin/tether lists (`+0x22C/+0x23C/+0x24C`),
+    /// and body collider transform buffers by `factor` (`1 / s` pre-solve, `s` post-solve).
+    /// Returns `(meshes, verts, sim_bufs, pin_bufs, col_bufs)`.
     unsafe fn transform_cloth_sim_space(
         sim: usize,
         base: usize,
         factor: f32,
-    ) -> (usize, usize, usize, usize) {
-        let mut seen = [0usize; 96];
+    ) -> (usize, usize, usize, usize, usize) {
+        let mut seen = [0usize; 128];
         let mut seen_len = 0usize;
         let mut n_meshes = 0usize;
         let mut n_verts = 0usize;
+        let mut n_sim_bufs = 0usize;
         let mut n_pins = 0usize;
         let mut n_cols = 0usize;
 
-        // 1. Per-mesh particle buffers (`[sim + 0x104]` count, `[sim + 0x108]` array):
-        //    `[mesh + 0x24]` = vert_count, `+0x40` = pos, `+0x48` = pred_pos, `+0x50` = vel, `+0x58` = force.
+        // 1a. Per-mesh particle buffers (`[sim + 0x104]` count, `[sim + 0x108]` array):
+        //     `[mesh + 0x24]` = vert_count, `+0x40` = pos, `+0x48` = pred_pos, `+0x50` = vel, `+0x58` = force.
         let mesh_cnt = crate::safe_mem::try_read::<u32>(sim + 0x104).unwrap_or(0) as usize;
         if mesh_cnt > 0 && mesh_cnt <= 64 {
             if let Some(meshes) =
@@ -4839,11 +4921,48 @@ mod runtime {
             }
         }
 
-        // 2. Pin / tether target vertex buffers (`[sim + 0x22C]/[+0x230]` AND `[sim + 0x23C]/[+0x240]`):
-        //    deduplicated via `seen` so shared constraints are never double-scaled!
+        // 1b. Sim-wide particle arrays read directly by Pass 2 pins (`0x144F70B07`) and Pass 3
+        //     body colliders (`0x144F706E5`) & ping-ponged at `0x144F6B7D3..0x144F6B860`:
+        //     `+0x148/+0x150` (`pos`), `+0x158/+0x160` (`pred_pos`), `+0x198/+0x1A0`, `+0x1A8/+0x1B0`.
+        //     Deduplicated against `seen` so shared mesh/sim pointers are NEVER double-scaled!
+        for &(cnt_off, ptr_off) in &[
+            (0x148usize, 0x150usize),
+            (0x158usize, 0x160usize),
+            (0x198usize, 0x1A0usize),
+            (0x1A8usize, 0x1B0usize),
+        ] {
+            let cnt = crate::safe_mem::try_read::<u32>(sim + cnt_off).unwrap_or(0) as usize;
+            if cnt == 0 || cnt > 32_768 {
+                continue;
+            }
+            if let Some(buf) =
+                crate::safe_mem::try_read::<usize>(sim + ptr_off).filter(|&p| valid_ptr(p))
+            {
+                if push_unique_buf(&mut seen, &mut seen_len, buf) {
+                    let s = scale_raw_strided_xyz(buf, 16, cnt, factor);
+                    if s > 0 {
+                        n_sim_bufs += 1;
+                        if n_verts == 0 {
+                            n_verts = s;
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Pin / tether target vertex buffers across ALL 3 sim lists (`+0x22C`, `+0x23C`, `+0x24C`)
+        //    and ALL 3 verified Pass 2 pin vtables (`0x144F70B15..0x144F70CCC`), deduplicated via `seen`!
         let vt_pin1 = base + RVA_VTABLE_PIN_LERP;
         let vt_pin2 = base + RVA_VTABLE_PIN_LERP2;
-        for &(cnt_off, arr_off) in &[(0x22Cusize, 0x230usize), (0x23Cusize, 0x240usize)] {
+        let vt_pin3 = base + RVA_VTABLE_PIN_LERP3;
+        let vt_sol1 = base + RVA_VTABLE_PIN_SOLVE1;
+        let vt_sol2 = base + RVA_VTABLE_PIN_SOLVE2;
+        let vt_sol3 = base + RVA_VTABLE_PIN_SOLVE3;
+        for &(cnt_off, arr_off) in &[
+            (0x22Cusize, 0x230usize),
+            (0x23Cusize, 0x240usize),
+            (0x24Cusize, 0x250usize),
+        ] {
             let cnt = crate::safe_mem::try_read::<u32>(sim + cnt_off).unwrap_or(0) as usize;
             if cnt == 0 || cnt > 64 {
                 continue;
@@ -4863,10 +4982,9 @@ mod runtime {
                 else {
                     continue;
                 };
-                let Some(fn48) = crate::safe_mem::try_read::<usize>(vtbl + 0x48) else {
-                    continue;
-                };
-                if fn48 == vt_pin1 {
+                let fn48 = crate::safe_mem::try_read::<usize>(vtbl + 0x48).unwrap_or(0);
+                let fn68 = crate::safe_mem::try_read::<usize>(vtbl + 0x68).unwrap_or(0);
+                if fn48 == vt_pin1 || fn68 == vt_sol1 {
                     let Some(meta) =
                         crate::safe_mem::try_read::<usize>(c + 0x68).filter(|&p| valid_ptr(p))
                     else {
@@ -4887,12 +5005,28 @@ mod runtime {
                             }
                         }
                     }
-                } else if fn48 == vt_pin2 {
+                } else if fn48 == vt_pin2 || fn68 == vt_sol2 {
                     let n = crate::safe_mem::try_read::<u16>(c + 0x10).unwrap_or(0) as usize;
                     if n == 0 || n > 32_768 {
                         continue;
                     }
                     for &boff in &[0x30usize, 0x40, 0x50] {
+                        if let Some(buf) =
+                            crate::safe_mem::try_read::<usize>(c + boff).filter(|&p| valid_ptr(p))
+                        {
+                            if push_unique_buf(&mut seen, &mut seen_len, buf)
+                                && scale_raw_strided_xyz(buf, 16, n, factor) > 0
+                            {
+                                n_pins += 1;
+                            }
+                        }
+                    }
+                } else if fn48 == vt_pin3 || fn68 == vt_sol3 {
+                    let n = crate::safe_mem::try_read::<u16>(c + 0x10).unwrap_or(0) as usize;
+                    if n == 0 || n > 32_768 {
+                        continue;
+                    }
+                    for &boff in &[0x30usize, 0x40] {
                         if let Some(buf) =
                             crate::safe_mem::try_read::<usize>(c + boff).filter(|&p| valid_ptr(p))
                         {
@@ -4966,7 +5100,7 @@ mod runtime {
             }
         }
 
-        (n_meshes, n_verts, n_pins, n_cols)
+        (n_meshes, n_verts, n_sim_bufs, n_pins, n_cols)
     }
 
     /// Chained pre-hook on `ClothMgr::Update(cloth_inst, pose_ctx, params)` (`0x042A_5CF0`):
@@ -5028,11 +5162,12 @@ mod runtime {
             f(sim);
             return;
         }
-        let Some(slot) = lookup_cloth_sim_slot(sim) else {
+        let Some((slot, sim_idx)) = lookup_cloth_sim_slot(sim) else {
             f(sim);
             return;
         };
-        if slot_yielding_active(slot) {
+        CLOTH_SIM_STEP_HITS[slot][sim_idx].fetch_add(1, Ordering::Relaxed);
+        if !DEBUG_CLOTH_XPBD_ON.load(Ordering::Relaxed) || slot_yielding_active(slot) {
             f(sim);
             return;
         }
@@ -5068,7 +5203,8 @@ mod runtime {
                 wr(sim + 0xF0, [g[0] * inv_s, g[1] * inv_s, g[2] * inv_s, g[3]]);
             }
         }
-        let (n_meshes, n_verts, n_pins, n_cols) = transform_cloth_sim_space(sim, base, inv_s);
+        let (n_meshes, n_verts, n_sim_bufs, n_pins, n_cols) =
+            transform_cloth_sim_space(sim, base, inv_s);
 
         // Run unmodified native GTA VI AVX2 XPBD cloth substeps in `1.00x` canonical space!
         f(sim);
@@ -5080,10 +5216,12 @@ mod runtime {
         }
 
         let log_key = ((CLOTH_MODE_GEN.load(Ordering::Relaxed) & 0xFFFF) << 16) | (mult_x100 as u32);
-        if n_verts > 0 && CLOTH_XPBD_LOGGED_KEY[slot].swap(log_key, Ordering::AcqRel) != log_key {
+        if (n_verts > 0 || n_sim_bufs > 0)
+            && CLOTH_XPBD_LOGGED_KEY[slot][sim_idx].swap(log_key, Ordering::AcqRel) != log_key
+        {
             let who = if slot == 0 { "Jason" } else { "Lucia" };
             viper::log!(
-                "height: phClothSim::Step canonical XPBD scaled on {who} (scale={scale:.2}x, meshes={n_meshes}, verts={n_verts}, pin_bufs={n_pins}, col_bufs={n_cols})"
+                "height: phClothSim::Step canonical XPBD scaled on {who} (sim={sim:#x}[{sim_idx}], scale={scale:.2}x, meshes={n_meshes}, verts={n_verts}, sim_bufs={n_sim_bufs}, pin_bufs={n_pins}, col_bufs={n_cols})"
             );
         }
     }
@@ -5118,6 +5256,7 @@ mod runtime {
         let Some((_, ped, slot, mult_x100, head_x100, _)) = match_tracked_for_skel(skel) else {
             return;
         };
+        LAST_COL_SET_PTR[slot].store(col_set, Ordering::Release);
         if slot_yielding_active(slot) {
             return;
         }
@@ -5130,7 +5269,11 @@ mod runtime {
         let desired = from_x100(mult_x100);
         let natural = natural_scale_of(ped, Some(slot));
         let effective = (natural * desired).clamp(0.40, 2.20);
-        let delta = compute_col_set_missing_delta(shift_mm, crframe_z, effective);
+        let delta = if DEBUG_COL_SET_ZSHIFT_ON.load(Ordering::Relaxed) {
+            compute_col_set_missing_delta(shift_mm, crframe_z, effective)
+        } else {
+            [0.0; 3]
+        };
         let has_delta = delta[0].abs() > 1e-4 || delta[1].abs() > 1e-4 || delta[2].abs() > 1e-4;
         let scale_custom = mult_x100 != VANILLA_X100 || head_x100 != VANILLA_X100;
         if !has_delta && !scale_custom {
@@ -5351,6 +5494,325 @@ mod runtime {
             }
         }
         ret
+    }
+
+    /// Chained hook on `GroomDispatch(args, out_state)` (`0x02BD_4010`):
+    /// 1. Matches Lucia/Jason in O(1) via `[args + 0x00][0..[args + 0x1C]]` -> global groom table
+    ///    `0x07C1_77A8` -> `ACTIVE_GROOMS[slot]`.
+    /// 2. Records live GPU hair collider spheres (`[args + 0x22C]`, `[args + 0x230]`), `[args + 0x38]`
+    ///    collider enable flag, and `[args + 0xA0..0xAC]` transform for `Dump Cloth & Hair State`.
+    /// 3. When `DEBUG_HAIR_COLLIDERS_ON == false`, temporarily zeroes `[args + 0x38]` during
+    ///    `GroomDispatch` (restored immediately on return) so `bobinson` can A/B test GPU strand
+    ///    hair body collision live with 0 reload!
+    unsafe extern "win64" fn hook_groom_dispatch(args: usize, out_state: usize) {
+        let orig = ORIG_GROOM_DISPATCH.load(Ordering::Acquire);
+        if orig == 0 {
+            return;
+        }
+        let f: unsafe extern "win64" fn(usize, usize) = core::mem::transmute(orig);
+        if !HOOK_ENABLED.load(Ordering::Relaxed)
+            || !TRACKED_NON_EMPTY.load(Ordering::Relaxed)
+            || !valid_ptr(args)
+        {
+            f(args, out_state);
+            return;
+        }
+        let mut matched_slot: Option<usize> = None;
+        let base = hooks::game_base();
+        let cnt = crate::safe_mem::try_read::<u32>(args + 0x1C).unwrap_or(0) as usize;
+        if base != 0 && cnt > 0 && cnt <= 64 {
+            if let (Some(ids_ptr), Some(gen_tbl), Some(ptr_tbl)) = (
+                crate::safe_mem::try_read::<usize>(args).filter(|&p| valid_ptr(p)),
+                crate::safe_mem::try_read::<usize>(base + RVA_GROOM_HANDLE_GEN)
+                    .filter(|&p| valid_ptr(p)),
+                crate::safe_mem::try_read::<usize>(base + RVA_GROOM_HANDLE_PTRS)
+                    .filter(|&p| valid_ptr(p)),
+            ) {
+                'outer: for i in 0..cnt {
+                    let Some(id) = crate::safe_mem::try_read::<u32>(ids_ptr + i * 4) else {
+                        break;
+                    };
+                    if id == u32::MAX {
+                        continue;
+                    }
+                    let idx = (id & 0xFFFF) as usize;
+                    let Some(g) = crate::safe_mem::try_read::<u32>(gen_tbl + idx * 4) else {
+                        continue;
+                    };
+                    if ((g ^ id) & 0x00FF_0000) != 0 {
+                        continue;
+                    }
+                    let Some(groom) =
+                        crate::safe_mem::try_read::<usize>(ptr_tbl + idx * 8).filter(|&p| valid_ptr(p))
+                    else {
+                        continue;
+                    };
+                    if let Some(slot) = find_slot_for_groom(groom) {
+                        matched_slot = Some(slot);
+                        break 'outer;
+                    }
+                }
+            }
+        }
+        let Some(slot) = matched_slot else {
+            f(args, out_state);
+            return;
+        };
+
+        GROOM_DISPATCH_HITS[slot].fetch_add(1, Ordering::Relaxed);
+        let f30 = crate::safe_mem::try_read::<u32>(args + 0x30).unwrap_or(0);
+        let f38 = crate::safe_mem::try_read::<u32>(args + 0x38).unwrap_or(0);
+        let col_cnt = crate::safe_mem::try_read::<u32>(args + 0x22C).unwrap_or(0);
+        GROOM_DISPATCH_FLAGS30[slot].store(f30, Ordering::Relaxed);
+        GROOM_DISPATCH_FLAG38[slot].store(f38, Ordering::Relaxed);
+        GROOM_DISPATCH_COL_CNT[slot].store(col_cnt, Ordering::Relaxed);
+        if let Some(pos) = crate::safe_mem::try_read::<[f32; 4]>(args + 0xA0) {
+            GROOM_DISPATCH_MAT_POS[slot][0].store(pos[0].to_bits(), Ordering::Relaxed);
+            GROOM_DISPATCH_MAT_POS[slot][1].store(pos[1].to_bits(), Ordering::Relaxed);
+            GROOM_DISPATCH_MAT_POS[slot][2].store(pos[2].to_bits(), Ordering::Relaxed);
+        }
+        if col_cnt > 0 {
+            if let Some(sp_ptr) =
+                crate::safe_mem::try_read::<usize>(args + 0x230).filter(|&p| valid_ptr(p))
+            {
+                let n = (col_cnt as usize).min(4);
+                for i in 0..n {
+                    if let Some(s) = crate::safe_mem::try_read::<[f32; 4]>(sp_ptr + i * 16) {
+                        for k in 0..4 {
+                            GROOM_DISPATCH_SPHERES[slot][i][k]
+                                .store(s[k].to_bits(), Ordering::Relaxed);
+                        }
+                    }
+                }
+            }
+        }
+
+        let suppress_cols = !DEBUG_HAIR_COLLIDERS_ON.load(Ordering::Relaxed) && f38 != 0;
+        if suppress_cols {
+            wr(args + 0x38, 0u32);
+        }
+        f(args, out_state);
+        if suppress_cols {
+            wr(args + 0x38, f38);
+        }
+    }
+
+    /// 1-click live diagnostic dump for `Height & Scale -> Physics Diagnostics -> Dump Cloth & Hair State`.
+    /// Logs exact live `phClothSim`, `ColSet`, `hair_hit`, `smhGroomInstance`, and `GroomDispatch`
+    /// pointers, hit counters, vtable RVAs, vertex Z ranges, and collider dimensions to `viper_appearance_menu.log`.
+    pub fn dump_physics_diagnostics(slot: usize, ped_addr: usize) {
+        if slot >= 2 {
+            return;
+        }
+        let who = if slot == 0 { "Jason" } else { "Lucia" };
+        let base = hooks::game_base();
+        let nat = natural_scale_of(ped_addr, Some(slot));
+        let (live_xy, live_z) = read_live_scale(ped_addr).unwrap_or((0.0, 0.0));
+        let shift_mm = [
+            SLOT_LAST_SHIFT_MM[slot][0].load(Ordering::Acquire),
+            SLOT_LAST_SHIFT_MM[slot][1].load(Ordering::Acquire),
+            SLOT_LAST_SHIFT_MM[slot][2].load(Ordering::Acquire),
+        ];
+        let crframe_z = f32::from_bits(SLOT_GROUND_Z_BITS[slot].load(Ordering::Acquire));
+        let skel = if slot == 0 {
+            FAST_POSE_SKEL_0.load(Ordering::Acquire)
+        } else {
+            FAST_POSE_SKEL_1.load(Ordering::Acquire)
+        };
+        viper::log!(
+            "[PHYSICS DUMP] === {who} (slot={slot}, ped={ped_addr:#x}, skel={skel:#x}, base={base:#x}) ==="
+        );
+        viper::log!(
+            "[PHYSICS DUMP] scale: natural={nat:.3} live=({live_xy:.3},{live_z:.3}) shift_mm={shift_mm:?} crframe_z={crframe_z:.3} | modes: hair_rigid={} cloth_rigid={} dbg_xpbd={} dbg_hair_col={} dbg_hh={} dbg_colset_z={}",
+            HAIR_RIGID_LBS.load(Ordering::Relaxed),
+            CLOTH_RIGID_LBS.load(Ordering::Relaxed),
+            DEBUG_CLOTH_XPBD_ON.load(Ordering::Relaxed),
+            DEBUG_HAIR_COLLIDERS_ON.load(Ordering::Relaxed),
+            crate::hair_hit::debug_mode_label(crate::hair_hit::debug_mode()),
+            DEBUG_COL_SET_ZSHIFT_ON.load(Ordering::Relaxed),
+        );
+
+        // 1. Cloth sims
+        let rva_of = |addr: usize| -> usize {
+            if base != 0 && addr >= base { addr - base } else { addr }
+        };
+        for k in 0..MAX_CLOTH_SIMS_PER_SLOT {
+            let sim = CLOTH_SIM_PTRS[slot][k].load(Ordering::Acquire);
+            if !valid_ptr(sim) {
+                continue;
+            }
+            let hits = CLOTH_SIM_STEP_HITS[slot][k].load(Ordering::Relaxed);
+            let flag10 = crate::safe_mem::try_read::<u32>(sim + 0x10).unwrap_or(0xFFFF);
+            let m_cnt = crate::safe_mem::try_read::<u32>(sim + 0x104).unwrap_or(0);
+            let s148 = crate::safe_mem::try_read::<u32>(sim + 0x148).unwrap_or(0);
+            let s150 = crate::safe_mem::try_read::<usize>(sim + 0x150).unwrap_or(0);
+            let s158 = crate::safe_mem::try_read::<u32>(sim + 0x158).unwrap_or(0);
+            let s160 = crate::safe_mem::try_read::<usize>(sim + 0x160).unwrap_or(0);
+            let p22c = crate::safe_mem::try_read::<u32>(sim + 0x22C).unwrap_or(0);
+            let p23c = crate::safe_mem::try_read::<u32>(sim + 0x23C).unwrap_or(0);
+            let p24c = crate::safe_mem::try_read::<u32>(sim + 0x24C).unwrap_or(0);
+            let c28c = crate::safe_mem::try_read::<u32>(sim + 0x28C).unwrap_or(0);
+            let c29c = crate::safe_mem::try_read::<u32>(sim + 0x29C).unwrap_or(0);
+            let c2ac = crate::safe_mem::try_read::<u32>(sim + 0x2AC).unwrap_or(0);
+            let c2bc = crate::safe_mem::try_read::<u32>(sim + 0x2BC).unwrap_or(0);
+            let m0_info = crate::safe_mem::try_read::<usize>(sim + 0x108)
+                .filter(|&p| valid_ptr(p) && m_cnt > 0)
+                .and_then(|arr| crate::safe_mem::try_read::<usize>(arr).filter(|&p| valid_ptr(p)))
+                .map(|m0| {
+                    let vc = crate::safe_mem::try_read::<u32>(m0 + 0x24).unwrap_or(0);
+                    let p40 = crate::safe_mem::try_read::<usize>(m0 + 0x40).unwrap_or(0);
+                    let p48 = crate::safe_mem::try_read::<usize>(m0 + 0x48).unwrap_or(0);
+                    let mut zmin = 999.0f32;
+                    let mut zmax = -999.0f32;
+                    if valid_ptr(p40) && vc > 0 {
+                        let sample = (vc as usize).min(256);
+                        for i in 0..sample {
+                            if let Some(v) = crate::safe_mem::try_read::<[f32; 3]>(p40 + i * 16) {
+                                if v[2].is_finite() {
+                                    if v[2] < zmin { zmin = v[2]; }
+                                    if v[2] > zmax { zmax = v[2]; }
+                                }
+                            }
+                        }
+                    }
+                    (vc, p40, p48, zmin, zmax)
+                });
+            viper::log!(
+                "[PHYSICS DUMP] cloth[{k}] sim={sim:#x} hits={hits} flag={flag10} meshes={m_cnt} sim_pos=({s148},{s150:#x}) sim_pred=({s158},{s160:#x}) pins=({p22c},{p23c},{p24c}) cols=({c28c},{c29c},{c2ac},{c2bc})"
+            );
+            if let Some((vc, p40, p48, zmin, zmax)) = m0_info {
+                viper::log!(
+                    "[PHYSICS DUMP]   mesh[0]: vc={vc} p40={p40:#x} (eq_s150={}) p48={p48:#x} (eq_s160={}) z=[{zmin:.3}..{zmax:.3}]",
+                    p40 == s150,
+                    p48 == s160,
+                );
+            }
+            for &(label, cnt_off, arr_off) in &[
+                ("p22c", 0x22Cusize, 0x230usize),
+                ("p23c", 0x23Cusize, 0x240usize),
+                ("p24c", 0x24Cusize, 0x250usize),
+            ] {
+                let n = crate::safe_mem::try_read::<u32>(sim + cnt_off).unwrap_or(0).min(4) as usize;
+                if let Some(arr) = crate::safe_mem::try_read::<usize>(sim + arr_off).filter(|&p| valid_ptr(p)) {
+                    for i in 0..n {
+                        if let Some(c) = crate::safe_mem::try_read::<usize>(arr + i * 8).filter(|&p| valid_ptr(p)) {
+                            let vt = crate::safe_mem::try_read::<usize>(c).unwrap_or(0);
+                            let f48 = if valid_ptr(vt) { crate::safe_mem::try_read::<usize>(vt + 0x48).unwrap_or(0) } else { 0 };
+                            let f68 = if valid_ptr(vt) { crate::safe_mem::try_read::<usize>(vt + 0x68).unwrap_or(0) } else { 0 };
+                            viper::log!(
+                                "[PHYSICS DUMP]   {label}[{i}]: c={c:#x} vt+48={:#x} vt+68={:#x}",
+                                rva_of(f48),
+                                rva_of(f68),
+                            );
+                        }
+                    }
+                }
+            }
+            let nc = c2bc.min(4) as usize;
+            if let Some(arr) = crate::safe_mem::try_read::<usize>(sim + 0x2C0).filter(|&p| valid_ptr(p)) {
+                for i in 0..nc {
+                    if let Some(c) = crate::safe_mem::try_read::<usize>(arr + i * 8).filter(|&p| valid_ptr(p)) {
+                        let vt = crate::safe_mem::try_read::<usize>(c).unwrap_or(0);
+                        let f38 = if valid_ptr(vt) { crate::safe_mem::try_read::<usize>(vt + 0x38).unwrap_or(0) } else { 0 };
+                        let n1c = crate::safe_mem::try_read::<i32>(c + 0x1C).unwrap_or(-1);
+                        let n0c = crate::safe_mem::try_read::<i32>(c + 0x0C).unwrap_or(-1);
+                        let sh = crate::safe_mem::try_read::<usize>(c + 0x10)
+                            .filter(|&p| valid_ptr(p))
+                            .and_then(|p| crate::safe_mem::try_read::<[f32; 4]>(p))
+                            .unwrap_or([0.0; 4]);
+                        viper::log!(
+                            "[PHYSICS DUMP]   c2bc[{i}]: c={c:#x} vt+38={:#x} n1c={n1c} n0c={n0c} sh0=[{:.3},{:.3},{:.3},{:.3}]",
+                            rva_of(f38),
+                            sh[0], sh[1], sh[2], sh[3],
+                        );
+                    }
+                }
+            }
+        }
+
+        // 2. Hair hit + ColSet + GroomDispatch
+        let (hh_calls, hh_matched, hh_swaps) = crate::hair_hit::stats();
+        let hh_r8 = crate::hair_hit::last_r8();
+        viper::log!(
+            "[PHYSICS DUMP] hair_hit: calls={hh_calls} matched={hh_matched} swaps={hh_swaps} r8=[{:.3},{:.3},{:.3}]",
+            hh_r8[0], hh_r8[1], hh_r8[2],
+        );
+        let cs = LAST_COL_SET_PTR[slot].load(Ordering::Acquire);
+        if valid_ptr(cs) {
+            if let Some(comp) = crate::safe_mem::try_read::<usize>(cs + 0x08).filter(|&p| valid_ptr(p)) {
+                let nc = crate::safe_mem::try_read::<u16>(comp + 0x9A).unwrap_or(0) as usize;
+                let mats = crate::safe_mem::try_read::<usize>(comp + 0x78).unwrap_or(0);
+                let barr = crate::safe_mem::try_read::<usize>(comp + 0x70).unwrap_or(0);
+                viper::log!(
+                    "[PHYSICS DUMP] col_set={cs:#x} comp={comp:#x} num_children={nc} mats={mats:#x} barr={barr:#x}"
+                );
+                if valid_ptr(mats) && valid_ptr(barr) {
+                    for ci in 0..nc.min(6) {
+                        let p = crate::safe_mem::try_read::<[f32; 3]>(mats + ci * 0x40 + 0x30)
+                            .unwrap_or([0.0; 3]);
+                        let b = crate::safe_mem::try_read::<usize>(barr + ci * 8).unwrap_or(0);
+                        let kind = if valid_ptr(b) { crate::safe_mem::try_read::<u8>(b + 0x10).unwrap_or(0) } else { 0 };
+                        let (r1, r2, len) = if valid_ptr(b) && kind == 2 {
+                            (
+                                crate::safe_mem::try_read::<f32>(b + 0x70).unwrap_or(0.0),
+                                crate::safe_mem::try_read::<f32>(b + 0x74).unwrap_or(0.0),
+                                crate::safe_mem::try_read::<f32>(b + 0x78).unwrap_or(0.0),
+                            )
+                        } else if valid_ptr(b) && kind == 1 {
+                            (
+                                crate::safe_mem::try_read::<f32>(b + 0x2C).unwrap_or(0.0),
+                                crate::safe_mem::try_read::<f32>(b + 0x14).unwrap_or(0.0),
+                                0.0,
+                            )
+                        } else {
+                            (0.0, 0.0, 0.0)
+                        };
+                        viper::log!(
+                            "[PHYSICS DUMP]   child[{ci}]: kind={kind} pos=[{:.3},{:.3},{:.3}] r=({r1:.3},{r2:.3}) len={len:.3}",
+                            p[0], p[1], p[2],
+                        );
+                    }
+                }
+            }
+        }
+        let gd_hits = GROOM_DISPATCH_HITS[slot].load(Ordering::Relaxed);
+        let gd_f30 = GROOM_DISPATCH_FLAGS30[slot].load(Ordering::Relaxed);
+        let gd_f38 = GROOM_DISPATCH_FLAG38[slot].load(Ordering::Relaxed);
+        let gd_cnt = GROOM_DISPATCH_COL_CNT[slot].load(Ordering::Relaxed);
+        let gd_pos = [
+            f32::from_bits(GROOM_DISPATCH_MAT_POS[slot][0].load(Ordering::Relaxed)),
+            f32::from_bits(GROOM_DISPATCH_MAT_POS[slot][1].load(Ordering::Relaxed)),
+            f32::from_bits(GROOM_DISPATCH_MAT_POS[slot][2].load(Ordering::Relaxed)),
+        ];
+        viper::log!(
+            "[PHYSICS DUMP] GroomDispatch: hits={gd_hits} flags30={gd_f30:#x} flag38={gd_f38} col_cnt={gd_cnt} mat_pos=[{:.3},{:.3},{:.3}]",
+            gd_pos[0], gd_pos[1], gd_pos[2],
+        );
+        for i in 0..(gd_cnt as usize).min(4) {
+            let s = [
+                f32::from_bits(GROOM_DISPATCH_SPHERES[slot][i][0].load(Ordering::Relaxed)),
+                f32::from_bits(GROOM_DISPATCH_SPHERES[slot][i][1].load(Ordering::Relaxed)),
+                f32::from_bits(GROOM_DISPATCH_SPHERES[slot][i][2].load(Ordering::Relaxed)),
+                f32::from_bits(GROOM_DISPATCH_SPHERES[slot][i][3].load(Ordering::Relaxed)),
+            ];
+            viper::log!(
+                "[PHYSICS DUMP]   gd_sphere[{i}]: [{:.3},{:.3},{:.3}] r={:.3}",
+                s[0], s[1], s[2], s[3],
+            );
+        }
+        let mut g_printed = 0usize;
+        for entry in &ACTIVE_GROOMS[slot] {
+            let g = entry.load(Ordering::Acquire);
+            if valid_ptr(g) && g_printed < 4 {
+                let ab = crate::safe_mem::try_read::<u8>(g + 0xAB).unwrap_or(0xFF);
+                let g200 = crate::safe_mem::try_read::<f32>(g + 0x200).unwrap_or(0.0);
+                viper::log!(
+                    "[PHYSICS DUMP]   groom[{g_printed}]={g:#x} +0xAB={ab} +0x200={g200:.3}"
+                );
+                g_printed += 1;
+            }
+        }
+        viper::log!("[PHYSICS DUMP] === END ===");
     }
 
     #[allow(dead_code)]
@@ -5666,6 +6128,14 @@ mod runtime {
                 &ORIG_SECMO_PUBLISH_RENDER_WEIGHTS,
             )
         };
+        let m_gd = unsafe {
+            crate::wardrobe_native::detour_or_chain_rva(
+                RVA_GROOM_DISPATCH,
+                PROLOGUE_GROOM_DISPATCH,
+                hook_groom_dispatch as *const () as usize,
+                &ORIG_GROOM_DISPATCH,
+            )
+        };
         let m_pjob = unsafe {
             crate::wardrobe_native::detour_or_chain_rva(
                 RVA_POSE_JOB,
@@ -5683,8 +6153,8 @@ mod runtime {
             )
         };
         viper::log!(
-            "height: hooks ready (ApplyScale={:?}, SetMatrix={:?}, PoseUpdate={:?}, SkelUpdate={:?}, SmhBBox={:?}, SmhSim={:?}, ClothMgr={:?}, ClothSim={:?}, ColSet={:?}, ClothRenderW={:?}, PoseJob={:?}, CopyJob={:?})",
-            m_apply, m_mat, m_pose, m_upd, m_smh, m_sim, m_cmgr, m_csim, m_colset, m_pub, m_pjob, m_cjob
+            "height: hooks ready (ApplyScale={:?}, SetMatrix={:?}, PoseUpdate={:?}, SkelUpdate={:?}, SmhBBox={:?}, SmhSim={:?}, ClothMgr={:?}, ClothSim={:?}, ColSet={:?}, ClothRenderW={:?}, GroomDispatch={:?}, PoseJob={:?}, CopyJob={:?})",
+            m_apply, m_mat, m_pose, m_upd, m_smh, m_sim, m_cmgr, m_csim, m_colset, m_pub, m_gd, m_pjob, m_cjob
         );
     }
 
@@ -5696,15 +6166,16 @@ mod runtime {
         SLOT_GROUND_Z_BITS[0].store(0, Ordering::Release);
         SLOT_GROUND_Z_BITS[1].store(0, Ordering::Release);
         for s in 0..2 {
-            for p in &CLOTH_SIM_PTRS[s] {
-                p.store(0, Ordering::Release);
+            for k in 0..MAX_CLOTH_SIMS_PER_SLOT {
+                CLOTH_SIM_PTRS[s][k].store(0, Ordering::Release);
+                CLOTH_SIM_STEP_HITS[s][k].store(0, Ordering::Release);
+                CLOTH_XPBD_LOGGED_KEY[s][k].store(0, Ordering::Release);
             }
             CLOTH_SIM_NEXT[s].store(0, Ordering::Release);
+            COL_SET_LOGGED_KEY[s].store(0, Ordering::Release);
+            LAST_COL_SET_PTR[s].store(0, Ordering::Release);
+            GROOM_DISPATCH_HITS[s].store(0, Ordering::Release);
         }
-        CLOTH_XPBD_LOGGED_KEY[0].store(0, Ordering::Release);
-        CLOTH_XPBD_LOGGED_KEY[1].store(0, Ordering::Release);
-        COL_SET_LOGGED_KEY[0].store(0, Ordering::Release);
-        COL_SET_LOGGED_KEY[1].store(0, Ordering::Release);
         for s in 0..2 {
             for k in 0..MAX_SECMO_SLOTS {
                 let secmo = SECMO_SAVED_PTR[s][k].swap(0, Ordering::AcqRel);
@@ -6290,6 +6761,14 @@ mod runtime {
     pub fn invalidate_slot_outfit_caches(_slot: usize) {}
 
     pub fn invalidate_for_ped(_ped_addr: usize) {}
+
+    pub fn dump_physics_diagnostics(_slot: usize, _ped_addr: usize) {}
+}
+
+/// Dumps live `phClothSim`, `ColSet`, `hair_hit`, `smhGroomInstance`, and `GroomDispatch` state
+/// for `slot` to `viper_appearance_menu.log` (1-click `Physics Diagnostics` debug action).
+pub fn dump_physics_diagnostics(slot: usize, ped_addr: usize) {
+    runtime::dump_physics_diagnostics(slot, ped_addr);
 }
 
 /// Immediately invalidates cached `crFrame`, `smhGroomInstance`, and `secmo` pointers for `slot`
