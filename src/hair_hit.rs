@@ -136,22 +136,44 @@ pub fn is_head_capsule(rp: f32, rn: f32, length: f32) -> bool {
         || (rp == 0.095 && rn == 0.0775 && length == 0.080)
 }
 
-/// Pure transformation of one copied `0x90`-byte collision bound (`kind == 1` sphere or
-/// `kind == 2` capsule) by `body_scale` (`0.50..=2.00`) and `head_scale` (`0.25..=3.00`).
+/// Computes the exact residual multiplier to apply to `src_bound` given GTA VI's incoming
+/// `r8` (`scale_vec = [sx, sy, sz]`) passed to `0x04EE_4640` / `0x04EE_49C0`.
 ///
-/// Key `< 1.0` & head-scale rules:
-/// - Head capsules scale by `(body_scale * head_scale).clamp(0.25, 3.00)`.
-/// - When the effective scale is `< 1.0` (shrunken character), axial length `+0x78` is scaled on
-///   **ALL capsules** (body + head) so unscaled 1.0x shoulder/clavicle/spine capsule lengths do
-///   not protrude past shrunken shoulders and float long hair in mid-air!
-/// - When effective scale is `> 1.0`, axial length `+0x78` is scaled on head capsules only when
-///   wearing a hat/helmet (`headwear_slot != 0`).
-pub fn scale_bound_in_place(
+/// Inside `BoundScaleLoop` (`0x144EE33C0`), RAGE9 ALREADY multiplies `r8` by `[ped->mat + 0x1C/+0x2C] + 1.0`
+/// (`effective_scale`) for bones that take the main path (`0x144EE36D6..0x144EE3901`), while bones
+/// taking the early skip (`0x144EE369B`) pass `r8 = [1.0, 1.0, 1.0]`. Dividing `target_scale` by
+/// `r8`'s live radial scale guarantees `r8 * residual == target_scale` — NEVER double-shrinking
+/// `< 1.0x` capsules (e.g. `0.706 * 0.706 = 0.498x`) or double-bloating `> 1.0x` capsules, while
+/// still applying full `target_scale` on `r8 == 1.0` bones and full `head_scale` on `SKEL_Head`!
+#[inline]
+pub fn compute_residual_bound_scale(target_scale: f32, r8_scale: [f32; 3]) -> f32 {
+    if !target_scale.is_finite() || !(0.25..=3.00).contains(&target_scale) {
+        return 1.0;
+    }
+    let rx = if r8_scale[0].is_finite() && (0.25..=3.00).contains(&r8_scale[0]) {
+        r8_scale[0]
+    } else {
+        1.0
+    };
+    let rz = if r8_scale[2].is_finite() && (0.25..=3.00).contains(&r8_scale[2]) {
+        r8_scale[2]
+    } else {
+        rx
+    };
+    let r8_eff = rx.max(rz);
+    (target_scale / r8_eff).clamp(0.25, 3.00)
+}
+
+/// Pure transformation of one copied `0x90`-byte collision bound (`kind == 1` sphere or
+/// `kind == 2` capsule) by `body_scale` (`0.50..=2.00`) and `head_scale` (`0.25..=3.00`),
+/// accounting for RAGE9's incoming `r8_scale` vector so capsules are never double-scaled.
+pub fn scale_bound_in_place_with_r8(
     buf: &mut [u8; BOUND_BYTES],
     kind: u8,
     body_scale: f32,
     head_scale: f32,
     headwear_slot: u32,
+    r8_scale: [f32; 3],
 ) -> bool {
     if !body_scale.is_finite()
         || !(MIN_EFF_SCALE..=MAX_EFF_SCALE).contains(&body_scale)
@@ -166,12 +188,13 @@ pub fn scale_bound_in_place(
         return false;
     }
     let is_head = kind == 2 && is_head_capsule(rp, rn, read_f32(buf, 0x78));
-    let scale = if is_head {
+    let target = if is_head {
         (body_scale * crate::height::clamp_head(head_scale)).clamp(0.25, 3.00)
     } else {
         body_scale
     };
-    if (scale - 1.0).abs() < 0.005 {
+    let scale = compute_residual_bound_scale(target, r8_scale);
+    if (scale - 1.0).abs() < 0.01 {
         return false;
     }
     let mul = |b: &mut [u8; BOUND_BYTES], off: usize| {
@@ -197,6 +220,17 @@ pub fn scale_bound_in_place(
         }
     }
     true
+}
+
+/// Pure transformation assuming `r8_scale = [1.0, 1.0, 1.0]` (direct unit-test entrypoint).
+pub fn scale_bound_in_place(
+    buf: &mut [u8; BOUND_BYTES],
+    kind: u8,
+    body_scale: f32,
+    head_scale: f32,
+    headwear_slot: u32,
+) -> bool {
+    scale_bound_in_place_with_r8(buf, kind, body_scale, head_scale, headwear_slot, [1.0, 1.0, 1.0])
 }
 
 // =================================================================================================
@@ -245,6 +279,11 @@ mod runtime {
     static CALLS: AtomicU64 = AtomicU64::new(0);
     static MATCHED: AtomicU64 = AtomicU64::new(0);
     static SWAPS: AtomicU64 = AtomicU64::new(0);
+    static LAST_R8_BITS: [AtomicU32; 3] = [
+        AtomicU32::new(1.0f32.to_bits()),
+        AtomicU32::new(1.0f32.to_bits()),
+        AtomicU32::new(1.0f32.to_bits()),
+    ];
 
     #[repr(C)]
     struct HhRegs {
@@ -371,6 +410,17 @@ mod runtime {
         let Some((body_scale, head_scale, worn)) = TARGETS[matched_idx].get(ped, handler) else {
             return;
         };
+        let r8_ptr = regs.r8 as usize;
+        let r8_scale = if r8_ptr >= 0x1_0000 {
+            crate::safe_mem::try_read::<[f32; 3]>(r8_ptr).unwrap_or([1.0, 1.0, 1.0])
+        } else {
+            [1.0, 1.0, 1.0]
+        };
+        if r8_scale[0].is_finite() && r8_scale[1].is_finite() && r8_scale[2].is_finite() {
+            LAST_R8_BITS[0].store(r8_scale[0].to_bits(), Ordering::Relaxed);
+            LAST_R8_BITS[1].store(r8_scale[1].to_bits(), Ordering::Relaxed);
+            LAST_R8_BITS[2].store(r8_scale[2].to_bits(), Ordering::Relaxed);
+        }
         let Some(wslot) = worker_slot() else {
             return;
         };
@@ -380,7 +430,7 @@ mod runtime {
         if !crate::safe_mem::try_read_bytes(cap, out) {
             return;
         }
-        if !scale_bound_in_place(out, kind, body_scale, head_scale, worn) {
+        if !scale_bound_in_place_with_r8(out, kind, body_scale, head_scale, worn, r8_scale) {
             return;
         }
         regs.rdx = out_ptr as u64;
@@ -578,6 +628,14 @@ mod runtime {
         )
     }
 
+    pub fn last_r8() -> [f32; 3] {
+        [
+            f32::from_bits(LAST_R8_BITS[0].load(Ordering::Relaxed)),
+            f32::from_bits(LAST_R8_BITS[1].load(Ordering::Relaxed)),
+            f32::from_bits(LAST_R8_BITS[2].load(Ordering::Relaxed)),
+        ]
+    }
+
     pub fn shutdown() {
         ENABLED.store(false, Ordering::Release);
         TARGETS_ACTIVE.store(false, Ordering::Release);
@@ -596,6 +654,9 @@ mod runtime {
     pub fn stats() -> (u64, u64, u64) {
         (0, 0, 0)
     }
+    pub fn last_r8() -> [f32; 3] {
+        [1.0, 1.0, 1.0]
+    }
     pub fn publish_targets(_entries: &[(usize, f32, f32)], _now_ms: u64) {}
     pub fn shutdown() {}
 }
@@ -610,6 +671,10 @@ pub fn is_active() -> bool {
 
 pub fn stats() -> (u64, u64, u64) {
     runtime::stats()
+}
+
+pub fn last_r8() -> [f32; 3] {
+    runtime::last_r8()
 }
 
 pub fn publish_targets(entries: &[(usize, f32, f32)], now_ms: u64) {
@@ -699,5 +764,28 @@ mod tests {
         assert_eq!(hw, SLOT_HATS);
         t.set_raw(0x1000_0000, 0x2000_0000, 1.00, 1.00, 0);
         assert!(t.get(0x1000_0000, 0x2000_0000).is_none());
+    }
+
+    #[test]
+    fn residual_r8_prevents_double_scaling_while_preserving_head_scale() {
+        // When RAGE9's `BoundScaleLoop` ALREADY passes `r8 = [0.706, 0.706, 0.706]`, residual
+        // scale for body capsules is `1.0` -> skip swap (no `0.706 * 0.706 = 0.498x` double shrink!).
+        let mut body = make_capsule(0.120, 0.110, 0.250);
+        assert!(!scale_bound_in_place_with_r8(&mut body, 2, 0.706, 1.00, 0, [0.706, 0.706, 0.706]));
+
+        // Same `r8 = 0.706` with `head_scale = 1.50x` on `SKEL_Head` -> residual = `1.50`!
+        let mut head = make_capsule(0.095, 0.0775, 0.080);
+        assert!(scale_bound_in_place_with_r8(&mut head, 2, 0.706, 1.50, 0, [0.706, 0.706, 0.706]));
+        assert!((read_f32(&head, 0x70) - 0.095 * 1.50).abs() < 1e-4);
+
+        // When RAGE9 takes the `r8 = [1.0, 1.0, 1.0]` skip path (`0x144EE369B`), full `0.706` applies!
+        let mut skipped = make_capsule(0.120, 0.110, 0.250);
+        assert!(scale_bound_in_place_with_r8(&mut skipped, 2, 0.706, 1.00, 0, [1.0, 1.0, 1.0]));
+        assert!((read_f32(&skipped, 0x70) - 0.120 * 0.706).abs() < 1e-4);
+        assert!((read_f32(&skipped, 0x78) - 0.250 * 0.706).abs() < 1e-4);
+
+        // Tall `1.178` with `r8 = [1.178, 1.178, 1.178]` -> skip swap (no `1.388x` double bloat!).
+        let mut tall = make_capsule(0.120, 0.110, 0.250);
+        assert!(!scale_bound_in_place_with_r8(&mut tall, 2, 1.178, 1.00, 0, [1.178, 1.178, 1.178]));
     }
 }

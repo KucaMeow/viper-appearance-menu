@@ -7177,7 +7177,7 @@ impl Wardrobe {
         }
         if self.hair_targets_armed && !self.hair_hit_telemetry_logged {
             let (calls, matched, swaps) = hair_hit::stats();
-            if swaps > 0 || now_ms.saturating_sub(self.hair_hit_armed_at_ms) >= 3_000 {
+            if matched > 0 || swaps > 0 || now_ms.saturating_sub(self.hair_hit_armed_at_ms) >= 3_000 {
                 self.hair_hit_telemetry_logged = true;
                 let (eff_b, eff_h) = match player_slot {
                     Some(0) => {
@@ -7190,8 +7190,12 @@ impl Wardrobe {
                     }
                     _ => (1.0, 1.0),
                 };
+                let r8 = hair_hit::last_r8();
                 viper::log!(
-                    "hair_hit: telemetry (eff_scale={eff_b:.3}, head={eff_h:.2}x, calls={calls}, matched={matched}, swaps={swaps})"
+                    "hair_hit: telemetry (eff_scale={eff_b:.3}, head={eff_h:.2}x, r8=[{:.3},{:.3},{:.3}], calls={calls}, matched={matched}, swaps={swaps})",
+                    r8[0],
+                    r8[1],
+                    r8[2],
                 );
             }
         }
