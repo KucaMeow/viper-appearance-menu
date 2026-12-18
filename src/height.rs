@@ -1314,6 +1314,127 @@ pub fn scale_secmo_cloth_collider_84(
     }
 }
 
+/// Scales the `.xyz` coordinates of `count` tightly-packed `stride`-byte records (`stride >= 16`,
+/// position `[x, y, z]` at byte offset `0..12`), strictly preserving `.w` (`+0x0C`, e.g. `inv_mass`
+/// or `pin_radius^2`) and any trailing fields (normals at `+0x10..+0x3F`, quaternions at `+0x10..+0x1F`).
+///
+/// Used by our canonical coordinate-space `phClothSim::Step` (`0x04F6_AD10`) wrapper to run GTA VI's
+/// unmodified AVX2 XPBD cloth solver in exact `1.00x` garment space (`p' = p / s` pre-solve,
+/// `p = p' * s` post-solve) so edge rest lengths, bend springs, pin radii, and body colliders all
+/// match `0.50x..=2.00x` resized characters with 100% REAL live cloth physics!
+pub fn scale_strided_xyz(bytes: &mut [u8], stride: usize, count: usize, factor: f32) -> usize {
+    if !factor.is_finite() || factor <= 0.0 || stride < 16 || count == 0 {
+        return 0;
+    }
+    let max_n = count.min(bytes.len() / stride);
+    let mut scaled = 0usize;
+    for i in 0..max_n {
+        let base = i * stride;
+        let x = f32::from_le_bytes([bytes[base], bytes[base + 1], bytes[base + 2], bytes[base + 3]]);
+        let y = f32::from_le_bytes([
+            bytes[base + 4],
+            bytes[base + 5],
+            bytes[base + 6],
+            bytes[base + 7],
+        ]);
+        let z = f32::from_le_bytes([
+            bytes[base + 8],
+            bytes[base + 9],
+            bytes[base + 10],
+            bytes[base + 11],
+        ]);
+        if x.is_finite() && y.is_finite() && z.is_finite() {
+            bytes[base..base + 4].copy_from_slice(&(x * factor).to_le_bytes());
+            bytes[base + 4..base + 8].copy_from_slice(&(y * factor).to_le_bytes());
+            bytes[base + 8..base + 12].copy_from_slice(&(z * factor).to_le_bytes());
+            scaled += 1;
+        }
+    }
+    scaled
+}
+
+/// Computes the exact missing `phInst`-local `[dx, dy, dz]` collider shift for `ColSet::Update`
+/// (`0x0007_5A70`).
+///
+/// `ColSet::Update` (`0x140075A70` -> `0x144DB6A30`) places all 33 hair/body collision capsules
+/// using bone positions from `crPose`/`crFrame` multiplied by `effective_scale`. For `< 0.90x`
+/// shrunken characters, `FrameShiftTracker` intentionally leaves `crFrame` unshifted (`0.000 m`)
+/// to prevent persistent `crFrame` upward drift — which otherwise leaves every hair shoulder/chest
+/// capsule floating `+|dz_local * eff|` (`+12..20 cm`) above the character's shoulders (directly
+/// at chin/cheek height!).
+///
+/// Subtracting `crframe_applied_z` guarantees ZERO double-shift on `> 1.00x` tall lifts (where
+/// `crFrame` already carries the positive lift) while dropping `< 0.90x` hair colliders down onto
+/// the exact scaled shoulders, chest, and head!
+#[inline]
+pub fn compute_col_set_missing_delta(
+    shift_mm: [i32; 3],
+    crframe_ground_z: f32,
+    effective_scale: f32,
+) -> [f32; 3] {
+    if !effective_scale.is_finite() || !(0.25..=2.50).contains(&effective_scale) {
+        return [0.0; 3];
+    }
+    let crframe_applied_z = if crframe_ground_z.is_finite() && (0.002..=0.50).contains(&crframe_ground_z) {
+        crframe_ground_z
+    } else {
+        0.0
+    };
+    let miss_x = (shift_mm[0] as f32) * 0.001;
+    let miss_y = (shift_mm[1] as f32) * 0.001;
+    let miss_z = (shift_mm[2] as f32) * 0.001 - crframe_applied_z;
+    [
+        (miss_x * effective_scale).clamp(-1.5, 1.5),
+        (miss_y * effective_scale).clamp(-1.5, 1.5),
+        (miss_z * effective_scale).clamp(-1.5, 1.5),
+    ]
+}
+
+/// Detects when GTA VI's `0x144EE3A19` (`vmovaps xmm0, [rsi + 0x40]`) overwrote a scaled hair/body
+/// collision bound's local centroid `[dst_bound + 0x40]` with the original UNSCALED `[src_bound + 0x40]`.
+///
+/// Idempotent: returns `Some((scaled_centroid, aabb_delta))` ONLY when `|src_c| > 1e-4`,
+/// `|bound_scale - 1.0| >= 0.005`, and `dst_c` still matches `src_c` within `2 mm` — so calling on
+/// subsequent frames after fixing returns `None` (zero exponential shrink!).
+#[inline]
+pub fn reconcile_bound_centroid(
+    src_c: [f32; 3],
+    dst_c: [f32; 3],
+    bound_scale: f32,
+) -> Option<([f32; 3], [f32; 3])> {
+    if !bound_scale.is_finite()
+        || !(0.25..=3.00).contains(&bound_scale)
+        || (bound_scale - 1.0).abs() < 0.005
+    {
+        return None;
+    }
+    if !src_c.iter().all(|v| v.is_finite()) || !dst_c.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    let src_len2 = src_c[0] * src_c[0] + src_c[1] * src_c[1] + src_c[2] * src_c[2];
+    if src_len2 < 1e-8 || src_len2 > 4.0 {
+        return None;
+    }
+    let dx = dst_c[0] - src_c[0];
+    let dy = dst_c[1] - src_c[1];
+    let dz = dst_c[2] - src_c[2];
+    let diff2 = dx * dx + dy * dy + dz * dz;
+    if diff2 > (2e-3f32 * 2e-3f32) {
+        return None;
+    }
+    let new_c = [
+        src_c[0] * bound_scale,
+        src_c[1] * bound_scale,
+        src_c[2] * bound_scale,
+    ];
+    let aabb_delta = [
+        new_c[0] - dst_c[0],
+        new_c[1] - dst_c[1],
+        new_c[2] - dst_c[2],
+    ];
+    Some((new_c, aabb_delta))
+}
+
 /// Returns `true` when a tracked protagonist is scaled (`< 1.0` OR `> 1.0`), head-scaled, or
 /// alignment-shifted away from vanilla 1.00x (and not yielding to 1.00x).
 pub fn should_use_skinned_hair_cloth(
@@ -2968,28 +3089,59 @@ mod runtime {
         0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x60,
     ];
 
-    /// Verified GTA VI 1.0.2.1 `CAnimDirectorComponentSecMo::Update(secmo)` (`0x0518_B610`):
-    /// calls `0x002C_0BA0` (`GatherClothColliders`) to populate & sort the 84-byte (`0x54`) cloth
-    /// collider array at `[secmo + 0xC8]` (count `[secmo + 0xC4]`). In default `Live Physics` mode,
-    /// we scale every ped-body collider dimension right after `orig(secmo)` returns so shirts &
-    /// dresses keep 100% REAL LIVE CLOTH PHYSICS at `< 1.00x` and `> 1.00x` with zero cone ballooning
-    /// and ZERO teardown/UAF crashes!
-    const RVA_SECMO_UPDATE: u32 = 0x0518_B610;
-    const PROLOGUE_SECMO_UPDATE: &[u8] = &[
-        0x56, 0x57, 0x48, 0x81, 0xEC, 0x28, 0x01, 0x00, 0x00, 0xC7, 0x81, 0xC4, 0x00, 0x00, 0x00,
-        0x00, 0x00, 0x00, 0x00, 0x48, 0x89, 0xCE,
+    /// Verified GTA VI 1.0.2.1 `ClothMgr::Update(cloth_inst, pose_ctx, params)` (`0x1442A5CF0`):
+    /// 19-byte PIC prologue (`push rbp; push r15..rbx; sub rsp, 0x2A8`).
+    /// Links `[pose_ctx + 0x10]` (`crSkeleton*`) -> `[cloth_inst + 0x128]` (`phClothSim*`) in O(1)
+    /// so `hook_cloth_sim_step` knows which per-ped XPBD cloth simulator belongs to Jason or Lucia!
+    const RVA_CLOTH_MGR_UPDATE: u32 = 0x042A_5CF0;
+    const PROLOGUE_CLOTH_MGR_UPDATE: &[u8] = &[
+        0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC,
+        0xA8, 0x02, 0x00, 0x00,
     ];
 
-    /// Verified GTA VI 1.0.2.1 `CAnimDirectorComponentSecMo::SyncNodeFlags(ctx, node)` (`0x02BA_5D80`):
-    /// ONLY active when the user opts into the `Rigid LBS` compat fallback toggle!
-    /// NEVER mutates `[comp + 0x1F0]` (no `0x7C` bit clears -> ZERO `0x14129FFD0` / `0x1404E1940`
-    /// collider unregistration/UAF crashes at `+0x4F01D33` / `+0x4F01E0B`!). Simply blends
-    /// `[node->0x40 + 0x1F4 / +0x1F8 / +0x204]` to LBS (`weight=0.0, lod=3`) after `orig(ctx, node)`.
-    const RVA_SECMO_SYNC_NODE_FLAGS: u32 = 0x02BA_5D80;
-    const PROLOGUE_SECMO_SYNC_NODE_FLAGS: &[u8] = &[
-        0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x89, 0xCF, 0x48, 0x89, 0xD6, 0x48, 0x8B,
-        0x4A, 0x40,
+    /// Verified GTA VI 1.0.2.1 `phClothSim::Step(sim)` (`0x144F6AD10`):
+    /// 19-byte PIC prologue (`push rbp; push r15..rbx; sub rsp, 0x2D8`).
+    /// Runs the multi-substep XPBD cloth constraint solver (Pass 1 edge/bend rest lengths at
+    /// `0x144F73370`, Pass 2 pin/tether targets at `0x144F71490`, Pass 3 body capsule/sphere
+    /// colliders at `0x144F720A0`). Wrapping `phClothSim::Step` with canonical `1/s` pre-solve and
+    /// `* s` post-solve scaling makes EVERY garment's rest edge lengths, sleeve cuffs, hems, pin
+    /// radii, and body collider radii match `0.50x..=2.00x` with 100% REAL LIVE CLOTH PHYSICS and
+    /// ZERO shared asset mutation!
+    const RVA_CLOTH_SIM_STEP: u32 = 0x04F6_AD10;
+    const PROLOGUE_CLOTH_SIM_STEP: &[u8] = &[
+        0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC,
+        0xD8, 0x02, 0x00, 0x00,
     ];
+    /// Verified GTA VI 1.0.2.1 vtable method RVAs inside `phClothSim::Step` (`0x144F6B036..0x144F6B215`).
+    const RVA_VTABLE_PIN_LERP: usize = 0x05F2_A5E0;
+    const RVA_VTABLE_PIN_LERP2: usize = 0x05F2_9E90;
+    const RVA_VTABLE_COL_XFORM: usize = 0x05F2_A0D0;
+
+    /// Verified GTA VI 1.0.2.1 `ColSet::Update(col_set, pose_ctx, filter)` (`0x140075A70`):
+    /// 19-byte PIC prologue (`push r15..rbx; sub rsp, 0x118`).
+    /// Updates all 33 hair/body composite collision capsule transforms `[comp + 0x78]` from `crPose`.
+    /// Post-hook applies the exact missing `< 0.90x` grounding Z offset (`effective_scale * shift_z`)
+    /// so shoulder/chest hair colliders drop off chin/cheek height onto the character's real scaled
+    /// shoulders, and reconciles unscaled `[dst_bound + 0x40]` centroids overwritten at `0x144EE3A19`!
+    const RVA_COL_SET_UPDATE: u32 = 0x0007_5A70;
+    const PROLOGUE_COL_SET_UPDATE: &[u8] = &[
+        0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC,
+        0x18, 0x01, 0x00, 0x00,
+    ];
+
+    /// Verified GTA VI 1.0.2.1 `SecMo::PublishClothRenderWeights(ctx, node)` (`0x142B9C1C0`) +
+    /// `SetClothRenderBlendWeight(id, sub_idx, weight)` (`0x144EA4F30`):
+    /// ONLY active when the user opts into the `Rigid LBS` compat fallback toggle!
+    /// Leaves `phClothSim` and `[comp + 0x1F0]` 100% untouched (ZERO frozen trailing shirt behind
+    /// the character AND ZERO collider teardown/UAF crashes!) and simply sets the GPU vertex-shader
+    /// render blend weight to `0.0f` (100% pure GPU-skinned LBS!) right after `orig(ctx, node)`.
+    /// Switching back to `Live Physics` immediately restores `weight = 1.0f` on the very next frame!
+    const RVA_SECMO_PUBLISH_RENDER_WEIGHTS: u32 = 0x02B9_C1C0;
+    const PROLOGUE_SECMO_PUBLISH_RENDER_WEIGHTS: &[u8] = &[
+        0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC,
+        0x58,
+    ];
+    const RVA_SET_CLOTH_RENDER_WEIGHT: usize = 0x04EA_4F30;
     #[allow(dead_code)]
     const RVA_ANIM_DIR_UPDATE_MOTION: u32 = 0x04EE_CDC0;
     #[allow(dead_code)]
@@ -3013,12 +3165,18 @@ mod runtime {
     ];
 
     static ORIG_SMH_BUILD_SIM_DISPATCH: AtomicUsize = AtomicUsize::new(0);
-    static ORIG_SECMO_UPDATE: AtomicUsize = AtomicUsize::new(0);
-    static ORIG_SECMO_SYNC_NODE_FLAGS: AtomicUsize = AtomicUsize::new(0);
+    static ORIG_CLOTH_MGR_UPDATE: AtomicUsize = AtomicUsize::new(0);
+    static ORIG_CLOTH_SIM_STEP: AtomicUsize = AtomicUsize::new(0);
+    static ORIG_COL_SET_UPDATE: AtomicUsize = AtomicUsize::new(0);
+    static ORIG_SECMO_PUBLISH_RENDER_WEIGHTS: AtomicUsize = AtomicUsize::new(0);
     #[allow(dead_code)]
     static ORIG_ANIM_DIR_UPDATE_MOTION: AtomicUsize = AtomicUsize::new(0);
     static ORIG_POSE_JOB: AtomicUsize = AtomicUsize::new(0);
     static ORIG_COPY_JOB: AtomicUsize = AtomicUsize::new(0);
+    /// Per-protagonist lock-free `phClothSim*` pointer registered by `hook_cloth_mgr_update`.
+    static CLOTH_SIM_PTR: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
+    static CLOTH_XPBD_LOGGED_KEY: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
+    static COL_SET_LOGGED_KEY: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
     const MAX_SECMO_SLOTS: usize = 6;
     static SECMO_PROBE_LOGGED: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
     static SECMO_LOGGED_GEN: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
@@ -3173,6 +3331,9 @@ mod runtime {
         }
         ACTIVE_GROOMS_NEXT[slot].store(0, Ordering::Release);
         GROOM_NEEDS_RESET[slot].store(true, Ordering::Release);
+        CLOTH_SIM_PTR[slot].store(0, Ordering::Release);
+        CLOTH_XPBD_LOGGED_KEY[slot].store(0, Ordering::Release);
+        COL_SET_LOGGED_KEY[slot].store(0, Ordering::Release);
         for k in 0..MAX_SECMO_SLOTS {
             SECMO_SAVED_PTR[slot][k].store(0, Ordering::Release);
         }
@@ -4445,123 +4606,573 @@ mod runtime {
             .then_some((comp, slot, mult_x100))
     }
 
-    /// Post-hook on `CAnimDirectorComponentSecMo::Update(secmo)` (`0x0518_B610`):
-    /// lets GTA VI gather & sort ALL 84-byte (`0x54`) cloth colliders into `[secmo + 0xC8]`
-    /// (count `[secmo + 0xC4]`), then in default `Live Physics` mode (`CLOTH_RIGID_LBS == false`)
-    /// scales every ped-body collider's dimensions by the tracked protagonist's `desired` height!
-    /// Keeps shirt & dress cloth simulation 100% LIVE at `< 1.00x` & `> 1.00x` with zero A-line
-    /// cone ballooning and ZERO collider teardown/UAF crashes!
-    unsafe extern "win64" fn hook_secmo_update(secmo: usize) {
-        let orig = ORIG_SECMO_UPDATE.load(Ordering::Acquire);
+    /// Safely scales the `.xyz` coordinates (`+0x00..+0x0C`) of `count` strided records at `ptr`
+    /// after VEH-probing the first and last record endpoints. Never touches `.w` (`+0x0C`) or
+    /// trailing fields (normals/quaternions)!
+    #[inline]
+    unsafe fn scale_raw_strided_xyz(ptr: usize, stride: usize, count: usize, factor: f32) -> usize {
+        if !valid_ptr(ptr)
+            || (ptr & 3) != 0
+            || stride < 16
+            || (stride & 0xF) != 0
+            || count == 0
+            || count > 32_768
+            || !factor.is_finite()
+            || factor <= 0.0
+        {
+            return 0;
+        }
+        let Some(last_off) = (count - 1).checked_mul(stride) else {
+            return 0;
+        };
+        let Some(last_ptr) = ptr.checked_add(last_off) else {
+            return 0;
+        };
+        if crate::safe_mem::try_read::<[f32; 3]>(ptr).is_none()
+            || crate::safe_mem::try_read::<[f32; 3]>(last_ptr).is_none()
+        {
+            return 0;
+        }
+        let bytes = core::slice::from_raw_parts_mut(ptr as *mut u8, count * stride);
+        scale_strided_xyz(bytes, stride, count, factor)
+    }
+
+    #[inline]
+    fn push_unique_buf(seen: &mut [usize; 96], seen_len: &mut usize, ptr: usize) -> bool {
+        if !valid_ptr(ptr) || *seen_len >= seen.len() {
+            return false;
+        }
+        for &p in &seen[..*seen_len] {
+            if p == ptr {
+                return false;
+            }
+        }
+        seen[*seen_len] = ptr;
+        *seen_len += 1;
+        true
+    }
+
+    /// Transforms every `phClothSim` particle buffer, pin/tether target buffer, and body collider
+    /// position buffer by `factor` (`1 / s` pre-solve, `s` post-solve). Returns `(meshes, verts,
+    /// pin_bufs, col_bufs)`.
+    unsafe fn transform_cloth_sim_space(
+        sim: usize,
+        base: usize,
+        factor: f32,
+    ) -> (usize, usize, usize, usize) {
+        let mut seen = [0usize; 96];
+        let mut seen_len = 0usize;
+        let mut n_meshes = 0usize;
+        let mut n_verts = 0usize;
+        let mut n_pins = 0usize;
+        let mut n_cols = 0usize;
+
+        // 1. Per-mesh particle buffers (`[sim + 0x104]` count, `[sim + 0x108]` array):
+        //    `[mesh + 0x24]` = vert_count, `+0x40` = pos, `+0x48` = pred_pos, `+0x50` = vel, `+0x58` = force.
+        let mesh_cnt = crate::safe_mem::try_read::<u32>(sim + 0x104).unwrap_or(0) as usize;
+        if mesh_cnt > 0 && mesh_cnt <= 64 {
+            if let Some(meshes) =
+                crate::safe_mem::try_read::<usize>(sim + 0x108).filter(|&p| valid_ptr(p))
+            {
+                for i in 0..mesh_cnt {
+                    let Some(mesh) = crate::safe_mem::try_read::<usize>(meshes + i * 8)
+                        .filter(|&p| valid_ptr(p))
+                    else {
+                        continue;
+                    };
+                    let vc = crate::safe_mem::try_read::<u32>(mesh + 0x24).unwrap_or(0) as usize;
+                    if vc == 0 || vc > 32_768 {
+                        continue;
+                    }
+                    n_meshes += 1;
+                    let mut counted_mesh_verts = false;
+                    for &off in &[0x40usize, 0x48, 0x50, 0x58] {
+                        if let Some(buf) =
+                            crate::safe_mem::try_read::<usize>(mesh + off).filter(|&p| valid_ptr(p))
+                        {
+                            if push_unique_buf(&mut seen, &mut seen_len, buf) {
+                                let s = scale_raw_strided_xyz(buf, 16, vc, factor);
+                                if !counted_mesh_verts && s > 0 {
+                                    n_verts += s;
+                                    counted_mesh_verts = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Pin / tether target vertex buffers (`[sim + 0x22C]/[+0x230]` AND `[sim + 0x23C]/[+0x240]`):
+        //    deduplicated via `seen` so shared constraints are never double-scaled!
+        let vt_pin1 = base + RVA_VTABLE_PIN_LERP;
+        let vt_pin2 = base + RVA_VTABLE_PIN_LERP2;
+        for &(cnt_off, arr_off) in &[(0x22Cusize, 0x230usize), (0x23Cusize, 0x240usize)] {
+            let cnt = crate::safe_mem::try_read::<u32>(sim + cnt_off).unwrap_or(0) as usize;
+            if cnt == 0 || cnt > 64 {
+                continue;
+            }
+            let Some(arr) =
+                crate::safe_mem::try_read::<usize>(sim + arr_off).filter(|&p| valid_ptr(p))
+            else {
+                continue;
+            };
+            for i in 0..cnt {
+                let Some(c) =
+                    crate::safe_mem::try_read::<usize>(arr + i * 8).filter(|&p| valid_ptr(p))
+                else {
+                    continue;
+                };
+                let Some(vtbl) = crate::safe_mem::try_read::<usize>(c).filter(|&p| valid_ptr(p))
+                else {
+                    continue;
+                };
+                let Some(fn48) = crate::safe_mem::try_read::<usize>(vtbl + 0x48) else {
+                    continue;
+                };
+                if fn48 == vt_pin1 {
+                    let Some(meta) =
+                        crate::safe_mem::try_read::<usize>(c + 0x68).filter(|&p| valid_ptr(p))
+                    else {
+                        continue;
+                    };
+                    let n = crate::safe_mem::try_read::<u32>(meta + 0x14).unwrap_or(0) as usize;
+                    if n == 0 || n > 32_768 {
+                        continue;
+                    }
+                    for &boff in &[0x28usize, 0x38, 0x48] {
+                        if let Some(buf) =
+                            crate::safe_mem::try_read::<usize>(c + boff).filter(|&p| valid_ptr(p))
+                        {
+                            if push_unique_buf(&mut seen, &mut seen_len, buf)
+                                && scale_raw_strided_xyz(buf, 64, n, factor) > 0
+                            {
+                                n_pins += 1;
+                            }
+                        }
+                    }
+                } else if fn48 == vt_pin2 {
+                    let n = crate::safe_mem::try_read::<u16>(c + 0x10).unwrap_or(0) as usize;
+                    if n == 0 || n > 32_768 {
+                        continue;
+                    }
+                    for &boff in &[0x30usize, 0x40, 0x50] {
+                        if let Some(buf) =
+                            crate::safe_mem::try_read::<usize>(c + boff).filter(|&p| valid_ptr(p))
+                        {
+                            if push_unique_buf(&mut seen, &mut seen_len, buf)
+                                && scale_raw_strided_xyz(buf, 16, n, factor) > 0
+                            {
+                                n_pins += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Body collider transform arrays (`[sim + 0x2BC]` count, `[sim + 0x2C0]` array):
+        //    stride 32 bytes (`+0x00` = pos `f32x4`, `+0x10` = quat `f32x4` untouched).
+        let vt_col = base + RVA_VTABLE_COL_XFORM;
+        let col_cnt = crate::safe_mem::try_read::<u32>(sim + 0x2BC).unwrap_or(0) as usize;
+        if col_cnt > 0 && col_cnt <= 32 {
+            if let Some(cols) =
+                crate::safe_mem::try_read::<usize>(sim + 0x2C0).filter(|&p| valid_ptr(p))
+            {
+                for i in 0..col_cnt {
+                    let Some(col) =
+                        crate::safe_mem::try_read::<usize>(cols + i * 8).filter(|&p| valid_ptr(p))
+                    else {
+                        continue;
+                    };
+                    let Some(vtbl) =
+                        crate::safe_mem::try_read::<usize>(col).filter(|&p| valid_ptr(p))
+                    else {
+                        continue;
+                    };
+                    if crate::safe_mem::try_read::<usize>(vtbl + 0x38) != Some(vt_col) {
+                        continue;
+                    }
+                    let n = crate::safe_mem::try_read::<i32>(col + 0x1C).unwrap_or(0);
+                    if n <= 0 || n > 512 {
+                        continue;
+                    }
+                    for &boff in &[0x20usize, 0x30, 0x40] {
+                        if let Some(buf) =
+                            crate::safe_mem::try_read::<usize>(col + boff).filter(|&p| valid_ptr(p))
+                        {
+                            if push_unique_buf(&mut seen, &mut seen_len, buf)
+                                && scale_raw_strided_xyz(buf, 32, n as usize, factor) > 0
+                            {
+                                n_cols += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        (n_meshes, n_verts, n_pins, n_cols)
+    }
+
+    /// Chained post-hook on `ClothMgr::Update(cloth_inst, pose_ctx, params)` (`0x042A_5CF0`):
+    /// maps `[pose_ctx + 0x10]` (`crSkeleton*`) -> `[cloth_inst + 0x128]` (`phClothSim*`) into our
+    /// lock-free `CLOTH_SIM_PTR[slot]` so `hook_cloth_sim_step` matches Lucia/Jason in O(1)!
+    unsafe extern "win64" fn hook_cloth_mgr_update(
+        cloth_inst: usize,
+        pose_ctx: usize,
+        params: usize,
+    ) {
+        if HOOK_ENABLED.load(Ordering::Relaxed)
+            && TRACKED_NON_EMPTY.load(Ordering::Relaxed)
+            && valid_ptr(cloth_inst)
+            && valid_ptr(pose_ctx)
+        {
+            if let Some(skel) =
+                crate::safe_mem::try_read::<usize>(pose_ctx + 0x10).filter(|&p| valid_ptr(p))
+            {
+                if let Some((_, _, slot, _, _, _)) = match_tracked_for_skel(skel) {
+                    if let Some(sim) = crate::safe_mem::try_read::<usize>(cloth_inst + 0x128)
+                        .filter(|&p| valid_ptr(p))
+                    {
+                        CLOTH_SIM_PTR[slot].store(sim, Ordering::Release);
+                    }
+                }
+            }
+        }
+        let orig = ORIG_CLOTH_MGR_UPDATE.load(Ordering::Acquire);
+        if orig != 0 {
+            let f: unsafe extern "win64" fn(usize, usize, usize) = core::mem::transmute(orig);
+            f(cloth_inst, pose_ctx, params);
+        }
+    }
+
+    /// Canonical coordinate-space wrapper on `phClothSim::Step(sim)` (`0x04F6_AD10`):
+    /// - Fast O(1) pass-through for all NPCs, vanilla `1.00x`, yielding scenes, or `Rigid LBS` mode.
+    /// - For scaled protagonists in default `Live Physics` mode: maps `pos`, `pred_pos`, `vel`,
+    ///   `force`, `gravity`, pin targets, and body collider centers into canonical `1.00x` garment
+    ///   space (`1 / s`) BEFORE running GTA VI's unmodified AVX2 XPBD substeps, then maps everything
+    ///   back by `* s` AFTER! Every edge rest length, sleeve cuff, hem, bend spring, pin tether, and
+    ///   body collider radius matches `0.50x..=2.00x` with 100% REAL LIVE CLOTH PHYSICS!
+    unsafe extern "win64" fn hook_cloth_sim_step(sim: usize) {
+        let orig = ORIG_CLOTH_SIM_STEP.load(Ordering::Acquire);
         if orig == 0 {
             return;
         }
         let f: unsafe extern "win64" fn(usize) = core::mem::transmute(orig);
-        f(secmo);
-
         if !HOOK_ENABLED.load(Ordering::Relaxed)
             || !TRACKED_NON_EMPTY.load(Ordering::Relaxed)
             || CLOTH_RIGID_LBS.load(Ordering::Relaxed)
-            || !valid_ptr(secmo)
+            || !valid_ptr(sim)
         {
+            f(sim);
             return;
         }
-        let Some(anim_dir) = rd::<usize>(secmo + 0x08).filter(|&p| valid_ptr(p)) else {
+        let slot = if CLOTH_SIM_PTR[0].load(Ordering::Relaxed) == sim {
+            0usize
+        } else if CLOTH_SIM_PTR[1].load(Ordering::Relaxed) == sim {
+            1usize
+        } else {
+            f(sim);
             return;
         };
-        let Some(ent) = rd::<usize>(anim_dir).filter(|&p| valid_ptr(p)) else {
-            return;
-        };
-        let Some((slot, mult_x100)) = lookup_tracked_ped(ent) else {
-            return;
-        };
-        if mult_x100 == VANILLA_X100 || slot_yielding_active(slot) {
+        if slot_yielding_active(slot) {
+            f(sim);
             return;
         }
-        let count = rd::<u32>(secmo + 0xC4).unwrap_or(0) as usize;
-        if count == 0 || count > 512 {
-            return;
-        }
-        let Some(arr) = rd::<usize>(secmo + 0xC8).filter(|&p| valid_ptr(p)) else {
-            return;
-        };
-        let scale = from_x100(mult_x100);
-        let mut scaled = 0usize;
-        let mut n_sc = 0usize;
-        let mut n_tap = 0usize;
-        let mut n_box = 0usize;
-        let mut n_oth = 0usize;
-        let mut sample_before = 0.0f32;
-        let mut sample_after = 0.0f32;
-
-        for i in 0..count {
-            let entry_ptr = arr + i * SECMO_CLOTH_COL_STRIDE;
-            let mut buf = [0u8; SECMO_CLOTH_COL_STRIDE];
-            if !crate::safe_mem::try_read_bytes(entry_ptr, &mut buf) {
+        let mut mult_x100 = VANILLA_X100;
+        for i in 0..MAX_TRACKED_PEDS {
+            if TRACKED_ADDR[i].load(Ordering::Acquire) != 0
+                && TRACKED_SLOT[i].load(Ordering::Acquire) as usize == slot
+            {
+                mult_x100 = TRACKED_MULT_X100[i].load(Ordering::Acquire) as u16;
                 break;
             }
-            let (kind, b0, a0) = scale_secmo_cloth_collider_84(&mut buf, scale);
-            if kind != ClothColKind::Untouched {
-                // Only write back the 12 modified dimension bytes (`+0x00..+0x0C`) to keep the
-                // rest of the 84-byte GPU collider struct (transforms, flags, sort keys) pristine!
-                core::ptr::copy_nonoverlapping(buf.as_ptr(), entry_ptr as *mut u8, 12);
-                scaled += 1;
-                if sample_before == 0.0 && b0 > 0.0 {
-                    sample_before = b0;
-                    sample_after = a0;
-                }
-                match kind {
-                    ClothColKind::SphereOrCapsule => n_sc += 1,
-                    ClothColKind::TaperedCapsuleFp16 => n_tap += 1,
-                    ClothColKind::BoxOrEllipsoid => n_box += 1,
-                    ClothColKind::OtherFloat3 => n_oth += 1,
-                    ClothColKind::Untouched => {}
-                }
+        }
+        if mult_x100 == VANILLA_X100 {
+            f(sim);
+            return;
+        }
+        let scale = from_x100(mult_x100);
+        if !scale.is_finite() || !(MIN_SCALE..=MAX_SCALE).contains(&scale) || (scale - 1.0).abs() < 0.005 {
+            f(sim);
+            return;
+        }
+        let base = hooks::game_base();
+        if base == 0 {
+            f(sim);
+            return;
+        }
+        let inv_s = 1.0 / scale;
+
+        // Pre-solve: scale into canonical `1.00x` garment space!
+        let orig_grav = crate::safe_mem::try_read::<[f32; 4]>(sim + 0xF0);
+        if let Some(g) = orig_grav {
+            if g[0].is_finite() && g[1].is_finite() && g[2].is_finite() {
+                wr(sim + 0xF0, [g[0] * inv_s, g[1] * inv_s, g[2] * inv_s, g[3]]);
             }
         }
+        let (n_meshes, n_verts, n_pins, n_cols) = transform_cloth_sim_space(sim, base, inv_s);
 
-        let gen = CLOTH_MODE_GEN.load(Ordering::Relaxed);
-        if scaled > 0 && SECMO_LOGGED_GEN[slot].swap(gen, Ordering::AcqRel) != gen {
+        // Run unmodified native GTA VI AVX2 XPBD cloth substeps in `1.00x` canonical space!
+        f(sim);
+
+        // Post-solve: map simulated positions, velocities, forces, pins, and colliders back to `s`!
+        let _ = transform_cloth_sim_space(sim, base, scale);
+        if let Some(g) = orig_grav {
+            wr(sim + 0xF0, g);
+        }
+
+        let log_key = ((CLOTH_MODE_GEN.load(Ordering::Relaxed) & 0xFFFF) << 16) | (mult_x100 as u32);
+        if n_verts > 0 && CLOTH_XPBD_LOGGED_KEY[slot].swap(log_key, Ordering::AcqRel) != log_key {
             let who = if slot == 0 { "Jason" } else { "Lucia" };
             viper::log!(
-                "height: SecMo live cloth colliders scaled on {who} (scale={scale:.2}x, count={count}, scaled={scaled}, sc={n_sc}, tap={n_tap}, box={n_box}, oth={n_oth}, r0={sample_before:.3}->{sample_after:.3})"
+                "height: phClothSim::Step canonical XPBD scaled on {who} (scale={scale:.2}x, meshes={n_meshes}, verts={n_verts}, pin_bufs={n_pins}, col_bufs={n_cols})"
             );
         }
     }
 
-    /// Safe post-blend detour of `CAnimDirectorComponentSecMo::SyncNodeFlags(ctx, node)` (`0x02BA_5D80`):
-    /// - In default `Live Physics` mode (`CLOTH_RIGID_LBS == false`): pure zero-overhead pass-through!
-    /// - In optional `Rigid LBS` compat fallback (`CLOTH_RIGID_LBS == true` + body height `!= 1.00x`):
-    ///   calls `orig(ctx, node)` FIRST with ZERO writes to `[comp + 0x1F0]` (NEVER clears `0x7C`,
-    ///   NEVER invokes `0x14129FFD0` / `0x1404E1940` collider unregister/free -> 0% UAF crash risk!),
-    ///   then blends `[node->0x40 + 0x1F4 / +0x1F8 / +0x204]` cleanly to GPU-skinned LBS (`weight=0.0, lod=3`).
-    unsafe extern "win64" fn hook_secmo_sync_node_flags(ctx: usize, node: usize) {
-        let orig = ORIG_SECMO_SYNC_NODE_FLAGS.load(Ordering::Acquire);
+    /// Chained post-hook on `ColSet::Update(col_set, pose_ctx, filter)` (`0x0007_5A70`):
+    /// 1. Drops all 33 hair/body collision capsule transforms `[comp + 0x78]` by the exact missing
+    ///    `< 0.90x` grounding Z offset (`effective_scale * shift_z`) so shoulder/chest capsules never
+    ///    float `+12..20 cm` at chin/cheek height!
+    /// 2. Shifts the composite bound AABB (`[comp + 0x20/+0x30/+0x40]`) by the same delta so
+    ///    broadphase hair collision never culls shifted capsules.
+    /// 3. Reconciles any unscaled `[dst_bound + 0x40]` local centroid overwritten by `0x144EE3A19`!
+    unsafe extern "win64" fn hook_col_set_update(col_set: usize, pose_ctx: usize, filter: usize) {
+        let orig = ORIG_COL_SET_UPDATE.load(Ordering::Acquire);
         if orig == 0 {
             return;
         }
-        let f: unsafe extern "win64" fn(usize, usize) = core::mem::transmute(orig);
-        f(ctx, node);
+        let f: unsafe extern "win64" fn(usize, usize, usize) = core::mem::transmute(orig);
+        f(col_set, pose_ctx, filter);
 
-        if let Some((_, slot, mult_x100)) = secmo_scaled_comp(ctx) {
-            if valid_ptr(node) {
-                if let Some(cloth_inst) = rd::<usize>(node + 0x40).filter(|&p| valid_ptr(p)) {
-                    wr_f32(cloth_inst + 0x1F4, 0.0f32);
-                    wr_f32(cloth_inst + 0x1F8, 3.0f32);
-                    if let Some(cur_lod) = rd::<u8>(cloth_inst + 0x204) {
-                        wr::<u8>(cloth_inst + 0x204, (cur_lod & 0xF8) | 3);
+        if !HOOK_ENABLED.load(Ordering::Relaxed)
+            || !TRACKED_NON_EMPTY.load(Ordering::Relaxed)
+            || !valid_ptr(col_set)
+            || !valid_ptr(pose_ctx)
+        {
+            return;
+        }
+        let Some(skel) =
+            crate::safe_mem::try_read::<usize>(pose_ctx + 0x08).filter(|&p| valid_ptr(p))
+        else {
+            return;
+        };
+        let Some((_, ped, slot, mult_x100, head_x100, _)) = match_tracked_for_skel(skel) else {
+            return;
+        };
+        if slot_yielding_active(slot) {
+            return;
+        }
+        let shift_mm = [
+            SLOT_LAST_SHIFT_MM[slot][0].load(Ordering::Acquire),
+            SLOT_LAST_SHIFT_MM[slot][1].load(Ordering::Acquire),
+            SLOT_LAST_SHIFT_MM[slot][2].load(Ordering::Acquire),
+        ];
+        let crframe_z = f32::from_bits(SLOT_GROUND_Z_BITS[slot].load(Ordering::Acquire));
+        let desired = from_x100(mult_x100);
+        let natural = natural_scale_of(ped, Some(slot));
+        let effective = (natural * desired).clamp(0.40, 2.20);
+        let delta = compute_col_set_missing_delta(shift_mm, crframe_z, effective);
+        let has_delta = delta[0].abs() > 1e-4 || delta[1].abs() > 1e-4 || delta[2].abs() > 1e-4;
+        let scale_custom = mult_x100 != VANILLA_X100 || head_x100 != VANILLA_X100;
+        if !has_delta && !scale_custom {
+            return;
+        }
+
+        let Some(comp) =
+            crate::safe_mem::try_read::<usize>(col_set + 0x08).filter(|&p| valid_ptr(p))
+        else {
+            return;
+        };
+        let Some(mats) =
+            crate::safe_mem::try_read::<usize>(comp + 0x78).filter(|&p| valid_ptr(p))
+        else {
+            return;
+        };
+        let num_children = crate::safe_mem::try_read::<u16>(comp + 0x9A).unwrap_or(0) as usize;
+        let start = crate::safe_mem::try_read::<u16>(col_set + 0x20).unwrap_or(0) as usize;
+        let end = crate::safe_mem::try_read::<u16>(col_set + 0x22).unwrap_or(0) as usize;
+        if num_children == 0 || num_children > 256 || end <= start || (end - start) > 256 {
+            return;
+        }
+        let Some(def) =
+            crate::safe_mem::try_read::<usize>(col_set + 0x10).filter(|&p| valid_ptr(p))
+        else {
+            return;
+        };
+        let Some(arr) = crate::safe_mem::try_read::<usize>(def + 0x20).filter(|&p| valid_ptr(p))
+        else {
+            return;
+        };
+        let bounds_arr =
+            crate::safe_mem::try_read::<usize>(comp + 0x70).filter(|&p| valid_ptr(p));
+        let head_scale = clamp_head(head_from_x100(head_x100));
+
+        let mut shifted_children = 0usize;
+        let mut centroids_fixed = 0usize;
+        for idx in start..end {
+            let entry = arr + idx * 0x50;
+            let Some(child_idx) = crate::safe_mem::try_read::<u16>(entry + 0x44) else {
+                break;
+            };
+            if child_idx == 0xFFFF || (child_idx as usize) >= num_children {
+                continue;
+            }
+            if has_delta {
+                let d_ptr = mats + (child_idx as usize) * 0x40 + 0x30;
+                if let Some(p) = crate::safe_mem::try_read::<[f32; 3]>(d_ptr) {
+                    if p[0].is_finite() && p[1].is_finite() && p[2].is_finite() {
+                        wr(d_ptr, [p[0] + delta[0], p[1] + delta[1], p[2] + delta[2]]);
+                        shifted_children += 1;
                     }
-                    let gen = CLOTH_MODE_GEN.load(Ordering::Relaxed);
-                    if SECMO_LOGGED_GEN[slot].swap(gen, Ordering::AcqRel) != gen {
-                        let who = if slot == 0 { "Jason" } else { "Lucia" };
-                        viper::log!(
-                            "height: SecMo::SyncNodeFlags blended cloth to Rigid LBS fallback on {who} (scale={:.2}x, zero collider teardown)",
-                            from_x100(mult_x100),
-                        );
+                }
+            }
+            if scale_custom {
+                if let Some(barr) = bounds_arr {
+                    if let (Some(src_b), Some(dst_b)) = (
+                        crate::safe_mem::try_read::<usize>(entry + 0x28).filter(|&p| valid_ptr(p)),
+                        crate::safe_mem::try_read::<usize>(barr + (child_idx as usize) * 8)
+                            .filter(|&p| valid_ptr(p)),
+                    ) {
+                        if dst_b != src_b {
+                            let kind = crate::safe_mem::try_read::<u8>(src_b + 0x10).unwrap_or(0);
+                            if kind == 1 || kind == 2 {
+                                let is_head = if kind == 2 {
+                                    if let (Some(rp), Some(rn), Some(len)) = (
+                                        crate::safe_mem::try_read::<f32>(src_b + 0x70),
+                                        crate::safe_mem::try_read::<f32>(src_b + 0x74),
+                                        crate::safe_mem::try_read::<f32>(src_b + 0x78),
+                                    ) {
+                                        crate::hair_hit::is_head_capsule(rp, rn, len)
+                                    } else {
+                                        false
+                                    }
+                                } else {
+                                    false
+                                };
+                                let bscale = if is_head {
+                                    (effective * head_scale).clamp(0.25, 3.00)
+                                } else {
+                                    effective
+                                };
+                                if let (Some(sc), Some(dc)) = (
+                                    crate::safe_mem::try_read::<[f32; 3]>(src_b + 0x40),
+                                    crate::safe_mem::try_read::<[f32; 3]>(dst_b + 0x40),
+                                ) {
+                                    if let Some((nc, ad)) =
+                                        reconcile_bound_centroid(sc, dc, bscale)
+                                    {
+                                        wr(dst_b + 0x40, nc);
+                                        for &boff in &[0x20usize, 0x30] {
+                                            if let Some(v) =
+                                                crate::safe_mem::try_read::<[f32; 3]>(dst_b + boff)
+                                            {
+                                                if v[0].is_finite()
+                                                    && v[1].is_finite()
+                                                    && v[2].is_finite()
+                                                {
+                                                    wr(
+                                                        dst_b + boff,
+                                                        [v[0] + ad[0], v[1] + ad[1], v[2] + ad[2]],
+                                                    );
+                                                }
+                                            }
+                                        }
+                                        centroids_fixed += 1;
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
+
+        if has_delta && shifted_children > 0 {
+            for &boff in &[0x20usize, 0x30, 0x40] {
+                if let Some(v) = crate::safe_mem::try_read::<[f32; 3]>(comp + boff) {
+                    if v[0].is_finite() && v[1].is_finite() && v[2].is_finite() {
+                        wr(comp + boff, [v[0] + delta[0], v[1] + delta[1], v[2] + delta[2]]);
+                    }
+                }
+            }
+        }
+
+        if shifted_children > 0 || centroids_fixed > 0 {
+            let dz_mm = (delta[2] * 1000.0) as i32;
+            let key = ((mult_x100 as u32) << 16) ^ ((dz_mm as u32) & 0xFFFF);
+            if COL_SET_LOGGED_KEY[slot].swap(key, Ordering::AcqRel) != key {
+                let who = if slot == 0 { "Jason" } else { "Lucia" };
+                viper::log!(
+                    "height: ColSet::Update aligned {shifted_children} hair/body colliders on {who} (delta_mm=[{}, {}, {}], centroids_fixed={centroids_fixed}, eff={effective:.3})",
+                    (delta[0] * 1000.0) as i32,
+                    (delta[1] * 1000.0) as i32,
+                    dz_mm,
+                );
+            }
+        }
+    }
+
+    /// Safe render-weight post-hook on `SecMo::PublishClothRenderWeights(ctx, node)` (`0x02B9_C1C0`):
+    /// - In default `Live Physics` mode (`CLOTH_RIGID_LBS == false`): pure zero-overhead pass-through!
+    /// - In optional `Rigid LBS` compat fallback (`CLOTH_RIGID_LBS == true` + body height `!= 1.00x`):
+    ///   calls `orig(ctx, node)` FIRST (keeping `phClothSim` live and `[comp + 0x1F0]` untouched ->
+    ///   ZERO frozen trailing shirt AND ZERO collider teardown/UAF crashes!), then calls
+    ///   `SetClothRenderBlendWeight(id, sub_idx, 0.0f)` (`0x04EA_4F30`) for every cloth mesh in
+    ///   `node->0x40` so GTA VI renders 100% pure scaled GPU-skinned LBS!
+    unsafe extern "win64" fn hook_secmo_publish_render_weights(ctx: usize, node: usize) -> usize {
+        let orig = ORIG_SECMO_PUBLISH_RENDER_WEIGHTS.load(Ordering::Acquire);
+        if orig == 0 {
+            return 0;
+        }
+        let f: unsafe extern "win64" fn(usize, usize) -> usize = core::mem::transmute(orig);
+        let ret = f(ctx, node);
+
+        if let Some((_, slot, mult_x100)) = secmo_scaled_comp(ctx) {
+            let base = hooks::game_base();
+            if base != 0 && valid_ptr(node) {
+                if let Some(cloth_inst) =
+                    crate::safe_mem::try_read::<usize>(node + 0x40).filter(|&p| valid_ptr(p))
+                {
+                    let mesh_cnt =
+                        crate::safe_mem::try_read::<i32>(cloth_inst + 0x9C).unwrap_or(0);
+                    if mesh_cnt > 0 && mesh_cnt <= 64 {
+                        if let Some(meshes) = crate::safe_mem::try_read::<usize>(cloth_inst + 0xA0)
+                            .filter(|&p| valid_ptr(p))
+                        {
+                            let set_w: unsafe extern "win64" fn(u32, u32, f32) =
+                                core::mem::transmute(base + RVA_SET_CLOTH_RENDER_WEIGHT);
+                            let mut zeroed = 0usize;
+                            for i in 0..(mesh_cnt as usize) {
+                                let m = meshes + i * 0x1D0;
+                                if let (Some(id), Some(sub)) = (
+                                    crate::safe_mem::try_read::<u32>(m + 0x1C),
+                                    crate::safe_mem::try_read::<u8>(m + 0x20),
+                                ) {
+                                    if id != 0 {
+                                        set_w(id, sub as u32, 0.0f32);
+                                        zeroed += 1;
+                                    }
+                                }
+                            }
+                            let gen = CLOTH_MODE_GEN.load(Ordering::Relaxed);
+                            if zeroed > 0
+                                && SECMO_LOGGED_GEN[slot].swap(gen, Ordering::AcqRel) != gen
+                            {
+                                let who = if slot == 0 { "Jason" } else { "Lucia" };
+                                viper::log!(
+                                    "height: SecMo render blend weight -> 0.0f (pure GPU-skinned Rigid LBS, zero sim freeze/teardown) on {who} (scale={:.2}x, meshes={zeroed})",
+                                    from_x100(mult_x100),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        ret
     }
 
     #[allow(dead_code)]
@@ -4845,20 +5456,36 @@ mod runtime {
                 &ORIG_SMH_BUILD_SIM_DISPATCH,
             )
         };
-        let m_secmo = unsafe {
+        let m_cmgr = unsafe {
             crate::wardrobe_native::detour_or_chain_rva(
-                RVA_SECMO_UPDATE,
-                PROLOGUE_SECMO_UPDATE,
-                hook_secmo_update as *const () as usize,
-                &ORIG_SECMO_UPDATE,
+                RVA_CLOTH_MGR_UPDATE,
+                PROLOGUE_CLOTH_MGR_UPDATE,
+                hook_cloth_mgr_update as *const () as usize,
+                &ORIG_CLOTH_MGR_UPDATE,
             )
         };
-        let m_sync = unsafe {
+        let m_csim = unsafe {
             crate::wardrobe_native::detour_or_chain_rva(
-                RVA_SECMO_SYNC_NODE_FLAGS,
-                PROLOGUE_SECMO_SYNC_NODE_FLAGS,
-                hook_secmo_sync_node_flags as *const () as usize,
-                &ORIG_SECMO_SYNC_NODE_FLAGS,
+                RVA_CLOTH_SIM_STEP,
+                PROLOGUE_CLOTH_SIM_STEP,
+                hook_cloth_sim_step as *const () as usize,
+                &ORIG_CLOTH_SIM_STEP,
+            )
+        };
+        let m_colset = unsafe {
+            crate::wardrobe_native::detour_or_chain_rva(
+                RVA_COL_SET_UPDATE,
+                PROLOGUE_COL_SET_UPDATE,
+                hook_col_set_update as *const () as usize,
+                &ORIG_COL_SET_UPDATE,
+            )
+        };
+        let m_pub = unsafe {
+            crate::wardrobe_native::detour_or_chain_rva(
+                RVA_SECMO_PUBLISH_RENDER_WEIGHTS,
+                PROLOGUE_SECMO_PUBLISH_RENDER_WEIGHTS,
+                hook_secmo_publish_render_weights as *const () as usize,
+                &ORIG_SECMO_PUBLISH_RENDER_WEIGHTS,
             )
         };
         let m_pjob = unsafe {
@@ -4878,8 +5505,8 @@ mod runtime {
             )
         };
         viper::log!(
-            "height: hooks ready (ApplyScale={:?}, SetMatrix={:?}, PoseUpdate={:?}, SkelUpdate={:?}, SmhBBox={:?}, SmhSim={:?}, SecMoUpdate={:?}, SecMoSync={:?}, PoseJob={:?}, CopyJob={:?})",
-            m_apply, m_mat, m_pose, m_upd, m_smh, m_sim, m_secmo, m_sync, m_pjob, m_cjob
+            "height: hooks ready (ApplyScale={:?}, SetMatrix={:?}, PoseUpdate={:?}, SkelUpdate={:?}, SmhBBox={:?}, SmhSim={:?}, ClothMgr={:?}, ClothSim={:?}, ColSet={:?}, ClothRenderW={:?}, PoseJob={:?}, CopyJob={:?})",
+            m_apply, m_mat, m_pose, m_upd, m_smh, m_sim, m_cmgr, m_csim, m_colset, m_pub, m_pjob, m_cjob
         );
     }
 
@@ -4890,6 +5517,12 @@ mod runtime {
         SLOT_YIELDING[1].store(false, Ordering::Release);
         SLOT_GROUND_Z_BITS[0].store(0, Ordering::Release);
         SLOT_GROUND_Z_BITS[1].store(0, Ordering::Release);
+        CLOTH_SIM_PTR[0].store(0, Ordering::Release);
+        CLOTH_SIM_PTR[1].store(0, Ordering::Release);
+        CLOTH_XPBD_LOGGED_KEY[0].store(0, Ordering::Release);
+        CLOTH_XPBD_LOGGED_KEY[1].store(0, Ordering::Release);
+        COL_SET_LOGGED_KEY[0].store(0, Ordering::Release);
+        COL_SET_LOGGED_KEY[1].store(0, Ordering::Release);
         for s in 0..2 {
             for k in 0..MAX_SECMO_SLOTS {
                 let secmo = SECMO_SAVED_PTR[s][k].swap(0, Ordering::AcqRel);
@@ -6292,5 +6925,85 @@ mod tests {
 
         // 5. Vanilla 1.00x MUST be a strict no-op!
         assert_eq!(scale_secmo_cloth_collider_84(&mut cap, 1.00).0, ClothColKind::Untouched);
+    }
+
+    #[test]
+    fn cloth_sim_canonical_strided_xyz_round_trip_preserves_w_and_quats() {
+        // 1. Stride 16 (`pos`/`vel`/`PIN_LERP2`): `.w` (inv_mass) MUST stay untouched!
+        let mut verts = [0u8; 32];
+        let orig0 = [0.24f32, -0.15, 0.42, 0.875];
+        let orig1 = [-0.31f32, 0.08, -0.19, 0.0];
+        for k in 0..4 {
+            verts[k * 4..k * 4 + 4].copy_from_slice(&orig0[k].to_le_bytes());
+            verts[16 + k * 4..16 + k * 4 + 4].copy_from_slice(&orig1[k].to_le_bytes());
+        }
+        let s = 0.76f32;
+        assert_eq!(scale_strided_xyz(&mut verts, 16, 2, 1.0 / s), 2);
+        // Check `.w` untouched in canonical 1.00x space
+        assert_eq!(f32::from_le_bytes(verts[12..16].try_into().unwrap()), 0.875);
+        assert_eq!(f32::from_le_bytes(verts[28..32].try_into().unwrap()), 0.0);
+        // Check distance expanded by `1 / 0.76` to match canonical `1.00x` rest lengths!
+        let x0 = f32::from_le_bytes(verts[0..4].try_into().unwrap());
+        assert!((x0 - orig0[0] / s).abs() < 1e-6);
+        // Round-trip post-solve `* s`
+        assert_eq!(scale_strided_xyz(&mut verts, 16, 2, s), 2);
+        for k in 0..4 {
+            let v0 = f32::from_le_bytes(verts[k * 4..k * 4 + 4].try_into().unwrap());
+            let v1 = f32::from_le_bytes(verts[16 + k * 4..16 + k * 4 + 4].try_into().unwrap());
+            assert!((v0 - orig0[k]).abs() < 1e-6);
+            assert!((v1 - orig1[k]).abs() < 1e-6);
+        }
+
+        // 2. Stride 64 (`PIN_LERP`): `+0x0C` (`pin_radius^2`) & `+0x10..+0x3F` normals preserved!
+        let mut pin = [0u8; 64];
+        pin[0..4].copy_from_slice(&0.18f32.to_le_bytes());
+        pin[4..8].copy_from_slice(&(-0.06f32).to_le_bytes());
+        pin[8..12].copy_from_slice(&0.35f32.to_le_bytes());
+        pin[12..16].copy_from_slice(&0.0025f32.to_le_bytes()); // pin_radius^2
+        pin[16..20].copy_from_slice(&1.0f32.to_le_bytes()); // normal.x
+        assert_eq!(scale_strided_xyz(&mut pin, 64, 1, 1.0 / 0.67), 1);
+        assert_eq!(f32::from_le_bytes(pin[12..16].try_into().unwrap()), 0.0025);
+        assert_eq!(f32::from_le_bytes(pin[16..20].try_into().unwrap()), 1.0);
+        assert_eq!(scale_strided_xyz(&mut pin, 64, 1, 0.67), 1);
+        assert!((f32::from_le_bytes(pin[0..4].try_into().unwrap()) - 0.18).abs() < 1e-6);
+
+        // 3. Stride 32 (`COL_XFORM`): quaternion at `+0x10..+0x20` preserved!
+        let mut col = [0u8; 32];
+        col[0..4].copy_from_slice(&0.10f32.to_le_bytes());
+        col[4..8].copy_from_slice(&0.02f32.to_le_bytes());
+        col[8..12].copy_from_slice(&0.40f32.to_le_bytes());
+        col[28..32].copy_from_slice(&1.0f32.to_le_bytes()); // quat.w
+        assert_eq!(scale_strided_xyz(&mut col, 32, 1, 1.0 / 1.25), 1);
+        assert_eq!(f32::from_le_bytes(col[28..32].try_into().unwrap()), 1.0);
+        assert_eq!(scale_strided_xyz(&mut col, 32, 1, 1.25), 1);
+        assert!((f32::from_le_bytes(col[8..12].try_into().unwrap()) - 0.40).abs() < 1e-6);
+    }
+
+    #[test]
+    fn col_set_missing_delta_and_centroid_reconcile_fix_shrunken_hair_colliders() {
+        // 1. Lucia at 0.76x (`natural=0.942`, `eff=0.716`): `shift_z = -170 mm`, `crframe_z = 0.0`
+        //    -> drops hair/body colliders `-121.7 mm` off her chin/cheeks onto her real shoulders!
+        let d_small = compute_col_set_missing_delta([0, 0, -170], 0.0, 0.716);
+        assert!(d_small[0].abs() < 1e-6 && d_small[1].abs() < 1e-6);
+        assert!((d_small[2] - (-0.170 * 0.716)).abs() < 1e-5);
+
+        // 2. Tall > 1.00x lift where `crFrame` ALREADY holds `+0.185 m`: ZERO double-shift!
+        let d_tall = compute_col_set_missing_delta([0, 0, 185], 0.185, 1.25);
+        assert!(d_tall[2].abs() < 1e-5, "must not double-shift positive crFrame lift: {d_tall:?}");
+
+        // 3. Vanilla 1.00x (`shift=0`): strict zero!
+        let d_van = compute_col_set_missing_delta([0, 0, 0], 0.0, 0.942);
+        assert_eq!(d_van, [0.0, 0.0, 0.0]);
+
+        // 4. `reconcile_bound_centroid` catches `0x144EE3A19` unscaled overwrite and is idempotent!
+        let src_c = [0.0, 0.045, 0.080];
+        let (new_c, ad) = reconcile_bound_centroid(src_c, src_c, 0.716).expect("must fix unscaled overwrite");
+        assert!((new_c[1] - 0.045 * 0.716).abs() < 1e-6);
+        assert!((new_c[2] - 0.080 * 0.716).abs() < 1e-6);
+        assert!((ad[2] - (new_c[2] - src_c[2])).abs() < 1e-6);
+        // Second call with already-scaled `new_c` MUST return `None` (zero exponential shrink!)
+        assert!(reconcile_bound_centroid(src_c, new_c, 0.716).is_none());
+        // Vanilla 1.00x returns `None`!
+        assert!(reconcile_bound_centroid(src_c, src_c, 1.00).is_none());
     }
 }
