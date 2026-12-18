@@ -1859,6 +1859,17 @@ impl Wardrobe {
         self.read_sliders(g);
         self.reapply_live_sliders(g);
         self.sync_pin_redirects(g);
+        // Never re-dress the character automatically while CharEdit (or another mod's big rig)
+        // owns it, or while its skeleton is close to the game's bone limit (see `coexist.rs`).
+        self.coexist.refresh(now, me.entity().address());
+        if let Some(hold) = self.coexist.first_report() {
+            viper::log!("appearance: {}", hold.describe());
+        }
+        if self.coexist.hold().is_some() {
+            self.persist_steady = [None, None];
+            self.coexist.reset_settle();
+            return;
+        }
         let need_any_body_only = self.preset_mode == PresetMode::BodyOnly && self.profiles.has_any_saved_body();
         let need_any_hair = self.sliders.persist_body_hair && !self.body_hair.is_empty();
         let need_any_anchor = self.sliders.keep_anchor_accessory;
@@ -1910,7 +1921,10 @@ impl Wardrobe {
                 let fp = Self::items_fingerprint(model.hash(), &current_items);
                 let state_sig = self.persist_state_sig(slot, model, who);
                 let steady_key = (who, model.hash(), fp, state_sig);
-                if self.persist_steady[0] != Some(steady_key) || need_me_legacy_clean {
+                // Wait until the worn list has stopped changing, so we never write into an
+                // outfit the game or another mod is still building.
+                let settled = self.coexist.settled(0, fp, now);
+                if settled && (self.persist_steady[0] != Some(steady_key) || need_me_legacy_clean) {
                     let in_cooldown = self.last.as_ref().is_some_and(|(j, until)| j.who == who && now < *until);
                     let mut acted = false;
                     if need_me_legacy_clean
@@ -1978,7 +1992,8 @@ impl Wardrobe {
                     let fp = Self::items_fingerprint(other_model.hash(), &other_items);
                     let state_sig = self.persist_state_sig(other_slot, other_model, other_who);
                     let steady_key = (other_who, other_model.hash(), fp, state_sig);
-                    if self.persist_steady[1] != Some(steady_key) || need_other_legacy_clean {
+                    let settled = self.coexist.settled(1, fp, now);
+                    if settled && (self.persist_steady[1] != Some(steady_key) || need_other_legacy_clean) {
                         let in_cooldown = self.last.as_ref().is_some_and(|(j, until)| j.who == other_who && now < *until);
                         let mut acted = false;
                         if need_other_legacy_clean
@@ -2094,6 +2109,12 @@ impl Wardrobe {
             // Hold a 3-second post-transition window after exiting a motel door / Wardrobe /
             // camera so delayed stock fallback swaps (250..3000 ms after exit) are always caught!
             self.watchdog_post_transition_until_ms = now.saturating_add(3_000);
+            return;
+        }
+
+        // CharEdit (or another mod's big rig) owns the look: never "restore" over its changes.
+        if self.coexist.hold().is_some() {
+            self.watchdog_last_ext_gen = crate::fallback_guard::external_apply_gen();
             return;
         }
 

@@ -11,6 +11,7 @@ mod anchor;
 mod animal;
 mod bbc_host;
 mod body_hair;
+mod coexist;
 mod camera;
 mod catalog;
 mod copy;
@@ -1210,6 +1211,9 @@ struct Wardrobe {
     last_bg_toast_ms: u64,
     /// Backoff & tug-of-war circuit breaker for background `try_restore_body_hair`.
     hair_guard: body_hair::RestoreGuard,
+    /// CharEdit / big-rig detection, skeleton bone budget and the settle window for automatic
+    /// restores (see `coexist.rs`).
+    coexist: coexist::Coexist,
     /// Tracks native Safehouse Wardrobe transitions so `persist_tick` pauses inside the Wardrobe
     /// and resets `hair_guard` cleanly once the player exits.
     was_in_native_wardrobe: bool,

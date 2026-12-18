@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.22-beta.70
+
+- **Fixed: Appearance Menu and CharEdit fighting over the same character** (reported by bobinson, with his CharEdit, launcher and Appearance Menu logs). The game stopped on its own safety check: a ped's skeleton may hold at most 1141 bones, and the check runs each time an outfit is built. With CharEdit's extra rig on, Lucia's skeleton was already at 1100 bones. When CharEdit put a whole look on her, Appearance Menu put her saved Body Only profile back 0.1 s later. That raised her skeleton from 596 to 812 bones while CharEdit was still setting up its own pieces, and CharEdit's next build then went over the limit. Now:
+  - While CharEdit is loaded (or another mod's rig has pushed the skeleton past 1000 bones), Appearance Menu no longer re-dresses the character on its own: no automatic Body Only, pinned preset, body hair, anchor or fallback-outfit restores. The other mod keeps the look. Everything you change from the menu still works. The log says once why the restores are paused.
+  - No automatic restore starts while the skeleton is within 150 bones of the game's limit.
+  - Automatic restores now wait until the worn outfit has stayed the same for 3 seconds, so they never write into an outfit that the game or another mod is still building.
+- **Physics Diagnostics > Dump Cloth & Hair State now records more** for the shirt and hair issue at reduced height (thanks bobinson for the beta.68 dump and A/B tests). It adds each cloth simulation's frame, how far its particles spread, and the ped's raw scale values. One dump at 1.00x and one at 0.75x will show whether the shirt's simulation shrinks with the body, shrinks twice, or does not shrink at all. This beta does not change how cloth or hair move yet.
+
 ## v0.1.22-beta.69
 
 - **Fixed: a stray earring on Jason** (reported by Prince Sora). Betas 2 to 53 could put an upper-ear (helix) piercing on as the "anti-reset anchor" when bbc-mods was installed. The mod treats piercings as part of the body, so every later change of clothes kept it, and it showed up in every outfit, the game's own wardrobe outfits too. The anchor is now only ever a bracelet, anklet or ring: never an earring or other piercing, and it no longer puts back a piercing you take off.

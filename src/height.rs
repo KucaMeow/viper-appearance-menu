@@ -5680,6 +5680,50 @@ mod runtime {
             viper::log!(
                 "[PHYSICS DUMP] cloth[{k}] sim={sim:#x} hits={hits} flag={flag10} meshes={m_cnt} sim_pos=({s148},{s150:#x}) sim_pred=({s158},{s160:#x}) pins=({p22c},{p23c},{p24c}) cols=({c28c},{c29c},{c2ac},{c2bc})"
             );
+            // The sim's frame (`[sim + 0x70..0xA0]` previous, `[sim + 0xB0..0xE0]` current; the
+            // caller `0x1401CF6B0` moves the sim by prev^T * cur with the w lanes cleared, so the
+            // particles live in this frame's unscaled space) and the particle extents in it. A dump
+            // at 1.00x and one at the reduced height show whether the shirt's particles shrink by
+            // the body scale, by its square, or not at all.
+            for &(label, off) in &[("frame_prev", 0x70usize), ("frame_cur", 0xB0usize)] {
+                let rows: [[f32; 4]; 4] = core::array::from_fn(|r| {
+                    crate::safe_mem::try_read::<[f32; 4]>(sim + off + r * 16).unwrap_or([f32::NAN; 4])
+                });
+                viper::log!(
+                    "[PHYSICS DUMP]   {label}: r0=[{:.4},{:.4},{:.4},{:.4}] r1=[{:.4},{:.4},{:.4},{:.4}] r2=[{:.4},{:.4},{:.4},{:.4}] t=[{:.3},{:.3},{:.3},{:.4}]",
+                    rows[0][0], rows[0][1], rows[0][2], rows[0][3],
+                    rows[1][0], rows[1][1], rows[1][2], rows[1][3],
+                    rows[2][0], rows[2][1], rows[2][2], rows[2][3],
+                    rows[3][0], rows[3][1], rows[3][2], rows[3][3],
+                );
+            }
+            for &(label, cnt, ptr) in &[("pos", s148, s150), ("pred", s158, s160)] {
+                let n = (cnt as usize).min(32_768);
+                if n == 0 || !valid_ptr(ptr) {
+                    continue;
+                }
+                let mut lo = [f32::INFINITY; 3];
+                let mut hi = [f32::NEG_INFINITY; 3];
+                let mut used = 0usize;
+                for i in 0..n {
+                    if let Some(v) = crate::safe_mem::try_read::<[f32; 3]>(ptr + i * 16) {
+                        if v.iter().all(|c| c.is_finite()) {
+                            for c in 0..3 {
+                                lo[c] = lo[c].min(v[c]);
+                                hi[c] = hi[c].max(v[c]);
+                            }
+                            used += 1;
+                        }
+                    }
+                }
+                if used > 0 {
+                    viper::log!(
+                        "[PHYSICS DUMP]   {label} extents ({used} particles): x=[{:.3}..{:.3}] y=[{:.3}..{:.3}] z=[{:.3}..{:.3}] size=({:.3},{:.3},{:.3})",
+                        lo[0], hi[0], lo[1], hi[1], lo[2], hi[2],
+                        hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2],
+                    );
+                }
+            }
             if let Some((vc, p40, p48, zmin, zmax)) = m0_info {
                 viper::log!(
                     "[PHYSICS DUMP]   mesh[0]: vc={vc} p40={p40:#x} (eq_s150={}) p48={p48:#x} (eq_s160={}) z=[{zmin:.3}..{zmax:.3}]",
@@ -5811,6 +5855,14 @@ mod runtime {
                 );
                 g_printed += 1;
             }
+        }
+        if let Some((xy, z)) = read_live_encoded(ped_addr) {
+            viper::log!(
+                "[PHYSICS DUMP] ped scale lanes: +0x5C={xy:.5} +0x6C={z:.5} (decoded {:.4}/{:.4}); skeleton bones={:?}",
+                decode_mat34v_scale(xy),
+                decode_mat34v_scale(z),
+                skeleton_total_bones(ped_addr),
+            );
         }
         viper::log!("[PHYSICS DUMP] === END ===");
     }
@@ -5987,6 +6039,46 @@ mod runtime {
             }
         }
         false
+    }
+
+    /// CharEdit runs as a VISE plugin (`plugins/charedit.asi`, its data in `plugins/charedit/`).
+    pub fn is_charedit_present() -> bool {
+        unsafe {
+            for name in ["charedit.asi", "charedit.dll"] {
+                if peb_module_dir(name).is_some() {
+                    return true;
+                }
+            }
+            if let Some(vise_dir) = peb_module_dir("vise_core.dll") {
+                if !vise_dir.is_empty() {
+                    let p = viper_rt::sys::WidePath::join(&[&vise_dir], "plugins\\charedit.asi");
+                    if viper_rt::sys::file_stamp(&p).is_some() {
+                        return true;
+                    }
+                }
+            }
+        }
+        let exe = viper_rt::sys::exe_dir();
+        if !exe.is_empty() {
+            let p = viper_rt::sys::WidePath::join(&[&exe], "plugins\\charedit.asi");
+            if viper_rt::sys::file_stamp(&p).is_some() {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Total bone count of a ped's skeleton (`skel + 0x1D4`), the number the game checks against
+    /// `0x475` after merging a dressed body's skeleton parts.
+    pub fn skeleton_total_bones(ped_addr: usize) -> Option<i32> {
+        if ped_addr == 0 {
+            return None;
+        }
+        let skel = entity_skeleton(ped_addr);
+        if skel == 0 {
+            return None;
+        }
+        rd::<i32>(skel + 0x1D4).filter(|&b| b > 0 && b <= 4096)
     }
 
     pub fn tick_deferred_pose_hook(now_ms: u64) {
@@ -6755,6 +6847,14 @@ mod runtime {
         None
     }
 
+    pub fn is_charedit_present() -> bool {
+        false
+    }
+
+    pub fn skeleton_total_bones(_ped_addr: usize) -> Option<i32> {
+        None
+    }
+
     pub fn note_fast_pose_skel(_slot: usize, _skel: usize) {}
     pub fn note_slot_vanilla_height(_slot: usize) {}
 
@@ -6859,6 +6959,14 @@ pub fn poll_bbc_log_text(last_stamp: &mut (u64, u64)) -> Option<String> {
 #[allow(dead_code)]
 pub fn is_hotcofvie_present() -> bool {
     runtime::is_hotcofvie_present()
+}
+
+pub fn is_charedit_present() -> bool {
+    runtime::is_charedit_present()
+}
+
+pub fn skeleton_total_bones(ped_addr: usize) -> Option<i32> {
+    runtime::skeleton_total_bones(ped_addr)
 }
 
 pub fn tick_deferred_pose_hook(now_ms: u64) {
