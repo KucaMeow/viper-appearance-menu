@@ -409,9 +409,12 @@ pub fn set_player_is_lucia(is_lucia: bool) {
 /// Pure helper deciding whether `req_add` should drop `piece_hash`.
 #[inline]
 pub fn should_block_req_add(piece_hash: u32) -> bool {
+    // Keeping the shave is an automatic restore too: it pauses with the others while CharEdit
+    // owns the look or Preset & persist mode is Off, so the mod changes no outfit build then.
     piece_hash == ITEM_FR1_PUBIC_HAIR
         && SHAVE_BLOCK_FR1_PUBIC.load(Ordering::Acquire)
         && PLAYER_IS_LUCIA.load(Ordering::Acquire)
+        && !crate::coexist::auto_restores_paused()
 }
 
 /// Clears transient Safehouse Wardrobe session/navigation state (called on save reloads, character

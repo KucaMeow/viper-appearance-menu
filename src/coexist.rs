@@ -35,6 +35,19 @@ pub const SETTLE_MS: u64 = 3_000;
 /// How often the loaded-module list is checked for CharEdit.
 const MODULE_RECHECK_MS: u64 = 10_000;
 
+/// Set while automatic restores are paused (a [`Hold`], or Preset & persist mode Off), for the
+/// outfit-build hooks that run outside the persist tick (the body-hair `req_add` filter).
+static AUTO_RESTORES_PAUSED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+pub fn set_auto_restores_paused(paused: bool) {
+    AUTO_RESTORES_PAUSED.store(paused, core::sync::atomic::Ordering::Release);
+}
+
+/// Whether automatic restores are paused (see [`set_auto_restores_paused`]).
+pub fn auto_restores_paused() -> bool {
+    AUTO_RESTORES_PAUSED.load(core::sync::atomic::Ordering::Acquire)
+}
+
 /// Why automatic restores are held back right now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hold {

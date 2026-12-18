@@ -69,6 +69,9 @@ pub enum PresetMode {
     ClothingOnly,
     /// Load & persist only body parts, morphs, and body/genital hair; leave clothing free for the regular wardrobe.
     BodyOnly,
+    /// Nothing is put back automatically (pinned preset, Body Only profile, body hair, anchor,
+    /// fallback outfit); wearing a preset from the menu loads all of it, as in [`Self::Full`].
+    Off,
 }
 
 impl PresetMode {
@@ -76,8 +79,23 @@ impl PresetMode {
         match self {
             Self::Full => Self::ClothingOnly,
             Self::ClothingOnly => Self::BodyOnly,
-            Self::BodyOnly => Self::Full,
+            Self::BodyOnly => Self::Off,
+            Self::Off => Self::Full,
         }
+    }
+
+    /// How a preset worn from the menu is applied in this mode (`Off` wears the whole preset).
+    pub fn wear_mode(self) -> Self {
+        match self {
+            Self::Off => Self::Full,
+            m => m,
+        }
+    }
+
+    /// Whether the mod may put presets, the Body Only profile, body hair, the anchor or a
+    /// fallback outfit back on its own.
+    pub fn auto_apply(self) -> bool {
+        self != Self::Off
     }
 
     pub fn label(self) -> &'static str {
@@ -85,6 +103,7 @@ impl PresetMode {
             Self::Full => "Full",
             Self::ClothingOnly => "Clothing Only",
             Self::BodyOnly => "Body Only",
+            Self::Off => "Off",
         }
     }
 
@@ -93,16 +112,18 @@ impl PresetMode {
             Self::Full => "full",
             Self::ClothingOnly => "clothing_only",
             Self::BodyOnly => "body_only",
+            Self::Off => "off",
         }
     }
 
     pub fn parse_key(s: &str) -> Option<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
-            "full" | "all" | "false" | "0" | "off" => Some(Self::Full),
+            "full" | "all" | "false" | "0" => Some(Self::Full),
             "clothing_only" | "clothing" | "clothes" | "clothes_only" | "true" | "1" | "on" => {
                 Some(Self::ClothingOnly)
             }
             "body_only" | "body" => Some(Self::BodyOnly),
+            "off" | "none" | "manual" | "disabled" => Some(Self::Off),
             _ => None,
         }
     }
@@ -493,11 +514,13 @@ mod tests {
 
         assert_eq!(PresetMode::Full.next(), PresetMode::ClothingOnly);
         assert_eq!(PresetMode::ClothingOnly.next(), PresetMode::BodyOnly);
-        assert_eq!(PresetMode::BodyOnly.next(), PresetMode::Full);
+        assert_eq!(PresetMode::BodyOnly.next(), PresetMode::Off);
+        assert_eq!(PresetMode::Off.next(), PresetMode::Full);
 
         assert_eq!(PresetMode::parse_key("full"), Some(PresetMode::Full));
         assert_eq!(PresetMode::parse_key("clothing_only"), Some(PresetMode::ClothingOnly));
         assert_eq!(PresetMode::parse_key("body_only"), Some(PresetMode::BodyOnly));
+        assert_eq!(PresetMode::parse_key("off"), Some(PresetMode::Off));
         // Legacy bool compatibility
         assert_eq!(PresetMode::parse_key("true"), Some(PresetMode::ClothingOnly));
         assert_eq!(PresetMode::parse_key("false"), Some(PresetMode::Full));

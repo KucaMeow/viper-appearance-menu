@@ -1426,7 +1426,7 @@ const SETTINGS_ROWS: Branch = &[
     (Go::ToggleCamera, "Camera in the menu", "On: while the menu is open, the camera frames the character. Controller: Right Stick turns & moves up/down, LT/RT (L2/R2) zooms. KB: Ins/Del turn, Home/End zoom, Num9/Num3 or Shift+Home/End up/down."),
     (Go::ToggleMine, "Only this character's clothes", "On: the lists leave out clothes made for the other main character. Off: they show both."),
     (Go::ToggleReplace, "Replace the same place", "On: a new hat takes the old hat off. Off: pieces are worn on top of each other and may overlap."),
-    (Go::CyclePresetMode, "Preset & persist mode", "Cycles Full / Clothing Only / Body Only. Full: clothes + body. Clothing Only: clothes/accessories only (keeps hair/skin/body/tattoos). Body Only: persists body parts, morphs & body/genital hair while leaving clothes free for the regular wardrobe."),
+    (Go::CyclePresetMode, "Preset & persist mode", "Cycles Full / Clothing Only / Body Only / Off. Full: clothes + body. Clothing Only: clothes/accessories only (keeps hair/skin/body/tattoos). Body Only: persists body parts, morphs & body/genital hair while leaving clothes free for the regular wardrobe. Off: nothing is put back automatically (pinned presets, Body Only profile, body hair, anchor, fallback outfit); Wear still loads the whole preset."),
     (Go::ToggleKeepLowerDetails, "Keep lower-body details under clothes", "On: stops tights, stockings, underwear, and bottoms from hiding lower-body details (genitals, genital hair, body hair, and female pelvis region 251). Off: game default."),
     (Go::ToggleNoTightsCull, "No body culling under tights & socks", "On: clears lower-body and toenail hide masks on tights, leggings, socks, underwear, and lingerie so bare legs/skin stay full underneath (may clip on thick opaque leggings/socks). Off: game default."),
     (Go::ToggleNativeWardrobe, "Native Wardrobe integration (Beta)", "On: adds an 'Appearance Menu' tab inside Jason & Lucia's safehouse Wardrobe with body/genital hair controls, non-conflicting body parts & variants, saved presets, Favorites, and NPC outfits. Chains safely alongside bbc-mods (Body Studio / Mandy & Vicki / Naked)."),
@@ -10523,6 +10523,15 @@ mod tests {
             presets::resolve_preset_mode(Some(PresetMode::Full), Some(&saved_after)),
             (PresetMode::BodyOnly, false)
         );
+
+        // Off (no automatic apply) is the fourth step of the cycle, persists, and wears as Full.
+        assert_eq!(PresetMode::BodyOnly.next(), PresetMode::Off);
+        assert_eq!(PresetMode::Off.next(), PresetMode::Full);
+        let saved_off = presets::format_preset_options(PresetMode::Off, None);
+        assert_eq!(presets::resolve_preset_mode(None, Some(&saved_off)), (PresetMode::Off, false));
+        assert_eq!(PresetMode::parse_key("off"), Some(PresetMode::Off));
+        assert_eq!(PresetMode::Off.wear_mode(), PresetMode::Full);
+        assert!(!PresetMode::Off.auto_apply() && PresetMode::BodyOnly.auto_apply());
     }
 
     #[test]

@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.1.22-beta.71
+
+- **New: Preset & persist mode "Off"** (requested by bobinson). The mode now cycles Full / Clothing Only / Body Only / Off, in the menu and in the launcher settings. With Off, the mod puts nothing back on its own: no pinned preset (and no pinned custom-model swap), no Body Only profile, no saved body hair, no anti-reset anchor and no fallback-outfit restore. Wearing a preset from the menu still loads all of it, as in Full. Changes you stage for the other protagonist while they are offline still go on when they appear.
+- **CharEdit: the paused body-hair restore is now fully paused** (bobinson's second CharEdit log). While CharEdit is loaded (or the mode is Off), the mod also stops keeping a shave by leaving the pubic hair piece out of the game's outfit builds, so it changes no outfit build at all while CharEdit has the character. This was not the cause of that crash: leaving one hair piece out can only lower the bone count, and the mod logged no other change in the 1.5 minutes before it.
+
 ## v0.1.22-beta.70
 
 - **Fixed: Appearance Menu and CharEdit fighting over the same character** (reported by bobinson, with his CharEdit, launcher and Appearance Menu logs). The game stopped on its own safety check: a ped's skeleton may hold at most 1141 bones, and the check runs each time an outfit is built. With CharEdit's extra rig on, Lucia's skeleton was already at 1100 bones. When CharEdit put a whole look on her, Appearance Menu put her saved Body Only profile back 0.1 s later. That raised her skeleton from 596 to 812 bones while CharEdit was still setting up its own pieces, and CharEdit's next build then went over the limit. Now:

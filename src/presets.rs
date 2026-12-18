@@ -286,7 +286,12 @@ impl Wardrobe {
                 self.snapshot_current_body_if_lead(g);
                 say(g, "Preset & persist mode: Body Only (persisting body/morphs/body hair; clothes free for wardrobe)");
             }
+            PresetMode::Off => {
+                say(g, "Preset & persist mode: Off (nothing is put back automatically; Wear loads the whole preset)")
+            }
         }
+        // Off drops a pinned custom-model redirect now; the other modes put it back.
+        self.sync_pin_redirects(g);
     }
 
     fn write_keys(&self, g: &Game<'_>) {
@@ -388,7 +393,8 @@ impl Wardrobe {
         for slot in 0..2 {
             let lead = if slot == 0 { LEAD_MAN } else { LEAD_WOMAN };
             let path = self.preset_pins[slot].clone();
-            let want = if path.is_empty() {
+            // Off: a pinned custom-model preset is not put on automatically either.
+            let want = if path.is_empty() || !self.preset_mode.auto_apply() {
                 None
             } else {
                 self.preset(g, &path)
@@ -497,7 +503,7 @@ impl Wardrobe {
                     Row::action("Preset & persist mode")
                         .detail(self.preset_mode.label())
                         .description(
-                            "Cycles Full / Clothing Only / Body Only. Full: loads & persists everything. Clothing Only: clothes/accessories only (keeps hair/skin/body/tattoos). Body Only: persists body parts, morphs & body/genital hair while leaving clothes free for the regular wardrobe.",
+                            "Cycles Full / Clothing Only / Body Only / Off. Full: loads & persists everything. Clothing Only: clothes/accessories only (keeps hair/skin/body/tattoos). Body Only: persists body parts, morphs & body/genital hair while leaving clothes free for the regular wardrobe. Off: nothing is put back automatically (pinned presets, Body Only profile, body hair, anchor, fallback outfit); Wear still loads the whole preset.",
                         ),
                     To::CyclePresetMode,
                 ));
@@ -780,6 +786,9 @@ impl Wardrobe {
         } else {
             match self.preset_mode {
                 PresetMode::Full => "Loads everything: the character, all clothes and the whole body.",
+                PresetMode::Off => {
+                    "Loads everything: the character, all clothes and the whole body. Preset & persist mode is Off, so nothing puts it back automatically later."
+                }
                 PresetMode::ClothingOnly => {
                     "Clothing Only mode: puts on clothes/accessories while keeping current hair, skin, face, body, morphs, and tattoos."
                 }
@@ -986,10 +995,10 @@ impl Wardrobe {
         if p.model == 0 {
             let (who, now) = self.current(g)?;
             self.pause_pin_for_wear(g, who, model, &p);
-            let mut items = match self.preset_mode {
+            let mut items = match self.preset_mode.wear_mode() {
                 PresetMode::ClothingOnly => self.merge_preset_clothing_only(&now, &p.items),
                 PresetMode::BodyOnly => self.merge_preset_body_only(&now, &p.items),
-                PresetMode::Full => self.redress(&now, &p.items),
+                PresetMode::Full | PresetMode::Off => self.redress(&now, &p.items),
             };
             if let Some(saved_hair) = self.body_hair.get(model).cloned() {
                 if let Some(updated) = body_hair::apply_to_items(&items, &saved_hair, |h| self.piece_kind_of(h), &[]) {
@@ -1328,17 +1337,17 @@ impl Wardrobe {
         }
         // Ensure the catalog is loaded before classifying clothing, body/identity, or body-hair pieces.
         let has_saved_hair = self.body_hair.get(model.hash()).is_some();
-        if (p.model == 0 || self.preset_mode != PresetMode::Full || !p.body_hair.is_empty() || has_saved_hair)
+        if (p.model == 0 || self.preset_mode.wear_mode() != PresetMode::Full || !p.body_hair.is_empty() || has_saved_hair)
             && self.load(g).is_err()
         {
             return false;
         }
         let refused: &[viper::appearance::Item] = self.refused.iter().find(|r| r.0 == who).map_or(&[], |r| r.1.as_slice());
         let target = if p.model == 0 {
-            let mut merged = match self.preset_mode {
+            let mut merged = match self.preset_mode.wear_mode() {
                 PresetMode::ClothingOnly => self.merge_preset_clothing_only(current_items, &p.items),
                 PresetMode::BodyOnly => self.merge_preset_body_only(current_items, &p.items),
-                PresetMode::Full => self.redress(current_items, &p.items),
+                PresetMode::Full | PresetMode::Off => self.redress(current_items, &p.items),
             };
             if let Some(saved_hair) = self.body_hair.get(model.hash()) {
                 if let Some(updated) = body_hair::apply_to_items(&merged, saved_hair, |h| self.piece_kind_of(h), refused) {
@@ -1865,17 +1874,23 @@ impl Wardrobe {
         if let Some(hold) = self.coexist.first_report() {
             viper::log!("appearance: {}", hold.describe());
         }
-        if self.coexist.hold().is_some() {
+        let held = self.coexist.hold().is_some();
+        crate::coexist::set_auto_restores_paused(held || !self.preset_mode.auto_apply());
+        if held {
             self.persist_steady = [None, None];
             self.coexist.reset_settle();
             return;
         }
+        // Preset & persist mode Off: nothing is put back automatically (no pinned preset, Body
+        // Only profile, body hair, anchor or legacy clean-up); only edits the player staged for
+        // an offline protagonist still go on when that protagonist appears.
+        let auto = self.preset_mode.auto_apply();
         let need_any_body_only = self.preset_mode == PresetMode::BodyOnly && self.profiles.has_any_saved_body();
-        let need_any_hair = self.sliders.persist_body_hair && !self.body_hair.is_empty();
-        let need_any_anchor = self.sliders.keep_anchor_accessory;
-        let need_any_legacy_clean = !self.legacy_anchor_cleaned[0] || !self.legacy_anchor_cleaned[1];
-        if self.preset_pins[0].is_empty()
-            && self.preset_pins[1].is_empty()
+        let need_any_hair = auto && self.sliders.persist_body_hair && !self.body_hair.is_empty();
+        let need_any_anchor = auto && self.sliders.keep_anchor_accessory;
+        let need_any_legacy_clean = auto && (!self.legacy_anchor_cleaned[0] || !self.legacy_anchor_cleaned[1]);
+        let need_any_pin = auto && (!self.preset_pins[0].is_empty() || !self.preset_pins[1].is_empty());
+        if !need_any_pin
             && !need_any_hair
             && !self.profiles.has_any_pending()
             && !need_any_body_only
@@ -1892,7 +1907,7 @@ impl Wardrobe {
         let is_lucia_active = model == LEAD_WOMAN || self.lead_redirects[1] == Some(model);
         crate::wardrobe_native::set_player_is_lucia(is_lucia_active);
         let Some(slot) = self.active_lead_slot(model) else {
-            if self.sliders.persist_body_hair && self.body_hair.get(model.hash()).is_some() {
+            if auto && self.sliders.persist_body_hair && self.body_hair.get(model.hash()).is_some() {
                 if let Some(items) = Self::snapshot_outfit_items(g, &me) {
                     let _ = self.try_restore_body_hair(g, who, &items, model, false);
                 }
@@ -1909,13 +1924,13 @@ impl Wardrobe {
         // Snapshot player's outfit ONCE (1× OUTFIT_LOCK instead of 4×-5×) and skip all checks
         // completely when the ped's `(who, model, items_fingerprint, state_sig)` is unchanged!
         let need_me_staged = self.profiles.leads[slot].staged.pending;
-        let need_me_pin = !self.preset_pins[slot].is_empty();
+        let need_me_pin = auto && !self.preset_pins[slot].is_empty();
         let need_me_body =
             self.preset_mode == PresetMode::BodyOnly && !self.profiles.leads[slot].saved_body.is_empty();
         let need_me_hair =
-            self.sliders.persist_body_hair && self.body_hair.get(model.hash()).is_some();
-        let need_me_anchor = self.sliders.keep_anchor_accessory;
-        let need_me_legacy_clean = !self.legacy_anchor_cleaned[slot];
+            auto && self.sliders.persist_body_hair && self.body_hair.get(model.hash()).is_some();
+        let need_me_anchor = auto && self.sliders.keep_anchor_accessory;
+        let need_me_legacy_clean = auto && !self.legacy_anchor_cleaned[slot];
         if need_me_staged || need_me_pin || need_me_body || need_me_hair || need_me_anchor || need_me_legacy_clean {
             if let Some(current_items) = Self::snapshot_outfit_items(g, &me) {
                 let fp = Self::items_fingerprint(model.hash(), &current_items);
@@ -1968,13 +1983,13 @@ impl Wardrobe {
         let other_lead = if other_slot == 0 { LEAD_MAN } else { LEAD_WOMAN };
         let other_model = self.lead_redirects[other_slot].unwrap_or(other_lead);
         let need_other_staged = self.profiles.leads[other_slot].staged.pending;
-        let need_other_pin = !self.preset_pins[other_slot].is_empty();
+        let need_other_pin = auto && !self.preset_pins[other_slot].is_empty();
         let need_other_body =
             self.preset_mode == PresetMode::BodyOnly && !self.profiles.leads[other_slot].saved_body.is_empty();
         let need_other_hair =
-            self.sliders.persist_body_hair && self.body_hair.get(other_model.hash()).is_some();
-        let need_other_anchor = self.sliders.keep_anchor_accessory;
-        let need_other_legacy_clean = !self.legacy_anchor_cleaned[other_slot];
+            auto && self.sliders.persist_body_hair && self.body_hair.get(other_model.hash()).is_some();
+        let need_other_anchor = auto && self.sliders.keep_anchor_accessory;
+        let need_other_legacy_clean = auto && !self.legacy_anchor_cleaned[other_slot];
         if !need_other_staged && !need_other_pin && !need_other_body && !need_other_hair && !need_other_anchor && !need_other_legacy_clean {
             return;
         }
@@ -2112,8 +2127,9 @@ impl Wardrobe {
             return;
         }
 
-        // CharEdit (or another mod's big rig) owns the look: never "restore" over its changes.
-        if self.coexist.hold().is_some() {
+        // CharEdit (or another mod's big rig) owns the look, or Preset & persist mode is Off:
+        // never "restore" over the current outfit.
+        if self.coexist.hold().is_some() || !self.preset_mode.auto_apply() {
             self.watchdog_last_ext_gen = crate::fallback_guard::external_apply_gen();
             return;
         }

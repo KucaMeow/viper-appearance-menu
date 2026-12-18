@@ -394,7 +394,8 @@ impl Drop for OwnApplyGuard {
     }
 }
 
-#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+// Test builds use the stub on every host: the detour helper it needs is not built for tests.
+#[cfg(all(not(test), target_os = "windows", target_arch = "x86_64"))]
 mod hook_rt {
     use super::*;
 
@@ -506,7 +507,7 @@ mod hook_rt {
     }
 }
 
-#[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
+#[cfg(not(all(not(test), target_os = "windows", target_arch = "x86_64")))]
 mod hook_rt {
     pub fn install_detector() {}
     pub fn shutdown_detector() {}

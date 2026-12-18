@@ -233,6 +233,7 @@
           <option value="full">Full (clothes + body + morphs + hair)</option>
           <option value="clothing_only">Clothing Only (keep current hair, skin, face, body &amp; tattoos)</option>
           <option value="body_only">Body Only (persist body, morphs &amp; body/genital hair; free wardrobe clothes)</option>
+          <option value="off">Off (nothing is put back automatically; Wear loads the whole preset)</option>
         </select>
       </div>
       <div class="toggle-row">
@@ -662,7 +663,7 @@
   function applySettings(keys, mod) {
     for (const k in KEYS) $(k).value = keys[k] ?? KEYS[k];
     for (const k in FLAGS) $(k).checked = mod[k] === undefined ? FLAGS[k] : mod[k] === true || mod[k] === "true";
-    const mode = ["full", "clothing_only", "body_only"].includes(mod.preset_mode)
+    const mode = ["full", "clothing_only", "body_only", "off"].includes(mod.preset_mode)
       ? mod.preset_mode
       : (mod.preset_clothing_only === true || mod.preset_clothing_only === "true" ? "clothing_only" : "full");
     $("preset_mode").value = mode;
