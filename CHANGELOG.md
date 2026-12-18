@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.1.22-beta.72
+
+- **Finer manual alignment** (requested by bobinson). One step now moves 5 mm instead of 2 cm, and you can pick the step: Scene alignment > Manual step size cycles 1 mm, 5 mm, 1 cm and 2 cm (saved). The step applies to the menu rows and to the align_* hotkeys. On the slider rows, holding Shift or LT still gives a fifth of a step, down to 1 mm. The new align_step hotkey cycles the step size without opening the menu.
+- **The alignment hotkeys are back in the launcher's settings for Appearance Menu** (reported by bobinson). Several recent betas were published without their settings page, so the launcher installed the page of the 0.1.21 release instead, which has no alignment hotkeys (and "Update all" keeps whatever page is installed). This beta ships its page again, with Align Up / Down / Forward / Back / Left / Right / Reset and the new Align Step Size. Press Save on that page once to list them in the launcher's Key Bindings tab too.
+
 ## v0.1.22-beta.71
 
 - **New: Preset & persist mode "Off"** (requested by bobinson). The mode now cycles Full / Clothing Only / Body Only / Off, in the menu and in the launcher settings. With Off, the mod puts nothing back on its own: no pinned preset (and no pinned custom-model swap), no Body Only profile, no saved body hair, no anti-reset anchor and no fallback-outfit restore. Wearing a preset from the menu still loads all of it, as in Full. Changes you stage for the other protagonist while they are offline still go on when they appear.

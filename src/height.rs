@@ -2628,6 +2628,37 @@ pub fn get_align_mm(slot: usize) -> [i32; 3] {
     ]
 }
 
+/// Manual alignment step sizes in millimetres the player can pick (menu row or `align_step`
+/// hotkey): 1 mm, 5 mm, 1 cm and the old 2 cm.
+pub const ALIGN_STEPS_MM: [i32; 4] = [1, 5, 10, 20];
+/// Default manual alignment step: 5 mm (a quarter of the old fixed 2 cm).
+pub const DEFAULT_ALIGN_STEP_MM: i32 = 5;
+
+/// Snaps a stored step to one of [`ALIGN_STEPS_MM`] (anything else becomes the default).
+pub fn normalize_align_step(mm: i32) -> i32 {
+    if ALIGN_STEPS_MM.contains(&mm) {
+        mm
+    } else {
+        DEFAULT_ALIGN_STEP_MM
+    }
+}
+
+/// The next step size after `mm`, cycling 1 mm -> 5 mm -> 1 cm -> 2 cm -> 1 mm.
+pub fn next_align_step(mm: i32) -> i32 {
+    let cur = normalize_align_step(mm);
+    let i = ALIGN_STEPS_MM.iter().position(|&s| s == cur).unwrap_or(0);
+    ALIGN_STEPS_MM[(i + 1) % ALIGN_STEPS_MM.len()]
+}
+
+/// A step size for the menu (`"1 mm"`, `"5 mm"`, `"1 cm"`, `"2 cm"`).
+pub fn format_align_step(mm: i32) -> String {
+    if mm % 10 == 0 {
+        format!("{} cm", mm / 10)
+    } else {
+        format!("{mm} mm")
+    }
+}
+
 /// Nudges one alignment axis (`0=X left/right`, `1=Y fwd/back`, `2=Z up/down`) by `delta_mm`
 /// (clamped `±1000 mm` = `±100 cm` on X/Y, `±1500 mm` = `±150 cm` on Z).
 pub fn nudge_align_mm(slot: usize, axis: usize, delta_mm: i32) -> [i32; 3] {
@@ -7127,6 +7158,20 @@ mod tests {
         assert_eq!(nudge_align_mm(1, 2, -9999), [1000, -40, -1500]);
         reset_align(1);
         assert!(!has_align_offset(1));
+    }
+
+    #[test]
+    fn manual_alignment_step_sizes_cycle_and_normalize() {
+        assert_eq!(DEFAULT_ALIGN_STEP_MM, 5);
+        assert_eq!(normalize_align_step(7), DEFAULT_ALIGN_STEP_MM);
+        assert_eq!(normalize_align_step(1), 1);
+        assert_eq!(next_align_step(1), 5);
+        assert_eq!(next_align_step(5), 10);
+        assert_eq!(next_align_step(10), 20);
+        assert_eq!(next_align_step(20), 1);
+        assert_eq!(format_align_step(1), "1 mm");
+        assert_eq!(format_align_step(5), "5 mm");
+        assert_eq!(format_align_step(20), "2 cm");
     }
 
     #[test]

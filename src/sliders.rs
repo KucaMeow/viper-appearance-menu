@@ -2591,6 +2591,8 @@ pub struct SliderStore {
     pub hair_rigid_lbs: bool,
     pub cloth_rigid_lbs: bool,
     pub align_contact_mode: crate::height::AlignContactMode,
+    /// Manual alignment step in millimetres (one of `height::ALIGN_STEPS_MM`).
+    pub align_step_mm: i32,
     pub toml_cbbe: Option<CbbeCompatMode>,
     pub toml_native_wardrobe: Option<bool>,
     pub toml_uncapped: Option<bool>,
@@ -2626,6 +2628,7 @@ impl Default for SliderStore {
             hair_rigid_lbs: false,
             cloth_rigid_lbs: false,
             align_contact_mode: crate::height::AlignContactMode::Auto,
+            align_step_mm: crate::height::DEFAULT_ALIGN_STEP_MM,
             toml_cbbe: None,
             toml_native_wardrobe: None,
             toml_uncapped: None,
@@ -2686,6 +2689,7 @@ impl SliderStore {
             hair_rigid_lbs: false,
             cloth_rigid_lbs: false,
             align_contact_mode: toml_align_contact_mode.unwrap_or(crate::height::AlignContactMode::Auto),
+            align_step_mm: crate::height::DEFAULT_ALIGN_STEP_MM,
             toml_cbbe,
             toml_native_wardrobe,
             toml_uncapped,
@@ -2925,6 +2929,11 @@ impl SliderStore {
                         });
                     }
                     "align_contact_mode" => stored_align_mode = crate::height::AlignContactMode::parse_key(v),
+                    "align_step_mm" => {
+                        if let Ok(n) = v.trim().parse::<i32>() {
+                            self.align_step_mm = crate::height::normalize_align_step(n);
+                        }
+                    }
                     "toml_align_contact_mode" => {
                         seen_toml_align_mode = Some(if v.eq_ignore_ascii_case("none") {
                             None
@@ -3262,6 +3271,7 @@ impl SliderStore {
             }
         ));
         out.push_str(&format!("align_contact_mode={}\n", self.align_contact_mode.as_key()));
+        out.push_str(&format!("align_step_mm={}\n", self.align_step_mm));
         out.push_str(&format!(
             "toml_align_contact_mode={}\n",
             self.toml_align_contact_mode
@@ -3787,6 +3797,7 @@ mod tests {
         s.auto_align_intimacy = false;
         s.auto_reset_align_on_exit = false;
         s.align_contact_mode = crate::height::AlignContactMode::Oral;
+        s.align_step_mm = 1;
         s.leads[1].apply_starter(&STARTER_PRESETS[0]);
         s.leads[1].set_height(1.35);
         s.leads[1].set_head_scale(2.50);
@@ -3811,6 +3822,7 @@ mod tests {
         assert!(text.contains("auto_align_intimacy=false"));
         assert!(text.contains("auto_reset_align_on_exit=false"));
         assert!(text.contains("align_contact_mode=oral"));
+        assert!(text.contains("align_step_mm=1"));
         assert!(text.contains("face_sculpt_cheek_s=0.2000"));
         assert!(text.contains("face_sculpt_jaw_wm=0.0045"));
         assert!(text.contains("face_sculpt_jaw_s=0.0800"));
@@ -3825,6 +3837,7 @@ mod tests {
         assert!(!loaded.auto_align_intimacy);
         assert!(!loaded.auto_reset_align_on_exit);
         assert_eq!(loaded.align_contact_mode, crate::height::AlignContactMode::Oral);
+        assert_eq!(loaded.align_step_mm, 1);
         assert_eq!(loaded.leads[1].active_preset, "CBBE Curvy Hourglass");
         assert!((loaded.leads[1].get("gcbreasts") - 0.85).abs() < 0.01);
         assert!((loaded.leads[1].height() - 1.35).abs() < 0.005);

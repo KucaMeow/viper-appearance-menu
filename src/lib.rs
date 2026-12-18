@@ -288,17 +288,18 @@ fn register(m: &mut Mod) {
         let w = wardrobe.clone();
         m.unbound_action("restore", move |g| w.borrow_mut().put_back(g));
     }
-    for &(key_name, axis, delta_mm) in &[
-        ("align_up", 2usize, 20i32),
-        ("align_down", 2, -20),
-        ("align_fwd", 1, 20),
-        ("align_back", 1, -20),
-        ("align_left", 0, -20),
-        ("align_right", 0, 20),
+    // One step of the chosen size (`align_step`, Scene alignment > Manual step size) per press.
+    for &(key_name, axis, dir) in &[
+        ("align_up", 2usize, 1i32),
+        ("align_down", 2, -1),
+        ("align_fwd", 1, 1),
+        ("align_back", 1, -1),
+        ("align_left", 0, -1),
+        ("align_right", 0, 1),
     ] {
         let w = wardrobe.clone();
         m.unbound_action(key_name, move |g| {
-            w.borrow_mut().nudge_scene_align(g, axis, delta_mm);
+            w.borrow_mut().step_scene_align(g, axis, dir);
             Ok(())
         });
     }
@@ -306,6 +307,13 @@ fn register(m: &mut Mod) {
         let w = wardrobe.clone();
         m.unbound_action("align_reset", move |g| {
             w.borrow_mut().reset_scene_align(g);
+            Ok(())
+        });
+    }
+    {
+        let w = wardrobe.clone();
+        m.unbound_action("align_step", move |g| {
+            w.borrow_mut().cycle_align_step(g);
             Ok(())
         });
     }
@@ -1403,7 +1411,7 @@ const BODY_ROWS: Branch = &[
     (Go::HeadScale, "Head size scale", "Scale head size independently from 25% (Pinhead) to 300% (Donkey Kong Mode), or restore to Vanilla (100%). Scales SKEL_Head and all face/eye/hair descendants cleanly after CBBE / vi_body."),
     (Go::FaceSculpt, "Face sculptor", "38 face sliders: 17 LOD0 head-mesh sliders (jaw, chin, cheeks, nose, lips) + 21 skinned face bones (head shape, eyes, ears, teeth, neck) with cutscene persistence. Works alongside CBBE / vi_body and Head Size Scale!"),
     (Go::BreastJiggle, "Jiggle physics (All 5 Zones)", "Tune live dynamic jiggle across ALL 5 body zones (Breasts, Butt/Glutes, Thighs, Belly/Stomach, Male Genitals — 23 verified GTA VI bones) from 0% (Frozen/Off) to 250% (Maximum), with 100% = Vanilla. Uses EMA rest-pose tracking + bounded spring-mass impulse so static CBBE/Wardrobe shapes NEVER stretch."),
-    (Go::SceneAlign, "Scene / intimacy alignment", "Auto-align scaled characters cleanly during bbc-mods intimacy (Pelvis / Oral / Hand contact detection) + manual X/Y/Z fine-tune (±50 cm in 2 cm steps, plus bindable align_* hotkeys)."),
+    (Go::SceneAlign, "Scene / intimacy alignment", "Auto-align scaled characters cleanly during bbc-mods intimacy (Pelvis / Oral / Hand contact detection) + manual X/Y/Z fine-tune (1 mm, 5 mm, 1 cm or 2 cm steps; ±100 cm, height ±150 cm; plus bindable align_* hotkeys)."),
     (Go::ClearBodyShapeMorphs, "Clear Body Shape morphs (for CBBE)", "Removes any old MetaPed Body Shape morph pieces (e.g. Overall override, Breast/Butt/Hip morphs from prior presets) currently worn on this character and in saved Body Only profiles so CBBE / vi_body presets never flash or fight them. Keeps all clothes, hair, face, tattoos, and piercings."),
     (Go::ClearPiercings, "Remove earrings & piercings", "Takes every earring and piercing off this character, and out of its saved Body Only profile and pinned preset so nothing puts them back. For a stuck piece. Put piercings on again from the list afterwards."),
     (Go::OwnBody, "Parts that fit", "Only the kinds of body parts this body has now, and only those made for a man or a woman, whichever you are."),
@@ -7827,6 +7835,19 @@ impl Wardrobe {
         let _ = self.apply_scales_now(g, slot, body_m, head_m, jig_m, true);
     }
 
+    /// One manual alignment step of the chosen size in direction `dir` (`1` or `-1`).
+    fn step_scene_align(&mut self, g: &Game<'_>, axis: usize, dir: i32) {
+        let step = height::normalize_align_step(self.sliders.align_step_mm);
+        self.nudge_scene_align(g, axis, dir.signum() * step);
+    }
+
+    /// Cycles the manual alignment step 1 mm -> 5 mm -> 1 cm -> 2 cm and saves it.
+    fn cycle_align_step(&mut self, g: &Game<'_>) {
+        self.sliders.align_step_mm = height::next_align_step(self.sliders.align_step_mm);
+        self.write_sliders(g);
+        say(g, &format!("Alignment step: {}", height::format_align_step(self.sliders.align_step_mm)));
+    }
+
     fn nudge_scene_align(&mut self, g: &Game<'_>, axis: usize, delta_mm: i32) {
         let slot = self.slider_slot(g);
         let who = if slot == 0 { "Jason" } else { "Lucia" };
@@ -7976,6 +7997,8 @@ impl Wardrobe {
         let auto_reset_lbl = if self.sliders.auto_reset_align_on_exit { "ON" } else { "OFF" };
         let hud_lbl = if self.align_hud { "ON" } else { "OFF" };
         let fmt_cm = |v_mm: i32| format!("{:+.1} cm", v_mm as f32 * 0.1);
+        let step = height::normalize_align_step(self.sliders.align_step_mm);
+        let step_lbl = height::format_align_step(step);
         let rows = alloc::vec![
             Row::action("Auto-align scaled peds in intimacy")
                 .detail(if auto_on { "ON" } else { "OFF" })
@@ -7994,16 +8017,19 @@ impl Wardrobe {
                 .description("Shows a live on-screen readout of active auto-align target, partner distance, bone gap (dx/dy/dz mm), applied auto-align offset vs max limit, and manual offset."),
             Row::action("Height Offset (Z)")
                 .detail(format!("< {} >", fmt_cm(mm[2])))
-                .description(format!("Manual vertical offset for {who} (-150 cm to +150 cm). Stacks additively with Auto-align.")),
+                .description(format!("Manual vertical offset for {who} (-150 cm to +150 cm), {step_lbl} per step; hold Shift / LT for 1/5 steps. Stacks additively with Auto-align.")),
             Row::action("Forward / Back Offset (Y)")
                 .detail(format!("< {} >", fmt_cm(mm[1])))
-                .description(format!("Manual forward/back offset for {who} (-100 cm to +100 cm). Stacks additively with Auto-align.")),
+                .description(format!("Manual forward/back offset for {who} (-100 cm to +100 cm), {step_lbl} per step; hold Shift / LT for 1/5 steps. Stacks additively with Auto-align.")),
             Row::action("Left / Right Offset (X)")
                 .detail(format!("< {} >", fmt_cm(mm[0])))
-                .description(format!("Manual left/right offset for {who} (-100 cm to +100 cm). Stacks additively with Auto-align.")),
+                .description(format!("Manual left/right offset for {who} (-100 cm to +100 cm), {step_lbl} per step; hold Shift / LT for 1/5 steps. Stacks additively with Auto-align.")),
             Row::action("Reset Manual Alignment to 0 cm")
                 .detail(if mm == [0, 0, 0] { String::from("Active") } else { txt })
                 .description(format!("Clears all manual X/Y/Z alignment offsets for {who}.")),
+            Row::action("Manual step size")
+                .detail(format!("< {step_lbl} >"))
+                .description("How far one press moves the character, in this menu and with the align_* hotkeys: 1 mm, 5 mm (default), 1 cm or 2 cm. Select to cycle; also bindable as align_step."),
         ];
         page(ALIGN_EDIT, &format!("Scene alignment: {who}"), rows)
     }
@@ -8053,10 +8079,11 @@ impl Wardrobe {
                     },
                 );
             }
-            4 => self.nudge_scene_align(g, 2, 20),
-            5 => self.nudge_scene_align(g, 1, 20),
-            6 => self.nudge_scene_align(g, 0, 20),
+            4 => self.step_scene_align(g, 2, 1),
+            5 => self.step_scene_align(g, 1, 1),
+            6 => self.step_scene_align(g, 0, 1),
             7 => self.reset_scene_align(g),
+            8 => self.cycle_align_step(g),
             _ => return,
         }
         let updated = self.align_edit_page(g);
@@ -8157,6 +8184,7 @@ impl Wardrobe {
             }
             ALIGN_EDIT => {
                 let mm = height::get_align_mm(slot);
+                let step = height::normalize_align_step(self.sliders.align_step_mm) as f32;
                 let mk_cm = |label: &str, v_mm: i32, limit_mm: i32| {
                     Some(studio_ui::SliderSpec {
                         label: String::from(label),
@@ -8165,7 +8193,7 @@ impl Wardrobe {
                         min: -(limit_mm as f32),
                         max: limit_mm as f32,
                         vanilla: 0.0,
-                        step: 10.0, // 1 cm per standard step
+                        step, // the chosen Manual step size (mm) per standard step
                     })
                 };
                 alloc::vec![
@@ -8330,7 +8358,12 @@ impl Wardrobe {
     ) -> bool {
         let specs = self.studio_slider_specs(g, page_id);
         let Some(Some(spec)) = specs.get(row) else { return false };
-        let next = (spec.cur + spec.step * step_mult).clamp(spec.min, spec.max);
+        let mut delta = spec.step * step_mult;
+        // Alignment is in whole millimetres: a fine (LT / Shift) step below 1 mm still moves 1 mm.
+        if page_id == ALIGN_EDIT && delta != 0.0 && delta.abs() < 1.0 {
+            delta = delta.signum();
+        }
+        let next = (spec.cur + delta).clamp(spec.min, spec.max);
         self.apply_studio_slider_value(g, menu, page_id, row, next, debounced)
     }
 
