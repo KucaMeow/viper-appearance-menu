@@ -729,6 +729,11 @@ static HOOK_ENABLED: AtomicBool = AtomicBool::new(false);
 /// Scaled Hair Mode: `false` (default) = Live GPU strand physics with unscaled body colliders
 /// cleared (`groom[+0xAB] = 0`); `true` = Rigid LBS skinning (`smh_pose` only).
 static HAIR_RIGID_LBS: AtomicBool = AtomicBool::new(false);
+/// Scaled Cloth Mode: `false` (default) = Live GTA VI cloth simulation with scaled `SecMo`
+/// 84-byte colliders (`0x0518_B610` `CAnimDirectorComponentSecMo::Update`); `true` = Rigid LBS
+/// compat fallback (blends `[cloth_inst + 0x1F4/+0x1F8/+0x204]` without ever clearing `0x7C`!).
+static CLOTH_RIGID_LBS: AtomicBool = AtomicBool::new(false);
+static CLOTH_MODE_GEN: AtomicU32 = AtomicU32::new(1);
 
 pub fn hair_rigid_lbs() -> bool {
     HAIR_RIGID_LBS.load(Ordering::Acquire)
@@ -736,6 +741,17 @@ pub fn hair_rigid_lbs() -> bool {
 
 pub fn set_hair_rigid_lbs(rigid: bool) {
     HAIR_RIGID_LBS.store(rigid, Ordering::Release);
+}
+
+pub fn cloth_rigid_lbs() -> bool {
+    CLOTH_RIGID_LBS.load(Ordering::Acquire)
+}
+
+pub fn set_cloth_rigid_lbs(rigid: bool) {
+    let prev = CLOTH_RIGID_LBS.swap(rigid, Ordering::AcqRel);
+    if prev != rigid {
+        CLOTH_MODE_GEN.fetch_add(1, Ordering::AcqRel);
+    }
 }
 
 /// Lock-free, wait-free 3-role `crFrame` signed root-Z shift tracker (adapted from Modmee
@@ -1057,13 +1073,245 @@ pub fn should_clear_groom_colliders(rigid_lbs: bool, hair_hit_active: bool) -> b
     rigid_lbs || !hair_hit_active
 }
 
-/// Returns `true` when `SecMo::SyncNodeFlags` / `InitNodeFlags` should temporarily switch cloth
-/// (`crmtNodeCloth` / `crmtNodeSecondaryMotion`) into pure GPU-skinned LBS mode for a scaled
-/// protagonist (`body_mult != 1.00x`, not yielding). At `1.00x` (even with custom jiggle/head),
-/// returns `false` so native GTA VI cloth physics runs 100% untouched!
+/// Returns `true` when `SecMo::SyncNodeFlags` should blend cloth into the optional Rigid LBS
+/// compat fallback (`cloth_rigid_lbs == true` AND `body_mult != 1.00x`, not yielding).
+/// In default `Live Physics` mode (`cloth_rigid_lbs == false`), ALWAYS returns `false` so live
+/// GTA VI cloth simulation stays active with scaled `SecMo` colliders!
 #[inline]
-pub fn should_use_skinned_cloth(mult_x100: u16, yielding: bool) -> bool {
-    !yielding && mult_x100 != VANILLA_X100
+pub fn should_use_skinned_cloth(mult_x100: u16, yielding: bool, cloth_rigid_lbs: bool) -> bool {
+    cloth_rigid_lbs && !yielding && mult_x100 != VANILLA_X100
+}
+
+/// Byte stride of one packed `CAnimDirectorComponentSecMo` GPU/CPU cloth collider entry in
+/// `[secmo + 0xC8]` (count at `[secmo + 0xC4]`, populated by `0x002C_0BA0` -> `0x04DB_6760`).
+pub const SECMO_CLOTH_COL_STRIDE: usize = 0x54;
+
+/// Maximum ped-body cloth collider radius (m) & axial length (m) scaled in-place.
+/// Protects world walls/floors/vehicles from ever being scaled if they appear in the gather list.
+pub const SECMO_COL_MAX_RADIUS: f32 = 0.65;
+pub const SECMO_COL_MAX_LENGTH: f32 = 1.20;
+pub const SECMO_COL_MAX_EXTENT: f32 = 0.80;
+
+/// Classification of one packed 84-byte (`0x54`) `SecMo` cloth collider scaled by
+/// [`scale_secmo_cloth_collider_84`].
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum ClothColKind {
+    Untouched,
+    SphereOrCapsule,
+    TaperedCapsuleFp16,
+    BoxOrEllipsoid,
+    OtherFloat3,
+}
+
+/// Decodes an IEEE-754 binary16 (`u16`) to `f32` (`no_std`).
+#[inline]
+pub fn f16_to_f32(bits: u16) -> f32 {
+    let sign = ((bits & 0x8000) as u32) << 16;
+    let exp = ((bits >> 10) & 0x1F) as u32;
+    let mant = (bits & 0x03FF) as u32;
+    if exp == 0 {
+        if mant == 0 {
+            return f32::from_bits(sign);
+        }
+        let mut m = mant;
+        let mut e = 113u32;
+        while (m & 0x0400) == 0 {
+            m <<= 1;
+            e -= 1;
+        }
+        return f32::from_bits(sign | (e << 23) | ((m & 0x03FF) << 13));
+    }
+    if exp == 31 {
+        return f32::from_bits(sign | 0x7F80_0000 | (mant << 13));
+    }
+    f32::from_bits(sign | ((exp + 112) << 23) | (mant << 13))
+}
+
+/// Encodes an `f32` to IEEE-754 binary16 (`u16`, round-to-nearest-even, `no_std`).
+#[inline]
+pub fn f32_to_f16(v: f32) -> u16 {
+    let bits = v.to_bits();
+    let sign = ((bits >> 16) & 0x8000) as u16;
+    let exp = ((bits >> 23) & 0xFF) as i32;
+    let mant = bits & 0x007F_FFFF;
+    if exp == 255 {
+        return sign | 0x7C00 | if mant != 0 { 0x0200 } else { 0 };
+    }
+    let h_exp = exp - 112;
+    if h_exp >= 31 {
+        return sign | 0x7BFF;
+    }
+    if h_exp <= 0 {
+        if h_exp < -10 {
+            return sign;
+        }
+        let shift = (14 - h_exp) as u32;
+        let m = ((mant | 0x0080_0000) + (1u32 << (shift - 1))) >> shift;
+        return sign | (m as u16);
+    }
+    let rounded = mant + 0x0FFF + ((mant >> 13) & 1);
+    if (rounded & 0x0080_0000) != 0 {
+        let next_exp = h_exp + 1;
+        if next_exp >= 31 {
+            return sign | 0x7BFF;
+        }
+        return sign | ((next_exp as u16) << 10);
+    }
+    sign | ((h_exp as u16) << 10) | ((rounded >> 13) as u16)
+}
+
+#[inline]
+fn col_rd_f32(b: &[u8; SECMO_CLOTH_COL_STRIDE], off: usize) -> f32 {
+    f32::from_le_bytes([b[off], b[off + 1], b[off + 2], b[off + 3]])
+}
+
+#[inline]
+fn col_wr_f32(b: &mut [u8; SECMO_CLOTH_COL_STRIDE], off: usize, v: f32) {
+    b[off..off + 4].copy_from_slice(&v.to_le_bytes());
+}
+
+#[inline]
+fn col_rd_u16(b: &[u8; SECMO_CLOTH_COL_STRIDE], off: usize) -> u16 {
+    u16::from_le_bytes([b[off], b[off + 1]])
+}
+
+#[inline]
+fn col_wr_u16(b: &mut [u8; SECMO_CLOTH_COL_STRIDE], off: usize, v: u16) {
+    b[off..off + 2].copy_from_slice(&v.to_le_bytes());
+}
+
+/// Scales one packed 84-byte (`0x54`) `SecMo` cloth collider entry in-place by `scale`
+/// (`desired` height multiplier relative to vanilla `1.00x`).
+///
+/// Exact GTA VI `1.0.2.1` `PACK_SHAPE` (`0x144DB6950`) encoding:
+/// - `shape_type = entry[0x0C] & 0x3F`:
+///   - `0x02` (Sphere `in=0` / Capsule `in=1`): `[+0x00]=r0, [+0x04]=r1, [+0x08]=len` (`f32`)
+///   - `0x10` (Box / Ellipsoid `in=15,16`): `[+0x00..+0x0C]` (`[f32; 3]`)
+///   - `0x14` (Tapered Capsule `in=18` FP16): `[u16; 6]` = `[f16(r0), f16(r1), 0x3C00, 0, f16(len), 0]`
+///     (or raw `[f32; 3]` fallback if `in=20` without the `0x3C00/0/0` FP16 sentinel)
+///   - `0x04 | 0x06 | 0x11` (other `0x178057` fallthrough shapes): raw `[f32; 3]`
+///
+/// Returns `(kind, sample_before, sample_after)`.
+pub fn scale_secmo_cloth_collider_84(
+    entry: &mut [u8; SECMO_CLOTH_COL_STRIDE],
+    scale: f32,
+) -> (ClothColKind, f32, f32) {
+    if !scale.is_finite()
+        || !(MIN_SCALE..=MAX_SCALE).contains(&scale)
+        || (scale - 1.0).abs() < 0.005
+    {
+        return (ClothColKind::Untouched, 0.0, 0.0);
+    }
+    let shape_type = entry[0x0C] & 0x3F;
+    match shape_type {
+        0x02 => {
+            let r0 = col_rd_f32(entry, 0x00);
+            let r1 = col_rd_f32(entry, 0x04);
+            let len = col_rd_f32(entry, 0x08);
+            if r0.is_finite()
+                && r1.is_finite()
+                && len.is_finite()
+                && r0 > 0.001
+                && r0 <= SECMO_COL_MAX_RADIUS
+                && r1 > 0.001
+                && r1 <= SECMO_COL_MAX_RADIUS
+                && len >= 0.0
+                && len <= SECMO_COL_MAX_LENGTH
+            {
+                let nr0 = r0 * scale;
+                let nr1 = r1 * scale;
+                let nlen = len * scale;
+                col_wr_f32(entry, 0x00, nr0);
+                col_wr_f32(entry, 0x04, nr1);
+                col_wr_f32(entry, 0x08, nlen);
+                (ClothColKind::SphereOrCapsule, r0, nr0)
+            } else {
+                (ClothColKind::Untouched, 0.0, 0.0)
+            }
+        }
+        0x14 => {
+            let w0 = col_rd_u16(entry, 0x00);
+            let w1 = col_rd_u16(entry, 0x02);
+            let w2 = col_rd_u16(entry, 0x04);
+            let w3 = col_rd_u16(entry, 0x06);
+            let w4 = col_rd_u16(entry, 0x08);
+            let w5 = col_rd_u16(entry, 0x0A);
+            if w2 == 0x3C00 && w3 == 0 && w5 == 0 {
+                let r0 = f16_to_f32(w0);
+                let r1 = f16_to_f32(w1);
+                let len = f16_to_f32(w4);
+                if r0.is_finite()
+                    && r1.is_finite()
+                    && len.is_finite()
+                    && r0 > 0.001
+                    && r0 <= SECMO_COL_MAX_RADIUS
+                    && r1 > 0.001
+                    && r1 <= SECMO_COL_MAX_RADIUS
+                    && len >= 0.0
+                    && len <= SECMO_COL_MAX_LENGTH
+                {
+                    let nr0 = r0 * scale;
+                    let nr1 = r1 * scale;
+                    let nlen = len * scale;
+                    col_wr_u16(entry, 0x00, f32_to_f16(nr0));
+                    col_wr_u16(entry, 0x02, f32_to_f16(nr1));
+                    col_wr_u16(entry, 0x08, f32_to_f16(nlen));
+                    return (ClothColKind::TaperedCapsuleFp16, r0, nr0);
+                }
+                return (ClothColKind::Untouched, 0.0, 0.0);
+            }
+            let x = col_rd_f32(entry, 0x00);
+            let y = col_rd_f32(entry, 0x04);
+            let z = col_rd_f32(entry, 0x08);
+            if x.is_finite()
+                && y.is_finite()
+                && z.is_finite()
+                && x >= 0.0
+                && y >= 0.0
+                && z >= 0.0
+                && x <= SECMO_COL_MAX_EXTENT
+                && y <= SECMO_COL_MAX_EXTENT
+                && z <= SECMO_COL_MAX_EXTENT
+                && x.max(y).max(z) > 0.001
+            {
+                col_wr_f32(entry, 0x00, x * scale);
+                col_wr_f32(entry, 0x04, y * scale);
+                col_wr_f32(entry, 0x08, z * scale);
+                (ClothColKind::OtherFloat3, x, x * scale)
+            } else {
+                (ClothColKind::Untouched, 0.0, 0.0)
+            }
+        }
+        0x10 | 0x04 | 0x06 | 0x11 => {
+            let x = col_rd_f32(entry, 0x00);
+            let y = col_rd_f32(entry, 0x04);
+            let z = col_rd_f32(entry, 0x08);
+            if x.is_finite()
+                && y.is_finite()
+                && z.is_finite()
+                && x >= 0.0
+                && y >= 0.0
+                && z >= 0.0
+                && x <= SECMO_COL_MAX_EXTENT
+                && y <= SECMO_COL_MAX_EXTENT
+                && z <= SECMO_COL_MAX_EXTENT
+                && x.max(y).max(z) > 0.001
+            {
+                col_wr_f32(entry, 0x00, x * scale);
+                col_wr_f32(entry, 0x04, y * scale);
+                col_wr_f32(entry, 0x08, z * scale);
+                let kind = if shape_type == 0x10 {
+                    ClothColKind::BoxOrEllipsoid
+                } else {
+                    ClothColKind::OtherFloat3
+                };
+                (kind, x, x * scale)
+            } else {
+                (ClothColKind::Untouched, 0.0, 0.0)
+            }
+        }
+        _ => (ClothColKind::Untouched, 0.0, 0.0),
+    }
 }
 
 /// Returns `true` when a tracked protagonist is scaled (`< 1.0` OR `> 1.0`), head-scaled, or
@@ -2720,20 +2968,27 @@ mod runtime {
         0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x60,
     ];
 
-    /// Verified GTA VI 1.0.2.1 `CAnimDirectorComponentSecMo::SyncNodeFlags(ctx, node)` (`0x02BA_5D80`)
-    /// & `InitNodeFlags(ctx, node)` (`0x02BA_64C0`). Scoped 4-field save/restore (identical to
-    /// Rockstar's native cloth-LOD switch used in `chainsaw`, `VISF`, and `lucia-emotes`): switches
-    /// `crmtNodeCloth` to clean GPU-skinned LBS while body height `!= 1.00x` so unscaled `1.00x`
-    /// torso/hip colliders NEVER balloon shirts outward into a cone, and restores 100% vanilla
-    /// cloth simulation the exact frame height returns to `1.00x`!
+    /// Verified GTA VI 1.0.2.1 `CAnimDirectorComponentSecMo::Update(secmo)` (`0x0518_B610`):
+    /// calls `0x002C_0BA0` (`GatherClothColliders`) to populate & sort the 84-byte (`0x54`) cloth
+    /// collider array at `[secmo + 0xC8]` (count `[secmo + 0xC4]`). In default `Live Physics` mode,
+    /// we scale every ped-body collider dimension right after `orig(secmo)` returns so shirts &
+    /// dresses keep 100% REAL LIVE CLOTH PHYSICS at `< 1.00x` and `> 1.00x` with zero cone ballooning
+    /// and ZERO teardown/UAF crashes!
+    const RVA_SECMO_UPDATE: u32 = 0x0518_B610;
+    const PROLOGUE_SECMO_UPDATE: &[u8] = &[
+        0x56, 0x57, 0x48, 0x81, 0xEC, 0x28, 0x01, 0x00, 0x00, 0xC7, 0x81, 0xC4, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x48, 0x89, 0xCE,
+    ];
+
+    /// Verified GTA VI 1.0.2.1 `CAnimDirectorComponentSecMo::SyncNodeFlags(ctx, node)` (`0x02BA_5D80`):
+    /// ONLY active when the user opts into the `Rigid LBS` compat fallback toggle!
+    /// NEVER mutates `[comp + 0x1F0]` (no `0x7C` bit clears -> ZERO `0x14129FFD0` / `0x1404E1940`
+    /// collider unregistration/UAF crashes at `+0x4F01D33` / `+0x4F01E0B`!). Simply blends
+    /// `[node->0x40 + 0x1F4 / +0x1F8 / +0x204]` to LBS (`weight=0.0, lod=3`) after `orig(ctx, node)`.
     const RVA_SECMO_SYNC_NODE_FLAGS: u32 = 0x02BA_5D80;
     const PROLOGUE_SECMO_SYNC_NODE_FLAGS: &[u8] = &[
         0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x89, 0xCF, 0x48, 0x89, 0xD6, 0x48, 0x8B,
         0x4A, 0x40,
-    ];
-    const RVA_SECMO_INIT_NODE_FLAGS: u32 = 0x02BA_64C0;
-    const PROLOGUE_SECMO_INIT_NODE_FLAGS: &[u8] = &[
-        0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x19, 0x48, 0x89, 0xD6,
     ];
     #[allow(dead_code)]
     const RVA_ANIM_DIR_UPDATE_MOTION: u32 = 0x04EE_CDC0;
@@ -2758,14 +3013,15 @@ mod runtime {
     ];
 
     static ORIG_SMH_BUILD_SIM_DISPATCH: AtomicUsize = AtomicUsize::new(0);
+    static ORIG_SECMO_UPDATE: AtomicUsize = AtomicUsize::new(0);
     static ORIG_SECMO_SYNC_NODE_FLAGS: AtomicUsize = AtomicUsize::new(0);
-    static ORIG_SECMO_INIT_NODE_FLAGS: AtomicUsize = AtomicUsize::new(0);
     #[allow(dead_code)]
     static ORIG_ANIM_DIR_UPDATE_MOTION: AtomicUsize = AtomicUsize::new(0);
     static ORIG_POSE_JOB: AtomicUsize = AtomicUsize::new(0);
     static ORIG_COPY_JOB: AtomicUsize = AtomicUsize::new(0);
     const MAX_SECMO_SLOTS: usize = 6;
     static SECMO_PROBE_LOGGED: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+    static SECMO_LOGGED_GEN: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
     static SECMO_SAVED_PTR: [[AtomicUsize; MAX_SECMO_SLOTS]; 2] = [
         [const { AtomicUsize::new(0) }; MAX_SECMO_SLOTS],
         [const { AtomicUsize::new(0) }; MAX_SECMO_SLOTS],
@@ -4176,6 +4432,7 @@ mod runtime {
     fn secmo_scaled_comp(ctx: usize) -> Option<(usize, usize, u16)> {
         if !HOOK_ENABLED.load(Ordering::Relaxed)
             || !TRACKED_NON_EMPTY.load(Ordering::Relaxed)
+            || !CLOTH_RIGID_LBS.load(Ordering::Relaxed)
             || !valid_ptr(ctx)
         {
             return None;
@@ -4184,68 +4441,126 @@ mod runtime {
         let anim_dir = rd::<usize>(comp + 0x08).filter(|&p| valid_ptr(p))?;
         let ent = rd::<usize>(anim_dir).filter(|&p| valid_ptr(p))?;
         let (slot, mult_x100) = lookup_tracked_ped(ent)?;
-        should_use_skinned_cloth(mult_x100, slot_yielding_active(slot)).then_some((comp, slot, mult_x100))
+        should_use_skinned_cloth(mult_x100, slot_yielding_active(slot), true)
+            .then_some((comp, slot, mult_x100))
     }
 
-    /// Scoped detour of `CAnimDirectorComponentSecMo::SyncNodeFlags(ctx, node)` (`0x02BA_5D80`):
-    /// temporarily masks `[comp + 0x1F0]` (`& !0x7C`), sets cloth LOD (`+0x184/+0x188`) to `3.0`,
-    /// and weight (`+0x18C`) to `0.0` ONLY during `orig(ctx, node)` while body height `!= 1.00x`,
-    /// then **immediately restores all 4 fields** on return!
-    /// Shirts/dresses skin cleanly onto the scaled skeleton (zero unscaled-collider A-line cone!)
-    /// and resume 100% vanilla cloth physics the exact frame height returns to `1.00x`.
+    /// Post-hook on `CAnimDirectorComponentSecMo::Update(secmo)` (`0x0518_B610`):
+    /// lets GTA VI gather & sort ALL 84-byte (`0x54`) cloth colliders into `[secmo + 0xC8]`
+    /// (count `[secmo + 0xC4]`), then in default `Live Physics` mode (`CLOTH_RIGID_LBS == false`)
+    /// scales every ped-body collider's dimensions by the tracked protagonist's `desired` height!
+    /// Keeps shirt & dress cloth simulation 100% LIVE at `< 1.00x` & `> 1.00x` with zero A-line
+    /// cone ballooning and ZERO collider teardown/UAF crashes!
+    unsafe extern "win64" fn hook_secmo_update(secmo: usize) {
+        let orig = ORIG_SECMO_UPDATE.load(Ordering::Acquire);
+        if orig == 0 {
+            return;
+        }
+        let f: unsafe extern "win64" fn(usize) = core::mem::transmute(orig);
+        f(secmo);
+
+        if !HOOK_ENABLED.load(Ordering::Relaxed)
+            || !TRACKED_NON_EMPTY.load(Ordering::Relaxed)
+            || CLOTH_RIGID_LBS.load(Ordering::Relaxed)
+            || !valid_ptr(secmo)
+        {
+            return;
+        }
+        let Some(anim_dir) = rd::<usize>(secmo + 0x08).filter(|&p| valid_ptr(p)) else {
+            return;
+        };
+        let Some(ent) = rd::<usize>(anim_dir).filter(|&p| valid_ptr(p)) else {
+            return;
+        };
+        let Some((slot, mult_x100)) = lookup_tracked_ped(ent) else {
+            return;
+        };
+        if mult_x100 == VANILLA_X100 || slot_yielding_active(slot) {
+            return;
+        }
+        let count = rd::<u32>(secmo + 0xC4).unwrap_or(0) as usize;
+        if count == 0 || count > 512 {
+            return;
+        }
+        let Some(arr) = rd::<usize>(secmo + 0xC8).filter(|&p| valid_ptr(p)) else {
+            return;
+        };
+        let scale = from_x100(mult_x100);
+        let mut scaled = 0usize;
+        let mut n_sc = 0usize;
+        let mut n_tap = 0usize;
+        let mut n_box = 0usize;
+        let mut n_oth = 0usize;
+        let mut sample_before = 0.0f32;
+        let mut sample_after = 0.0f32;
+
+        for i in 0..count {
+            let entry_ptr = arr + i * SECMO_CLOTH_COL_STRIDE;
+            let mut buf = [0u8; SECMO_CLOTH_COL_STRIDE];
+            if !crate::safe_mem::try_read_bytes(entry_ptr, &mut buf) {
+                break;
+            }
+            let (kind, b0, a0) = scale_secmo_cloth_collider_84(&mut buf, scale);
+            if kind != ClothColKind::Untouched {
+                // Only write back the 12 modified dimension bytes (`+0x00..+0x0C`) to keep the
+                // rest of the 84-byte GPU collider struct (transforms, flags, sort keys) pristine!
+                core::ptr::copy_nonoverlapping(buf.as_ptr(), entry_ptr as *mut u8, 12);
+                scaled += 1;
+                if sample_before == 0.0 && b0 > 0.0 {
+                    sample_before = b0;
+                    sample_after = a0;
+                }
+                match kind {
+                    ClothColKind::SphereOrCapsule => n_sc += 1,
+                    ClothColKind::TaperedCapsuleFp16 => n_tap += 1,
+                    ClothColKind::BoxOrEllipsoid => n_box += 1,
+                    ClothColKind::OtherFloat3 => n_oth += 1,
+                    ClothColKind::Untouched => {}
+                }
+            }
+        }
+
+        let gen = CLOTH_MODE_GEN.load(Ordering::Relaxed);
+        if scaled > 0 && SECMO_LOGGED_GEN[slot].swap(gen, Ordering::AcqRel) != gen {
+            let who = if slot == 0 { "Jason" } else { "Lucia" };
+            viper::log!(
+                "height: SecMo live cloth colliders scaled on {who} (scale={scale:.2}x, count={count}, scaled={scaled}, sc={n_sc}, tap={n_tap}, box={n_box}, oth={n_oth}, r0={sample_before:.3}->{sample_after:.3})"
+            );
+        }
+    }
+
+    /// Safe post-blend detour of `CAnimDirectorComponentSecMo::SyncNodeFlags(ctx, node)` (`0x02BA_5D80`):
+    /// - In default `Live Physics` mode (`CLOTH_RIGID_LBS == false`): pure zero-overhead pass-through!
+    /// - In optional `Rigid LBS` compat fallback (`CLOTH_RIGID_LBS == true` + body height `!= 1.00x`):
+    ///   calls `orig(ctx, node)` FIRST with ZERO writes to `[comp + 0x1F0]` (NEVER clears `0x7C`,
+    ///   NEVER invokes `0x14129FFD0` / `0x1404E1940` collider unregister/free -> 0% UAF crash risk!),
+    ///   then blends `[node->0x40 + 0x1F4 / +0x1F8 / +0x204]` cleanly to GPU-skinned LBS (`weight=0.0, lod=3`).
     unsafe extern "win64" fn hook_secmo_sync_node_flags(ctx: usize, node: usize) {
         let orig = ORIG_SECMO_SYNC_NODE_FLAGS.load(Ordering::Acquire);
         if orig == 0 {
             return;
         }
         let f: unsafe extern "win64" fn(usize, usize) = core::mem::transmute(orig);
-        if let Some((comp, slot, mult_x100)) = secmo_scaled_comp(ctx) {
-            let p_1f0 = (comp + 0x1F0) as *mut u8;
-            let p_184 = (comp + 0x184) as *mut f32;
-            let p_188 = (comp + 0x188) as *mut f32;
-            let p_18c = (comp + 0x18C) as *mut f32;
-            let orig_1f0 = p_1f0.read();
-            let orig_184 = p_184.read_unaligned();
-            let orig_188 = p_188.read_unaligned();
-            let orig_18c = p_18c.read_unaligned();
-            p_1f0.write(orig_1f0 & !0x7C);
-            p_184.write_unaligned(3.0f32);
-            p_188.write_unaligned(3.0f32);
-            p_18c.write_unaligned(0.0f32);
-            f(ctx, node);
-            p_1f0.write(orig_1f0);
-            p_184.write_unaligned(orig_184);
-            p_188.write_unaligned(orig_188);
-            p_18c.write_unaligned(orig_18c);
-            if !SECMO_PROBE_LOGGED[slot].swap(true, Ordering::AcqRel) {
-                let who = if slot == 0 { "Jason" } else { "Lucia" };
-                viper::log!(
-                    "height: SecMo::SyncNodeFlags switched cloth to GPU-skinned LBS on {who} (scale={:.2}x)",
-                    from_x100(mult_x100),
-                );
-            }
-        } else {
-            f(ctx, node);
-        }
-    }
+        f(ctx, node);
 
-    /// Scoped detour of `CAnimDirectorComponentSecMo::InitNodeFlags(ctx, node)` (`0x02BA_64C0`):
-    /// keeps outfit/cloth rebuilds cleanly GPU-skinned while body height `!= 1.00x`, restoring
-    /// `[comp + 0x1F0]` immediately on return.
-    unsafe extern "win64" fn hook_secmo_init_node_flags(ctx: usize, node: usize) {
-        let orig = ORIG_SECMO_INIT_NODE_FLAGS.load(Ordering::Acquire);
-        if orig == 0 {
-            return;
-        }
-        let f: unsafe extern "win64" fn(usize, usize) = core::mem::transmute(orig);
-        if let Some((comp, _, _)) = secmo_scaled_comp(ctx) {
-            let p_1f0 = (comp + 0x1F0) as *mut u8;
-            let orig_1f0 = p_1f0.read();
-            p_1f0.write(orig_1f0 & !0x7C);
-            f(ctx, node);
-            p_1f0.write(orig_1f0);
-        } else {
-            f(ctx, node);
+        if let Some((_, slot, mult_x100)) = secmo_scaled_comp(ctx) {
+            if valid_ptr(node) {
+                if let Some(cloth_inst) = rd::<usize>(node + 0x40).filter(|&p| valid_ptr(p)) {
+                    wr_f32(cloth_inst + 0x1F4, 0.0f32);
+                    wr_f32(cloth_inst + 0x1F8, 3.0f32);
+                    if let Some(cur_lod) = rd::<u8>(cloth_inst + 0x204) {
+                        wr::<u8>(cloth_inst + 0x204, (cur_lod & 0xF8) | 3);
+                    }
+                    let gen = CLOTH_MODE_GEN.load(Ordering::Relaxed);
+                    if SECMO_LOGGED_GEN[slot].swap(gen, Ordering::AcqRel) != gen {
+                        let who = if slot == 0 { "Jason" } else { "Lucia" };
+                        viper::log!(
+                            "height: SecMo::SyncNodeFlags blended cloth to Rigid LBS fallback on {who} (scale={:.2}x, zero collider teardown)",
+                            from_x100(mult_x100),
+                        );
+                    }
+                }
+            }
         }
     }
 
@@ -4530,20 +4845,20 @@ mod runtime {
                 &ORIG_SMH_BUILD_SIM_DISPATCH,
             )
         };
+        let m_secmo = unsafe {
+            crate::wardrobe_native::detour_or_chain_rva(
+                RVA_SECMO_UPDATE,
+                PROLOGUE_SECMO_UPDATE,
+                hook_secmo_update as *const () as usize,
+                &ORIG_SECMO_UPDATE,
+            )
+        };
         let m_sync = unsafe {
             crate::wardrobe_native::detour_or_chain_rva(
                 RVA_SECMO_SYNC_NODE_FLAGS,
                 PROLOGUE_SECMO_SYNC_NODE_FLAGS,
                 hook_secmo_sync_node_flags as *const () as usize,
                 &ORIG_SECMO_SYNC_NODE_FLAGS,
-            )
-        };
-        let m_init = unsafe {
-            crate::wardrobe_native::detour_or_chain_rva(
-                RVA_SECMO_INIT_NODE_FLAGS,
-                PROLOGUE_SECMO_INIT_NODE_FLAGS,
-                hook_secmo_init_node_flags as *const () as usize,
-                &ORIG_SECMO_INIT_NODE_FLAGS,
             )
         };
         let m_pjob = unsafe {
@@ -4563,8 +4878,8 @@ mod runtime {
             )
         };
         viper::log!(
-            "height: hooks ready (ApplyScale={:?}, SetMatrix={:?}, PoseUpdate={:?}, SkelUpdate={:?}, SmhBBox={:?}, SmhSim={:?}, SecMoSync={:?}, SecMoInit={:?}, PoseJob={:?}, CopyJob={:?})",
-            m_apply, m_mat, m_pose, m_upd, m_smh, m_sim, m_sync, m_init, m_pjob, m_cjob
+            "height: hooks ready (ApplyScale={:?}, SetMatrix={:?}, PoseUpdate={:?}, SkelUpdate={:?}, SmhBBox={:?}, SmhSim={:?}, SecMoUpdate={:?}, SecMoSync={:?}, PoseJob={:?}, CopyJob={:?})",
+            m_apply, m_mat, m_pose, m_upd, m_smh, m_sim, m_secmo, m_sync, m_pjob, m_cjob
         );
     }
 
@@ -5841,14 +6156,18 @@ mod tests {
         assert!(work_clean.abs() < 1e-5, "input copy must strip positive lift back to 0.0, got {work_clean}");
 
         // 4. Preserving groom[+0xAB] colliders when Live Physics + hair_hit active,
-        //    and switching SecMo cloth to GPU-skinned LBS strictly when body height != 1.00x!
+        //    keeping Live Physics cloth ON by default (`cloth_rigid_lbs == false`),
+        //    and only engaging Rigid LBS cloth fallback when explicitly toggled!
         assert!(!should_clear_groom_colliders(false, true));
         assert!(should_clear_groom_colliders(true, true));
         assert!(should_clear_groom_colliders(false, false));
-        assert!(!should_use_skinned_cloth(VANILLA_X100, false));
-        assert!(should_use_skinned_cloth(75, false));
-        assert!(should_use_skinned_cloth(125, false));
-        assert!(!should_use_skinned_cloth(75, true));
+        assert!(!should_use_skinned_cloth(VANILLA_X100, false, false));
+        assert!(!should_use_skinned_cloth(75, false, false));
+        assert!(!should_use_skinned_cloth(125, false, false));
+        assert!(!should_use_skinned_cloth(VANILLA_X100, false, true));
+        assert!(should_use_skinned_cloth(75, false, true));
+        assert!(should_use_skinned_cloth(125, false, true));
+        assert!(!should_use_skinned_cloth(75, true, true));
 
         // 5. Rotating scratch frame (`state -> fresh_work2`, then partial `fresh_work2 -> hair/cloth`
         //    with `lim = 0x180 < state_bytes` BEFORE `PoseJob` ever sees `fresh_work2`).
@@ -5904,5 +6223,74 @@ mod tests {
         assert!(strip_wr.unwrap().abs() < 1e-5);
         tr.reset();
         assert!(!tr.has_recorded_shift());
+    }
+
+    #[test]
+    fn f16_codec_and_secmo_cloth_collider_84_scaling() {
+        assert_eq!(f32_to_f16(1.0), 0x3C00);
+        assert_eq!(f16_to_f32(0x3C00), 1.0);
+        assert_eq!(f32_to_f16(0.0), 0x0000);
+        assert_eq!(f16_to_f32(0x0000), 0.0);
+        for &v in &[0.025f32, 0.085, 0.125, 0.240, 0.450] {
+            let h = f32_to_f16(v);
+            let back = f16_to_f32(h);
+            assert!((back - v).abs() < 5e-4, "f16 round-trip failed for {v}: got {back}");
+        }
+
+        // 1. Capsule (out_type 0x02) scaled at 0.67x
+        let mut cap = [0u8; SECMO_CLOTH_COL_STRIDE];
+        cap[0x00..0x04].copy_from_slice(&0.14f32.to_le_bytes());
+        cap[0x04..0x08].copy_from_slice(&0.14f32.to_le_bytes());
+        cap[0x08..0x0C].copy_from_slice(&0.32f32.to_le_bytes());
+        cap[0x0C] = 0xC0 | 0x02; // high bits must stay preserved!
+        let (k, b0, a0) = scale_secmo_cloth_collider_84(&mut cap, 0.67);
+        assert_eq!(k, ClothColKind::SphereOrCapsule);
+        assert!((b0 - 0.14).abs() < 1e-6);
+        assert!((a0 - 0.14 * 0.67).abs() < 1e-5);
+        assert!((col_rd_f32(&cap, 0x04) - 0.14 * 0.67).abs() < 1e-5);
+        assert!((col_rd_f32(&cap, 0x08) - 0.32 * 0.67).abs() < 1e-5);
+        assert_eq!(cap[0x0C], 0xC2);
+
+        // 2. Tapered Capsule FP16 (out_type 0x14, w2=0x3C00, w3=0, w5=0) scaled at 0.75x
+        let mut tap = [0u8; SECMO_CLOTH_COL_STRIDE];
+        col_wr_u16(&mut tap, 0x00, f32_to_f16(0.16));
+        col_wr_u16(&mut tap, 0x02, f32_to_f16(0.11));
+        col_wr_u16(&mut tap, 0x04, 0x3C00); // constant 1.0 sentinel
+        col_wr_u16(&mut tap, 0x06, 0x0000);
+        col_wr_u16(&mut tap, 0x08, f32_to_f16(0.28));
+        col_wr_u16(&mut tap, 0x0A, 0x0000);
+        tap[0x0C] = 0x14;
+        let (k, _, _) = scale_secmo_cloth_collider_84(&mut tap, 0.75);
+        assert_eq!(k, ClothColKind::TaperedCapsuleFp16);
+        assert!((f16_to_f32(col_rd_u16(&tap, 0x00)) - 0.12).abs() < 1e-3);
+        assert!((f16_to_f32(col_rd_u16(&tap, 0x02)) - 0.0825).abs() < 1e-3);
+        assert_eq!(col_rd_u16(&tap, 0x04), 0x3C00, "1.0 sentinel must stay untouched");
+        assert_eq!(col_rd_u16(&tap, 0x06), 0x0000);
+        assert!((f16_to_f32(col_rd_u16(&tap, 0x08)) - 0.21).abs() < 1e-3);
+        assert_eq!(col_rd_u16(&tap, 0x0A), 0x0000);
+
+        // 3. Box / Ellipsoid (out_type 0x10) scaled up at 1.25x
+        let mut bx = [0u8; SECMO_CLOTH_COL_STRIDE];
+        bx[0x00..0x04].copy_from_slice(&0.18f32.to_le_bytes());
+        bx[0x04..0x08].copy_from_slice(&0.12f32.to_le_bytes());
+        bx[0x08..0x0C].copy_from_slice(&0.22f32.to_le_bytes());
+        bx[0x0C] = 0x10;
+        let (k, _, _) = scale_secmo_cloth_collider_84(&mut bx, 1.25);
+        assert_eq!(k, ClothColKind::BoxOrEllipsoid);
+        assert!((col_rd_f32(&bx, 0x00) - 0.225).abs() < 1e-5);
+        assert!((col_rd_f32(&bx, 0x04) - 0.150).abs() < 1e-5);
+        assert!((col_rd_f32(&bx, 0x08) - 0.275).abs() < 1e-5);
+
+        // 4. Giant world/wall/car collider (r = 2.5m) MUST be ignored (untouched)!
+        let mut wall = [0u8; SECMO_CLOTH_COL_STRIDE];
+        wall[0x00..0x04].copy_from_slice(&2.50f32.to_le_bytes());
+        wall[0x04..0x08].copy_from_slice(&2.50f32.to_le_bytes());
+        wall[0x08..0x0C].copy_from_slice(&4.00f32.to_le_bytes());
+        wall[0x0C] = 0x02;
+        assert_eq!(scale_secmo_cloth_collider_84(&mut wall, 0.67).0, ClothColKind::Untouched);
+        assert!((col_rd_f32(&wall, 0x00) - 2.50).abs() < 1e-6);
+
+        // 5. Vanilla 1.00x MUST be a strict no-op!
+        assert_eq!(scale_secmo_cloth_collider_84(&mut cap, 1.00).0, ClothColKind::Untouched);
     }
 }

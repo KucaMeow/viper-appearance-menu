@@ -7296,6 +7296,11 @@ impl Wardrobe {
         } else {
             "Live Physics"
         };
+        let cloth_mode_lbl = if self.sliders.cloth_rigid_lbs {
+            "Rigid LBS"
+        } else {
+            "Live Physics"
+        };
         let mut rows = alloc::vec![
             Row::action("Body Height Scale")
                 .detail(format!("< {val_text} >"))
@@ -7305,7 +7310,10 @@ impl Wardrobe {
                 .description("ON: temporarily yields Height & Head Scale to 1.00x during bbc-mods / Hot-CofVIe intimacy scenes so attached props stay aligned. OFF: keeps your custom Body & Head Scale during intimacy."),
             Row::action("Scaled Hair Mode")
                 .detail(hair_mode_lbl)
-                .description("Live Physics (default): keeps GPU strand hair physics ON while clearing the 1.0x body collider and scaling hair collision capsules at < 1.0x & > 1.0x. Rigid LBS: pins hair rigidly to the scaled skeleton."),
+                .description("Live Physics (default): keeps GPU strand hair physics ON while scaling hair collision capsules at < 1.0x & > 1.0x. Rigid LBS: pins hair rigidly to the scaled skeleton."),
+            Row::action("Scaled Cloth Mode")
+                .detail(cloth_mode_lbl)
+                .description("Live Physics (default): keeps shirt & dress cloth simulation LIVE while scaling SecMo cloth colliders to match custom height. Rigid LBS: compat fallback that blends cloth smoothly to GPU-skinned LBS."),
             Row::action("Restore Height to Vanilla (1.00x)")
                 .detail(if height::is_vanilla(cur) { String::from("Active") } else { val_text })
                 .description(format!(
@@ -7373,11 +7381,25 @@ impl Wardrobe {
                 );
             }
             3 => {
+                let next_rigid = !self.sliders.cloth_rigid_lbs;
+                self.sliders.cloth_rigid_lbs = next_rigid;
+                self.sliders.sync_atomics();
+                self.write_sliders(g);
+                say(
+                    g,
+                    if next_rigid {
+                        "Scaled Cloth Mode: Rigid LBS (blends shirts/dresses to GPU-skinned LBS)"
+                    } else {
+                        "Scaled Cloth Mode: Live Physics (live cloth sim ON + scaled SecMo colliders)"
+                    },
+                );
+            }
+            4 => {
                 self.set_height_value(g, slot, height::VANILLA_SCALE, false);
                 say(g, &format!("Restored {who}'s height to Vanilla (1.00x)"));
             }
-            r if r >= 4 && r - 4 < height::CLASSIC_PRESETS.len() => {
-                let next = height::CLASSIC_PRESETS[r - 4].0;
+            r if r >= 5 && r - 5 < height::CLASSIC_PRESETS.len() => {
+                let next = height::CLASSIC_PRESETS[r - 5].0;
                 self.set_height_value(g, slot, next, false);
                 say(g, &format!("{who} height: {:.2}x", next));
             }
