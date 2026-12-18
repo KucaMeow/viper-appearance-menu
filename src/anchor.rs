@@ -61,30 +61,25 @@ pub const fn is_bbc_safe_anchor_kind(kind: u32) -> bool {
 /// Priority for picking 1 tiny unobtrusive anchor accessory (lower is preferred).
 ///
 /// - `0..=5`: non-floating wrist/ankle/finger accessories eligible for catalog fallback and memory.
-/// - `6`: live-only accessories (including ear/face/body piercings) — preserved ONLY if the player
-///   was ALREADY wearing them, NEVER auto-synthesized onto a character (prevents generic `_mr1_`
-///   earrings / body piercings from floating away from Jason's or Lucia's head/body!).
-/// - `None`: excluded (bulky gear, necklaces/bodychains that clip through the chest, or slots
-///   stripped by `bbc-mods`'s `FULL_NAKED_STRIP` when `bbc_safe_only == true`).
+/// - `6`: other small accessories, used ONLY when the ped already wears them.
+/// - `None`: never an anchor. Earrings and every other ear/face/body piercing are `None`: a
+///   piercing counts as part of the body (`is_body(Slot::Piercing)`), so every later change of
+///   clothes keeps it, and a piercing picked as an anchor stays on the character in every outfit,
+///   the game's own wardrobe outfits included. The mod must never put on, or put back, a piercing the player didn't choose
+///   (beta.2..beta.53 picked upper-ear "helix" pieces as anchors in bbc-mods mode). Also `None`:
+///   bulky gear, necklaces/bodychains that clip through the chest, and slots stripped by
+///   `bbc-mods`'s `FULL_NAKED_STRIP` when `bbc_safe_only == true`.
 pub const fn anchor_priority(kind: u32, bbc_safe_only: bool) -> Option<u8> {
     if bbc_safe_only {
         return match kind {
             0xC612_EE21 => Some(0), // anklets (non-floating, bbc-safe)
             0x192E_2C0B => Some(1), // braceletleft (non-floating, bbc-safe)
-            // Piercings are live-only (prio 6): kept if already worn, NEVER auto-synthesized!
-            0xCC22_98F7
-            | 0x3F69_BB8E
-            | 0x93D0_787E
-            | 0x8009_30D2
-            | 0xDF1E_409B
-            | 0x0F32_7CC6
-            | 0x5C24_26FA
-            | 0xC003_799B => Some(6),
+            // Piercings/earrings: never an anchor (see above).
             _ => None,
         };
     }
     if is_piercing_kind(kind) {
-        return Some(6); // live-only: NEVER auto-synthesized as a fallback anchor!
+        return None; // never an anchor, not even one already worn (see above)
     }
     match kind {
         0x7939_AA29 => Some(0),               // rings
@@ -366,12 +361,12 @@ mod tests {
             );
         }
         // Non-floating anklets & left bracelet are primary bbc-safe anchors (prio 0..=1);
-        // piercings are strictly live-only (prio 6) so they are NEVER auto-synthesized!
+        // piercings are never anchors.
         assert_eq!(anchor_priority(0xC612_EE21, true), Some(0));
         assert_eq!(anchor_priority(0x192E_2C0B, true), Some(1));
-        assert_eq!(anchor_priority(0xCC22_98F7, true), Some(6));
-        assert_eq!(anchor_priority(0x3F69_BB8E, true), Some(6));
-        assert_eq!(anchor_priority(0x8009_30D2, true), Some(6));
+        assert_eq!(anchor_priority(0xCC22_98F7, true), None);
+        assert_eq!(anchor_priority(0x3F69_BB8E, true), None);
+        assert_eq!(anchor_priority(0x8009_30D2, true), None);
     }
 
     #[test]
@@ -491,8 +486,8 @@ mod tests {
         // Chest-clipping necklaces & auto-synthesized piercings must NEVER be priority <= 5.
         assert_eq!(anchor_priority(0x284F_1925, false), None);
         assert_eq!(anchor_priority(0x284F_1925, true), None);
-        assert_eq!(anchor_priority(0xCC22_98F7, false), Some(6));
-        assert_eq!(anchor_priority(0x8009_30D2, false), Some(6));
+        assert_eq!(anchor_priority(0xCC22_98F7, false), None);
+        assert_eq!(anchor_priority(0x8009_30D2, false), None);
 
         // Legacy floating anchor cleanup removes stale beta.43..beta.52 hashes while keeping everything else.
         let body = Item { hash: 0x0001, variant: 1 };
@@ -519,5 +514,38 @@ mod tests {
             strip_legacy_floating_anchors_live(&[body, stale_ear, stale_body], false),
             Some(vec![body])
         );
+    }
+
+    #[test]
+    fn anchor_never_puts_back_or_adds_a_piercing() {
+        // Prince Sora's report: an upper-ear (helix) piece stayed on Jason. Taking it off must
+        // stick, and no anchor may ever be a piercing, worn or not.
+        let body = Item { hash: 0x0001, variant: 1 };
+        let helix = Item { hash: 0x0006, variant: 1 };
+        let lobe = Item { hash: 0x0005, variant: 1 };
+        let kind_of = |h: u32| match h {
+            0x0001 => Some(0xC8F7_2E9C), // bodyuppers
+            0x0005 => Some(0xCC22_98F7), // piercinginvearlobes
+            0x0006 => Some(0x3F69_BB8E), // piercinginvupearlt (helix)
+            _ => None,
+        };
+        let is_identity = |h: u32| matches!(h, 0x0001 | 0x0005 | 0x0006);
+        let mut mem = AnchorMemory::default();
+        mem.observe(7, &[body, helix, lobe], kind_of);
+        for bbc in [false, true] {
+            assert_eq!(mem.remembered(7, bbc, &[]), None);
+            // The player takes the helix off a bare body: it must not come back as the anchor.
+            let mut target = vec![body];
+            let added = ensure_anchor(
+                true, bbc, 7, &mem, &[body, helix, lobe], &[body, helix], &mut target, kind_of, is_identity,
+                |_| None, &[],
+            );
+            assert_eq!(added, None);
+            assert_eq!(target, vec![body]);
+        }
+        for k in [0x1B2A_E76C, 0x8009_30D2, 0xCC22_98F7, 0x3F69_BB8E, 0x93D0_787E, 0x0F32_7CC6, 0xDF1E_409B, 0x5C24_26FA, 0xC003_799B] {
+            assert_eq!(anchor_priority(k, false), None);
+            assert_eq!(anchor_priority(k, true), None);
+        }
     }
 }

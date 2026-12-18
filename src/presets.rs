@@ -1613,6 +1613,74 @@ impl Wardrobe {
         self.change_from_restore_silent(g, who, current_items, target, msg, None)
     }
 
+    /// Whether `hash` is an earring or any other ear/face/body piercing.
+    pub(crate) fn is_piercing_hash(&self, hash: u32) -> bool {
+        if let Some(&k) = self.by_hash.get(&hash) {
+            let p = &self.pieces[k];
+            if p.slot == crate::Slot::Piercing || p.kind.starts_with("Piercings") {
+                return true;
+            }
+        }
+        self.piece_kind_of(hash).is_some_and(crate::anchor::is_piercing_kind)
+    }
+
+    /// "Remove earrings & piercings": takes every earring and piercing off the current character
+    /// and out of what would put one back: the saved Body Only profile and the preset pinned to
+    /// this character (a file preset; launcher presets are read-only). For a piece that got stuck
+    /// (older betas could put an upper-ear piece on as the anti-reset anchor). Piercings can be
+    /// put on again from the menu afterwards.
+    pub(crate) fn clear_piercings(&mut self, g: &Game<'_>) {
+        if self.load(g).is_err() {
+            say(g, "The clothing list isn't ready yet. Try again in a moment.");
+            return;
+        }
+        let model = self.subject_model(g);
+        let mut from_saved = 0usize;
+        if let Some(slot) = self.active_lead_slot(Model::from_hash(model)) {
+            self.read_profiles(g);
+            let saved = self.profiles.leads[slot].saved_body.clone();
+            let kept: Vec<viper::appearance::Item> =
+                saved.iter().copied().filter(|i| !self.is_piercing_hash(i.hash)).collect();
+            if kept.len() != saved.len() {
+                from_saved += saved.len() - kept.len();
+                self.profiles.leads[slot].saved_body = kept;
+                self.write_profiles(g);
+            }
+            let pin = self.preset_pins[slot].clone();
+            if !pin.is_empty() && !pin.starts_with(LAUNCHER) {
+                if let Some(mut p) = read(g, &pin) {
+                    let before = p.items.len();
+                    p.items.retain(|i| !self.is_piercing_hash(i.hash));
+                    if p.items.len() != before {
+                        from_saved += before - p.items.len();
+                        if let Err(e) = write(g, &pin, &p) {
+                            viper::log!("appearance: pinned preset {pin} not saved: {e}");
+                        }
+                    }
+                }
+            }
+        }
+        let mut worn = 0usize;
+        if let Ok((who, now)) = self.current(g) {
+            let kept: Vec<viper::appearance::Item> =
+                now.iter().copied().filter(|i| !self.is_piercing_hash(i.hash)).collect();
+            worn = now.len() - kept.len();
+            if worn > 0 {
+                viper::log!(
+                    "appearance: removed {worn} worn earring/piercing piece(s) ({from_saved} from the saved profile and pinned preset)"
+                );
+                let _ = self.change_to(g, who, &now, kept, format!("Removed {worn} earring/piercing piece(s)"), None);
+                return;
+            }
+        }
+        if from_saved > 0 {
+            viper::log!("appearance: removed {from_saved} earring/piercing piece(s) from the saved profile and pinned preset");
+            say(g, &format!("Removed {from_saved} saved earring/piercing piece(s)"));
+        } else {
+            say(g, "No earrings or piercings to remove");
+        }
+    }
+
     /// One-shot per-session cleanup for stale `beta.43..beta.52` floating `_mr1_` ear/body piercing
     /// anchors (`0x1C69_E1D1`, `0xD8BA_063D`, `0x59BC_045A`):
     /// 1. Scrubs any legacy floating anchor OR piercing out of `profiles.txt`'s `saved_body` so

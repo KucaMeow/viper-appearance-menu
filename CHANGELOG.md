@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.22-beta.69
+
+- **Fixed: a stray earring on Jason** (reported by Prince Sora). Betas 2 to 53 could put an upper-ear (helix) piercing on as the "anti-reset anchor" when bbc-mods was installed. The mod treats piercings as part of the body, so every later change of clothes kept it, and it showed up in every outfit, the game's own wardrobe outfits too. The anchor is now only ever a bracelet, anklet or ring: never an earring or other piercing, and it no longer puts back a piercing you take off.
+- **New: Body editor > Remove earrings & piercings** (also in Settings). Takes every earring and piercing off the character, and out of its saved Body Only profile and its pinned preset so nothing puts them back. Use it once if a piece is stuck, then put on the piercings you want.
+- **New: Accessories > Ties** (requested by KLa902). 45 neck ties (27 for men, 16 for women, 2 for either), listed by body and named by color and cloth: red, black, white, navy, pink, orange, khaki, grey, blue, brown, olive, purple, flannel, satin. 34 of them come in 10 or 11 styles each: choose a tie, then its style. They were hidden among "Extras / Neckwear". The game has no separate widths: each tie is its own shape.
+
 ## v0.1.22-beta.52
 
 - **Eliminated `!= 1.00x` Traffic & Freeroam Micro-Hitches (`src/height.rs`, `src/lib.rs`, `src/hair_hit.rs`, `src/face_mesh.rs`)**:

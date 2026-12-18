@@ -1340,6 +1340,7 @@ enum Go {
     BreastJiggle,
     SceneAlign,
     ClearBodyShapeMorphs,
+    ClearPiercings,
     ShaveBodyHair,
     ClearBodyHair,
     MovedFromBody,
@@ -1400,6 +1401,7 @@ const BODY_ROWS: Branch = &[
     (Go::BreastJiggle, "Jiggle physics (All 5 Zones)", "Tune live dynamic jiggle across ALL 5 body zones (Breasts, Butt/Glutes, Thighs, Belly/Stomach, Male Genitals — 23 verified GTA VI bones) from 0% (Frozen/Off) to 250% (Maximum), with 100% = Vanilla. Uses EMA rest-pose tracking + bounded spring-mass impulse so static CBBE/Wardrobe shapes NEVER stretch."),
     (Go::SceneAlign, "Scene / intimacy alignment", "Auto-align scaled characters cleanly during bbc-mods intimacy (Pelvis / Oral / Hand contact detection) + manual X/Y/Z fine-tune (±50 cm in 2 cm steps, plus bindable align_* hotkeys)."),
     (Go::ClearBodyShapeMorphs, "Clear Body Shape morphs (for CBBE)", "Removes any old MetaPed Body Shape morph pieces (e.g. Overall override, Breast/Butt/Hip morphs from prior presets) currently worn on this character and in saved Body Only profiles so CBBE / vi_body presets never flash or fight them. Keeps all clothes, hair, face, tattoos, and piercings."),
+    (Go::ClearPiercings, "Remove earrings & piercings", "Takes every earring and piercing off this character, and out of its saved Body Only profile and pinned preset so nothing puts them back. For a stuck piece. Put piercings on again from the list afterwards."),
     (Go::OwnBody, "Parts that fit", "Only the kinds of body parts this body has now, and only those made for a man or a woman, whichever you are."),
     (Go::BodyAll, "All body parts", "Every body part in the game (head, hair, skin, makeup, tattoos, marks). Parts made for another body may look wrong or not show."),
     (Go::ShaveBodyHair, "Shave / remove genital & body hair", "Removes genital & body hair immediately and persists shaved state across clothing edits, native Wardrobe, bbc-mods Naked, saves, and character switches."),
@@ -1426,7 +1428,8 @@ const SETTINGS_ROWS: Branch = &[
     (Go::ToggleNativeWardrobe, "Native Wardrobe integration (Beta)", "On: adds an 'Appearance Menu' tab inside Jason & Lucia's safehouse Wardrobe with body/genital hair controls, non-conflicting body parts & variants, saved presets, Favorites, and NPC outfits. Chains safely alongside bbc-mods (Body Studio / Mandy & Vicki / Naked)."),
     (Go::CycleCbbeCompat, "CBBE / External Body Mod compat", "Auto: detects vi_body / CBBE / VISF and yields body morphs & base body meshes cleanly with zero hook conflicts. On: always protect external body meshes/morphs. Off: Appearance Menu owns Body Sliders."),
     (Go::ClearBodyShapeMorphs, "Clear Body Shape morphs (for CBBE)", "Removes worn MetaPed Body Shape morph pieces from this character (and saved Body Only profile) so external CBBE / vi_body presets never flash between morphs."),
-    (Go::ToggleKeepAnchor, "Keep anchor accessory (anti-reset)", "On: whenever an outfit or bbc-mods Naked wardrobe option leaves 0 wearable items, keeps 1 tiny unobtrusive accessory (preferring bbc-mods-safe ear/body studs & anklets when bbc-mods is active) so GTA VI never forces blue jeans + tank top."),
+    (Go::ClearPiercings, "Remove earrings & piercings", "Takes every earring and piercing off this character, and out of its saved Body Only profile and pinned preset. For a stuck piece."),
+    (Go::ToggleKeepAnchor, "Keep anchor accessory (anti-reset)", "On: whenever an outfit or bbc-mods Naked wardrobe option leaves 0 wearable items, keeps 1 tiny unobtrusive accessory (a bracelet, anklet or ring; never an earring or piercing) so GTA VI never forces blue jeans + tank top."),
     (Go::TogglePersistBodyHair, "Persist body & genital hair", "On: automatically keeps your chosen body & genital hair (all 10 kinds, including shaved/removed) across startup, save loads, character switches, wardrobe edits, cutscenes, and bbc-mods Naked — without touching clothes or CBBE meshes."),
     (Go::ToggleYieldScaleInIntimacy, "Reset scale during intimacy", "On (default): temporarily yields custom Height & Head Scale to 1.00x during bbc-mods / VISF intimacy scenes so props/watches stay aligned, then restores your scale when the scene ends. Off: keep your custom Body & Head Scale even during intimacy scenes."),
     (Go::MovedFromBody, "Revert moved-from-body pieces", "View and move any 'Moved from the body' pieces (from custom_names.txt) back into the Body editor."),
@@ -1449,7 +1452,54 @@ const SEP: &str = " / ";
 /// What comes last in a list.
 const LAST: &[&str] = &["Special", "Other", "Unnamed"];
 /// Top sections that are accessories.
-const ACCESSORIES: &[&str] = &["Headwear", "Eyewear", "Face wear", "Hands", "Jewelry", "Bags", "Belts", "Gear", "Extras"];
+const ACCESSORIES: &[&str] = &["Headwear", "Eyewear", "Face wear", "Hands", "Jewelry", "Ties", "Bags", "Belts", "Gear", "Extras"];
+
+/// The game's `neckwear` kind (ties, scarves, bandanas and the like round the neck).
+const NECKWEAR_KIND: u32 = 0x5FC2_9285;
+/// Look words the game puts on its pieces: "tie" (a style), "male", "female".
+const TIE_WORD: u32 = 0xC921_C3B4;
+const MALE_WORD: u32 = 0x1C2B_2213;
+const FEMALE_WORD: u32 = 0x6D15_5A1B;
+
+/// Whether a piece is a neck tie: a `neckwear` piece the game calls a tie (all the game's ties are
+/// NPC pieces: 45 in the NPC index, 27 for men, 16 for women, 2 for either, 10-11 colors each).
+fn is_tie(kind_hash: u32, look: &[u32], raw: &str) -> bool {
+    kind_hash == NECKWEAR_KIND
+        && (look.contains(&TIE_WORD)
+            || raw.split('_').any(|w| matches!(w, "TIE" | "TIES" | "NECKTIE" | "NECKTIES" | "BOWTIE" | "BOWTIES")))
+}
+
+/// Who a piece without a name is for, from its look words.
+fn who_of_look(look: &[u32]) -> Who {
+    match (look.contains(&MALE_WORD), look.contains(&FEMALE_WORD)) {
+        (true, false) => Who::Man,
+        (false, true) => Who::Woman,
+        _ => Who::Anyone,
+    }
+}
+
+/// Where ties are listed: Accessories > Ties > Men / Women / Either.
+fn tie_place(who: Who) -> String {
+    let what = match who {
+        Who::Man => "Men",
+        Who::Woman => "Women",
+        Who::Anyone => "Either",
+    };
+    format!("Ties{SEP}{what}")
+}
+
+/// A tie's name from its look words: "Red flannel tie" (colors first, then the material).
+fn tie_name(look: &[u32]) -> String {
+    let mut w: Vec<(u8, &str)> = look.iter().filter_map(|h| words::find(*h)).filter(|w| w.0 < STYLE).collect();
+    w.sort_by_key(|w| w.0);
+    w.dedup();
+    let mut out = String::new();
+    for (_, t) in &w {
+        out += t;
+        out.push(' ');
+    }
+    capital_first(&(out + "tie"))
+}
 
 /// The top section for a kind of clothes.
 fn top_section(slot: Slot) -> &'static str {
@@ -2036,6 +2086,14 @@ impl Wardrobe {
                 unknown.insert(p.kind_hash);
                 place = format!("{UNNAMED}{SEP}Kind {:08X}", p.kind_hash);
             }
+            let tie = is_tie(p.kind_hash, &p.look, &p.raw);
+            if tie {
+                if p.who == Who::Anyone {
+                    p.who = who_of_look(&p.look);
+                }
+                p.slot = Slot::Other;
+                place = tie_place(p.who);
+            }
             if let Some(c) = custom.filter(|_| p.body || p.raw.is_empty()) {
                 // The player's own name, in the same section.
                 let top = place.rsplit_once(SEP).map_or(String::new(), |x| x.0.to_string());
@@ -2045,7 +2103,7 @@ impl Wardrobe {
                 .entry(place.clone())
                 .or_insert_with(|| alloc::boxed::Box::leak(place.into_boxed_str()));
             if p.raw.is_empty() {
-                p.label = look_name(&p.look, p.kind);
+                p.label = if tie && custom.is_none() { tie_name(&p.look) } else { look_name(&p.look, p.kind) };
                 p.haystack = format!("{} {} {} {:08x}", p.label, p.kind, found.map_or("", |f| f.0), p.hash).to_lowercase();
             } else {
                 p.haystack = format!("{} {}", p.haystack, p.kind.to_lowercase());
@@ -2226,7 +2284,7 @@ impl Wardrobe {
                         }
                     }
                     Go::ToggleYieldScaleInIntimacy => Row::toggle(label, self.sliders.yield_scale_in_intimacy),
-                    Go::Target | Go::Back | Go::OwnSet | Go::Me | Go::Random | Go::Rescan | Go::ShaveBodyHair | Go::ClearBodyShapeMorphs => Row::action(label),
+                    Go::Target | Go::Back | Go::OwnSet | Go::Me | Go::Random | Go::Rescan | Go::ShaveBodyHair | Go::ClearBodyShapeMorphs | Go::ClearPiercings => Row::action(label),
                     Go::ClearBodyHair => {
                         let n = self.body_hair.count(self.fav_model);
                         Row::action(label).detail(if n == 0 { String::from("none") } else { format!("{n} saved") })
@@ -2370,6 +2428,9 @@ impl Wardrobe {
             Go::SceneAlign => menu.push(self.align_edit_page(g)),
             Go::ClearBodyShapeMorphs => {
                 self.clear_body_shape_morphs(g);
+            }
+            Go::ClearPiercings => {
+                self.clear_piercings(g);
             }
             Go::ShaveBodyHair => {
                 self.shave_body_and_genital_hair(g);
@@ -10947,6 +11008,26 @@ FC5DB08D||clothes
         assert!(BODY_ROWS.iter().any(|r| r.0 == Go::ClearBodyShapeMorphs));
         assert!(SETTINGS_ROWS.iter().any(|r| r.0 == Go::MovedFromBody));
         assert!(SETTINGS_ROWS.iter().any(|r| r.0 == Go::ClearBodyShapeMorphs));
+    }
+
+    #[test]
+    fn neckwear_ties_get_their_own_accessory_section_by_body() {
+        let red_flannel_man = [0x1C2B_2213, TIE_WORD, 0xA549_5123, 0x9872_324C];
+        assert!(is_tie(NECKWEAR_KIND, &red_flannel_man, ""));
+        assert!(is_tie(NECKWEAR_KIND, &[], "NECKWEAR_TIE_MR1_000"));
+        // A scarf (neckwear without the tie word) or a tie word on another kind is not a tie.
+        assert!(!is_tie(NECKWEAR_KIND, &[0x1C2B_2213], ""));
+        assert!(!is_tie(0x2A22_B906, &[TIE_WORD], ""));
+        assert!(!is_tie(NECKWEAR_KIND, &[], "SHIRTCASUAL_FR1_014_TIED"));
+        assert!(who_of_look(&red_flannel_man) == Who::Man);
+        assert!(who_of_look(&[FEMALE_WORD, TIE_WORD]) == Who::Woman);
+        assert!(who_of_look(&[TIE_WORD]) == Who::Anyone);
+        assert_eq!(tie_place(Who::Man), "Ties / Men");
+        assert_eq!(tie_place(Who::Woman), "Ties / Women");
+        assert!(ACCESSORIES.contains(&"Ties"));
+        assert_eq!(tie_name(&[TIE_WORD, 0x1C2B_2213]), "Tie");
+        assert_eq!(tie_name(&[0x1C2B_2213, TIE_WORD, 0xA549_5123]), "Flannel tie");
+        assert_eq!(tie_name(&red_flannel_man), "Red flannel tie");
     }
 
     #[test]
