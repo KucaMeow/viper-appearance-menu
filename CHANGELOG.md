@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.1.22-beta.85
+
+- **All menu pages now look like the slider pages** (requested by bobinson for Appearance Menu 2.0). The main menu, Settings, Clothes, Outfits, Worn, Favorites, Presets, NPC outfits, custom models, the body editor pages and every list are now drawn on the same Studio screen as Body Sliders, Height and Face Sculptor: the same panel next to your character, title, row list with values and check boxes, highlighted row, help text under the list and the controls at the bottom right. Before, only the slider pages (and the clothing pages when opened from the phone) used it; everything else used VIper's plain list.
+  - Nothing else changes: same rows, same order, same actions and settings, same keys and controller buttons, mouse works on every page.
+  - The wardrobe shop keeps its own screen. When the menu is opened from the phone, Phone OS still shows the ordinary pages on the handset, as before.
+  - Settings > Wardrobe screen Off still gives the plain lists everywhere.
+
 ## v0.1.22-beta.84
 
 - **Fixed: the sneaker's toe bending up at reduced height** (thanks bobinson for the 0.75x / 1.00x side shots on beta.83). The foot itself was already right (same angle and height as at 1.00x), but the toes were set to keep the direction they had while the game was still pointing the foot down, which left the front of the shoe bent up. Now the toes get exactly the bend they have at 1.00x: the mod learns it while the character stands still at normal height (both feet flat), saves it, and uses it at every other height.

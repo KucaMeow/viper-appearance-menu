@@ -369,21 +369,30 @@ impl MenuHandler for SharedMenu {
         let page = w.open(g)?;
         w.hold_other(g);
         w.rest_camera(g);
-        Ok(match reopen {
+        let page = match reopen {
             Some((path, _)) => w.folder_page(g, &path, 0),
             None => page,
-        })
+        };
+        // Every page is drawn on the Studio screen (same look as the slider pages), except on a
+        // phone, where Phone OS mirrors the ordinary pages on the handset.
+        if w.use_shop_screen() && screen_page(page.id, w.group, w.opened_on_phone) {
+            let (top, view) = page_view_with_top(&page);
+            w.studio_top = top;
+            w.screen.show(g, view);
+            if !w.screen.failed() {
+                studio_mouse::set_active(true);
+                return Ok(page.drawn_by_mod());
+            }
+        }
+        Ok(page)
     }
 
     fn event(&mut self, g: &Game<'_>, menu: &mut Menu, event: Event) -> Result<()> {
         let mut w = self.0.borrow_mut();
-        let was_studio = menu
-            .page()
-            .is_some_and(|p| studio_slider_page(p.id) || (w.opened_on_phone && clothes_page(p.id, w.group)));
-        let left_studio = matches!(
-            &event,
-            Event::Left { page } if studio_slider_page(*page) || (w.opened_on_phone && clothes_page(*page, w.group))
-        );
+        let on_phone = w.opened_on_phone;
+        let group = w.group;
+        let was_studio = menu.page().is_some_and(|p| screen_page(p.id, group, on_phone));
+        let left_studio = matches!(&event, Event::Left { page } if screen_page(*page, group, on_phone));
         // Moving/selecting via controller/keyboard hides the floating mouse dot until mouse moves.
         if matches!(&event, Event::Moved { .. } | Event::Side { .. }) {
             studio_mouse::hide_cursor();
@@ -393,41 +402,7 @@ impl MenuHandler for SharedMenu {
             studio_mouse::set_active(true);
             return result;
         }
-        let want_studio = menu.page().is_some_and(|p| {
-            w.use_shop_screen()
-                && (studio_slider_page(p.id) || (w.opened_on_phone && clothes_page(p.id, w.group)))
-        });
-        let mut shown = false;
-        if want_studio {
-            let pid = menu.page().map_or(0, |p| p.id);
-            let view = if studio_slider_page(pid) {
-                let Some(p) = menu.page() else { return result };
-                let (top, v) = w.studio_slider_view(g, p);
-                w.studio_top = top;
-                v
-            } else {
-                let Some(p) = menu.page() else { return result };
-                let (top, v) = clothes_view_with_top(p);
-                w.studio_top = top;
-                v
-            };
-            w.screen.show(g, view);
-            if !w.screen.failed() {
-                if let Some(p) = menu.page_mut() {
-                    claim_clothes_page(p);
-                }
-                studio_mouse::set_active(true);
-                if w.camera_on {
-                    let focus = if matches!(pid, HEAD_SCALE_EDIT | FACE_SCULPT | FACE_SCULPT_CAT) {
-                        camera::Focus(0.64, 0.95, false)
-                    } else {
-                        camera::WHOLE
-                    };
-                    w.camera.look(g, focus);
-                }
-                shown = true;
-            }
-        }
+        let shown = w.show_page_on_screen(g, menu, true);
         if !shown && (was_studio || left_studio) {
             let returning_to_main = menu.page().is_some_and(|p| p.id == MAIN);
             w.screen.hide(g);
@@ -454,12 +429,12 @@ impl MenuHandler for SharedMenu {
                         }
                         Ok(())
                     });
-                } else if let Some(p) = menu.page_mut().filter(|p| clothes_page(p.id, w.group)) {
+                } else if let Some(p) = menu.page_mut().filter(|p| screen_page(p.id, group, true)) {
                     restore_phone_page(p);
                 }
             } else {
                 w.rest_camera(g);
-                if let Some(p) = menu.page_mut().filter(|p| studio_slider_page(p.id)) {
+                if let Some(p) = menu.page_mut().filter(|p| screen_page(p.id, group, false)) {
                     restore_phone_page(p);
                 }
             }
@@ -470,6 +445,10 @@ impl MenuHandler for SharedMenu {
     fn tick(&mut self, g: &Game<'_>, menu: &mut Menu) {
         let mut w = self.0.borrow_mut();
         w.flush_sliders_if_due(g);
+        // Rows can change without input (progress, live values): redraw the screen page.
+        if w.shop.is_none() && w.screen.is_shown() {
+            let _ = w.show_page_on_screen(g, menu, false);
+        }
         w.tick_studio_interaction(g, menu);
         w.camera.tick_if_fallback(g);
     }
@@ -716,16 +695,31 @@ fn restore_phone_page(p: &mut Page) {
     *p = plain;
 }
 
+/// Whether `id` is drawn on the Studio screen (title bar, row list with value column, highlighted
+/// row, help line and hint bar: see docs/menu-style-spec.md). On the desktop that is every page
+/// but the wardrobe shop, which has its own screen. On a phone, Phone OS mirrors the ordinary
+/// pages on the handset, so only the slider pages and the clothing/body pages use the screen.
+fn screen_page(id: u32, group: Group, on_phone: bool) -> bool {
+    if id == SHOP {
+        return false;
+    }
+    if on_phone {
+        studio_slider_page(id) || clothes_page(id, group)
+    } else {
+        true
+    }
+}
+
 fn claim_clothes_page(p: &mut Page) {
     let page = core::mem::replace(p, Page::new(0, "", Vec::new()));
     *p = page.drawn_by_mod();
 }
 
-fn clothes_view_with_top(p: &Page) -> (usize, screen::View) {
+fn page_view_with_top(p: &Page) -> (usize, screen::View) {
     let hints = if p.search.is_some() {
-        "Type to search  Enter/A select  B back"
+        "Type to search | Enter/A Select | B Back"
     } else {
-        "Enter/A select  B back"
+        "Enter/A Select | B Back"
     };
     studio_ui::build_view(
         &p.title,
@@ -740,7 +734,7 @@ fn clothes_view_with_top(p: &Page) -> (usize, screen::View) {
 
 #[cfg(test)]
 fn clothes_view(p: &Page) -> screen::View {
-    clothes_view_with_top(p).1
+    page_view_with_top(p).1
 }
 
 /// A page whose title fits.
@@ -1434,7 +1428,7 @@ const NPC_ROWS: Branch = &[
 ];
 const SETTINGS_ROWS: Branch = &[
     (Go::TogglePreview, "Preview before wearing", "On: you try things on first, and they go away unless you keep them. Off: a choice is worn at once."),
-    (Go::ToggleShop, "Wardrobe screen", "On: pieces are chosen on a screen like the game's wardrobe, with a camera. Off: in plain lists."),
+    (Go::ToggleShop, "Wardrobe screen", "On: every page of this menu, and choosing pieces, is drawn on the Studio screen (the same look as the slider pages), with a camera on your character. Off: VIper's plain lists."),
     (Go::ToggleCamera, "Camera in the menu", "On: while the menu is open, the camera frames the character. Controller: Right Stick turns & moves up/down, LT/RT (L2/R2) zooms. KB: Ins/Del turn, Home/End zoom, Num9/Num3 or Shift+Home/End up/down."),
     (Go::ToggleMine, "Only this character's clothes", "On: the lists leave out clothes made for the other main character. Off: they show both."),
     (Go::ToggleReplace, "Replace the same place", "On: a new hat takes the old hat off. Off: pieces are worn on top of each other and may overlap."),
@@ -4471,6 +4465,36 @@ impl Wardrobe {
     #[inline]
     fn use_shop_screen(&self) -> bool {
         self.shop_on && !self.screen.failed()
+    }
+
+    /// Draws the current page on the Studio screen when it belongs there (see `screen_page`):
+    /// slider pages with their slider rows, every other page with the same row list. Returns
+    /// whether the screen now shows it.
+    fn show_page_on_screen(&mut self, g: &Game<'_>, menu: &mut Menu, focus_camera: bool) -> bool {
+        let Some(p) = menu.page() else { return false };
+        let pid = p.id;
+        if !self.use_shop_screen() || !screen_page(pid, self.group, self.opened_on_phone) {
+            return false;
+        }
+        let (top, view) = if studio_slider_page(pid) { self.studio_slider_view(g, p) } else { page_view_with_top(p) };
+        self.studio_top = top;
+        self.screen.show(g, view);
+        if self.screen.failed() {
+            return false;
+        }
+        if let Some(p) = menu.page_mut() {
+            claim_clothes_page(p);
+        }
+        studio_mouse::set_active(true);
+        if self.camera_on && focus_camera {
+            let focus = if matches!(pid, HEAD_SCALE_EDIT | FACE_SCULPT | FACE_SCULPT_CAT) {
+                camera::Focus(0.64, 0.95, false)
+            } else {
+                camera::WHOLE
+            };
+            self.camera.look(g, focus);
+        }
+        true
     }
 
     /// The camera while the menu is open and no piece is being chosen: the whole character.
@@ -8441,7 +8465,7 @@ impl Wardrobe {
                             self.screen.show(g, view);
                         }
                     } else if let Some(p) = menu.page() {
-                        let (top, view) = clothes_view_with_top(p);
+                        let (top, view) = page_view_with_top(p);
                         self.studio_top = top;
                         self.screen.show(g, view);
                     }
@@ -8474,7 +8498,7 @@ impl Wardrobe {
                     self.refresh_studio_page(g, menu, page_id);
                 } else if !is_shop {
                     if let Some(p) = menu.page() {
-                        let (top, view) = clothes_view_with_top(p);
+                        let (top, view) = page_view_with_top(p);
                         self.studio_top = top;
                         self.screen.show(g, view);
                     }
@@ -8536,7 +8560,7 @@ impl Wardrobe {
                             self.screen.show(g, view);
                         }
                     } else if let Some(p) = menu.page() {
-                        let (top, view) = clothes_view_with_top(p);
+                        let (top, view) = page_view_with_top(p);
                         self.studio_top = top;
                         self.screen.show(g, view);
                     }
@@ -10125,6 +10149,48 @@ impl MenuHandler for Wardrobe {
 mod tests {
     use super::*;
     use alloc::vec;
+
+    #[test]
+    fn every_desktop_page_uses_the_studio_screen_style() {
+        let all = [
+            MAIN, LIST, STYLES, SETS, WORN, PREVIEW, IDS, PRESET_MOVE, PRESET, BODY_EDITOR,
+            BODY_PIECE, CLOTHES, BODY_MENU, NPC, SETTINGS, NPC_SECTIONS, NPC_LIST, TREE, TREE + 3,
+            CUSTOM, CUSTOM + 2, FAVORITES, FAV_WORN, FAV_REMOVE, BODY_SLIDERS, SLIDER_PRESETS,
+            SLIDER_CAT, MOVED_FROM_BODY, HEIGHT_EDIT, HEAD_SCALE_EDIT, JIGGLE_EDIT, ALIGN_EDIT,
+            FACE_SCULPT, FACE_SCULPT_CAT,
+        ];
+        for id in all {
+            assert!(screen_page(id, Group::All, false), "page {id} must use the screen on the desktop");
+        }
+        // The wardrobe shop keeps its own screen.
+        assert!(!screen_page(SHOP, Group::All, false));
+        // On a phone, Phone OS mirrors ordinary pages: unchanged from before.
+        assert!(!screen_page(MAIN, Group::All, true));
+        assert!(!screen_page(SETTINGS, Group::All, true));
+        assert!(screen_page(HEIGHT_EDIT, Group::All, true));
+        assert!(screen_page(CLOTHES, Group::All, true));
+
+        // A plain page (actions, submenus, toggles, ON/OFF and value details) in the shared layout.
+        let p = page(
+            SETTINGS,
+            "Settings",
+            vec![
+                Row::submenu("Scene alignment"),
+                Row::toggle("Wardrobe screen", true),
+                Row::action("Reset scale during intimacy").detail("OFF"),
+                Row::action("Preset & persist mode").detail("Pinned"),
+            ],
+        );
+        let v = clothes_view(&p);
+        assert_eq!(v.title, "SETTINGS");
+        assert_eq!(v.counter, "1/4");
+        assert_eq!(v.highlighted, 0);
+        let lines: Vec<&str> = v.rows.split('\n').collect();
+        assert_eq!(lines.len(), 4);
+        assert!(lines[1].ends_with("\ton") && lines[2].ends_with("\toff"), "{lines:?}");
+        assert!(lines[3].contains("\tPinned\t"), "{lines:?}");
+        assert_eq!(v.hints, "Enter/A Select | B Back");
+    }
 
     #[test]
     fn phone_clothes_categories_render_before_the_first_piece_and_restore_on_back() {
