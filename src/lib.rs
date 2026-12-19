@@ -372,7 +372,7 @@ impl MenuHandler for SharedMenu {
         w.hold_other(g);
         w.rest_camera(g);
         w.main_title = page.title.clone();
-        w.nav.clear();
+        w.navs.nav.clear();
         let page = match reopen {
             Some((path, _)) => w.folder_page(g, &path, 0),
             None => page,
@@ -1187,12 +1187,8 @@ struct Wardrobe {
     studio_drag: studio_ui::SliderDrag,
     /// Smooth progressive controller/keyboard hold-to-scrub accelerator.
     studio_side: studio_ui::SideRepeat,
-    /// The pages opened from the main page right now: `(page, row chosen, title of what it opened)`.
-    nav: Vec<NavStep>,
-    /// The deepest path used last (replayed by "Return to last page"), its title and highlighted row.
-    last_nav: Vec<NavStep>,
-    last_nav_title: String,
-    last_sel: usize,
+    /// The open path and the last one ("Return to last page").
+    navs: NavState,
     /// What `body_sliders.txt` holds on disk now (skips identical writes).
     sliders_save: SaveGate,
     /// The NPC sections page's own rows, put back when its search is cleared.
@@ -1394,9 +1390,9 @@ type Here = (u32, String);
 /// - a choice (`chose`) that opened another page: one step deeper.
 /// Returns `true` when the path went one step deeper (the only time "last page" changes).
 fn track_nav(nav: &mut Vec<NavStep>, chose: Option<(u32, usize)>, before: &Here, after: &Here) -> bool {
-    if before == after {
-        return false;
-    }
+    // `before` is read when the handler gets the event, i.e. after the menu applied the input: on
+    // Back the page is already gone and `before == after`. So the path is cut from where the menu
+    // is now, never from a change between `before` and `after`.
     if after.0 == MAIN {
         nav.clear();
         return false;
@@ -1406,12 +1402,79 @@ fn track_nav(nav: &mut Vec<NavStep>, chose: Option<(u32, usize)>, before: &Here,
         return false;
     }
     match chose {
-        Some((page, row)) if page == before.0 => {
+        Some((page, row)) if page == before.0 && before != after => {
             nav.push(NavStep { page, row, to: after.0, title: after.1.clone() });
             true
         }
         _ => false,
     }
+}
+
+/// The open path (`nav`, pages opened from the main page right now) and the deepest path used
+/// last (`last_nav`, replayed by "Return to last page"), its title and its highlighted row.
+#[derive(Default)]
+struct NavState {
+    nav: Vec<NavStep>,
+    last_nav: Vec<NavStep>,
+    last_title: String,
+    last_sel: usize,
+}
+
+impl NavState {
+    /// After the handler took an event: `chose` the row it was for (a `Selected`), `before` the
+    /// page it came on (already the parent page for Back: the menu applies input first).
+    fn note(&mut self, menu: &mut Menu, chose: Option<(u32, usize)>, before: &Here) {
+        let after: Here = menu.page().map(|p| (p.id, p.title.clone())).unwrap_or((u32::MAX, String::new()));
+        if track_nav(&mut self.nav, chose, before, &after) {
+            self.last_nav = self.nav.clone();
+            self.last_title = after.1.clone();
+        }
+        if !self.nav.is_empty() && self.nav == self.last_nav {
+            self.last_sel = menu.page().map_or(0, |p| p.selected());
+        }
+        // Back on the main page: show where "Return to last page" goes.
+        let detail = self.detail();
+        if let Some(p) = menu.page_mut().filter(|p| p.id == MAIN) {
+            if let Some(r) = p.rows.iter_mut().find(|r| r.label == "Return to last page") {
+                r.detail = detail;
+            }
+        }
+    }
+
+    fn detail(&self) -> String {
+        if self.last_nav.is_empty() {
+            String::from("none yet")
+        } else {
+            self.last_title.clone()
+        }
+    }
+}
+
+/// Chooses `steps` again from the page the menu is on (`choose` opens what a row opens and says
+/// whether to stop there, e.g. on the wardrobe screen), then highlights `sel` when the whole path
+/// opened. Returns the steps that opened.
+fn replay_path(steps: &[NavStep], sel: usize, menu: &mut Menu, mut choose: impl FnMut(&mut Menu, u32, usize) -> bool) -> Vec<NavStep> {
+    let mut done = Vec::new();
+    for step in steps {
+        if menu.page().map(|p| p.id) != Some(step.page) {
+            break;
+        }
+        if let Some(p) = menu.page_mut() {
+            p.select(step.row);
+        }
+        let stop = choose(menu, step.page, step.row);
+        let after: Here = menu.page().map(|p| (p.id, p.title.clone())).unwrap_or((u32::MAX, String::new()));
+        if after.0 != step.to || stop {
+            break;
+        }
+        done.push(NavStep { title: after.1, ..step.clone() });
+    }
+    if !done.is_empty() && done.len() == steps.len() {
+        if let Some(p) = menu.page_mut() {
+            p.select(sel);
+        }
+    }
+    done
 }
 
 /// The favorites key of a model: a main character's base model while that character wears any
@@ -2484,11 +2547,7 @@ impl Wardrobe {
             .iter()
             .map(|&(go, label, what)| {
                 let row = match go {
-                    Go::ReturnLast => Row::submenu(label).detail(if self.last_nav.is_empty() {
-                        String::from("none yet")
-                    } else {
-                        self.last_nav_title.clone()
-                    }),
+                    Go::ReturnLast => Row::submenu(label).detail(self.navs.detail()),
                     Go::TogglePreview => Row::toggle(label, self.preview_on),
                     Go::ToggleShop => Row::toggle(label, self.shop_on),
                     Go::ToggleCamera => Row::toggle(label, self.camera_on),
@@ -4794,49 +4853,18 @@ impl Wardrobe {
     /// Records where the menu is after an event (see `track_nav`): the path, the last path used and
     /// its highlighted row.
     fn note_nav(&mut self, menu: &mut Menu, chose: Option<(u32, usize)>, before: &Here) {
-        let after: Here = menu.page().map(|p| (p.id, p.title.clone())).unwrap_or((u32::MAX, String::new()));
-        let mut nav = core::mem::take(&mut self.nav);
-        if track_nav(&mut nav, chose, before, &after) {
-            self.last_nav = nav.clone();
-            self.last_nav_title = after.1.clone();
-        }
-        self.nav = nav;
-        if !self.nav.is_empty() && self.nav == self.last_nav {
-            self.last_sel = menu.page().map_or(0, |p| p.selected());
-        }
-        // Back on the main page: show where "Return to last page" goes.
-        if let Some(p) = menu.page_mut().filter(|p| p.id == MAIN) {
-            if let Some(r) = p.rows.iter_mut().find(|r| r.label == "Return to last page") {
-                r.detail = if self.last_nav.is_empty() { String::from("none yet") } else { self.last_nav_title.clone() };
-            }
-        }
+        self.navs.note(menu, chose, before);
     }
 
     /// "Return to last page": chooses the recorded rows again from the main page, then highlights
     /// the row that was highlighted there. Stops where a page no longer matches.
     fn replay_last_path(&mut self, g: &Game<'_>, menu: &mut Menu) {
-        let steps = self.last_nav.clone();
-        let mut done = Vec::new();
-        for step in steps {
-            if menu.page().map(|p| p.id) != Some(step.page) {
-                break;
-            }
-            if let Some(p) = menu.page_mut() {
-                p.select(step.row);
-            }
-            let _ = self.event(g, menu, Event::Selected { page: step.page, row: step.row });
-            let after: Here = menu.page().map(|p| (p.id, p.title.clone())).unwrap_or((u32::MAX, String::new()));
-            if after.0 != step.to || self.shop.is_some() {
-                break;
-            }
-            done.push(NavStep { title: after.1, ..step });
-        }
-        if !done.is_empty() && done.len() == self.last_nav.len() {
-            if let Some(p) = menu.page_mut() {
-                p.select(self.last_sel);
-            }
-        }
-        self.nav = done;
+        let (steps, sel) = (self.navs.last_nav.clone(), self.navs.last_sel);
+        let done = replay_path(&steps, sel, menu, |menu, page, row| {
+            let _ = self.event(g, menu, Event::Selected { page, row });
+            self.shop.is_some()
+        });
+        self.navs.nav = done;
     }
 
     /// Draws the current page on the Studio screen when it belongs there (see `screen_page`):
@@ -8856,8 +8884,13 @@ impl Wardrobe {
                     return;
                 }
                 let before: Here = menu.page().map(|p| (p.id, p.title.clone())).unwrap_or((u32::MAX, String::new()));
-                let _ = self.event(g, menu, Event::Selected { page: page_id, row: row_idx });
-                self.note_nav(menu, Some((page_id, row_idx)), &before);
+                if page_id == MAIN && branch(MAIN).and_then(|b| b.get(row_idx)).is_some_and(|r| r.0 == Go::ReturnLast) {
+                    // A click on "Return to last page" replays the path, as Enter/A does.
+                    self.replay_last_path(g, menu);
+                } else {
+                    let _ = self.event(g, menu, Event::Selected { page: page_id, row: row_idx });
+                    self.note_nav(menu, Some((page_id, row_idx)), &before);
+                }
                 if is_slider_pg {
                     self.refresh_studio_page(g, menu, page_id);
                 } else if !is_shop {
@@ -10552,6 +10585,129 @@ mod tests {
         // A change on the same page (same id and title) adds nothing.
         step(&mut nav, &mut last, Some((MAIN, 2)), &renamed, &renamed);
         assert!(nav.is_empty());
+    }
+
+    /// bobinson's three sessions on beta.89 (his log), fed through a real `Menu` the way the mod
+    /// gets them: the menu applies the input first (Back has already left the page), then the
+    /// handler opens pages, then the path is noted. "Return to last page" must open the last page
+    /// he used, never Favorites (which he only passed through, first thing in session 1).
+    #[test]
+    fn return_to_last_page_replays_bobinsons_beta89_sessions() {
+        let opens = |page: u32, row: usize| -> Option<Page> {
+            let sub = |n: usize| (0..n).map(|i| Row::submenu(format!("row {i}"))).collect::<Vec<_>>();
+            Some(match (page, row) {
+                (MAIN, 4) => page_of(FAVORITES, "Favorites", sub(6)),
+                (MAIN, 5) => page_of(NPC, "NPC", sub(7)).with_search(),
+                (MAIN, 6) => page_of(CLOTHES, "Clothes", sub(9)).with_search(),
+                (CLOTHES, 4) => page_of(TREE, "All accessories", sub(12)),
+                (TREE, 1) => page_of(LIST, "Bags", sub(30)).with_search(),
+                _ => return None,
+            })
+        };
+        fn page_of(id: u32, title: &str, rows: Vec<Row>) -> Page {
+            page(id, title, rows).drawn_by_mod()
+        }
+        fn here(m: &Menu) -> Here {
+            m.page().map(|p| (p.id, p.title.clone())).unwrap_or((u32::MAX, String::new()))
+        }
+        let open_main = |m: &mut Menu, navs: &mut NavState| {
+            let mut rows: Vec<Row> = MAIN_ROWS.iter().map(|&(_, label, _)| Row::submenu(label)).collect();
+            rows.push(Row::action(CLOSE_LABEL));
+            m.open(page_of(MAIN, "Lucia", rows));
+            navs.nav.clear();
+        };
+        // One input as `SharedMenu::event_inner` handles it.
+        let feed = |m: &mut Menu, navs: &mut NavState, input: Input| {
+            let Some(ev) = m.input(input) else { return };
+            let before = here(m);
+            match ev {
+                Event::Selected { page: MAIN, row: 0 } => {
+                    let (steps, sel) = (navs.last_nav.clone(), navs.last_sel);
+                    navs.nav = replay_path(&steps, sel, m, |m, page, row| {
+                        if let Some(p) = opens(page, row) {
+                            m.push(p);
+                        }
+                        false
+                    });
+                    return;
+                }
+                Event::Selected { page, row } => {
+                    if let Some(p) = opens(page, row) {
+                        m.push(p);
+                    }
+                    navs.note(m, Some((page, row)), &before);
+                }
+                Event::Search { text, .. } => {
+                    let n = if text.is_empty() { 7 } else { 25 };
+                    if let Some(p) = m.page_mut() {
+                        p.set_rows((0..n).map(|i| Row::action(format!("result {i}"))).collect());
+                    }
+                    navs.note(m, None, &before);
+                }
+                _ => navs.note(m, None, &before),
+            }
+        };
+        let feed_all = |m: &mut Menu, navs: &mut NavState, inputs: &[Input]| {
+            for &i in inputs {
+                feed(m, navs, i);
+            }
+        };
+        use Input::{Back, Char, Down, Erase, Right, Select, Up};
+        let mut m = Menu::new();
+        let mut navs = NavState::default();
+
+        // Session 1 (79.5 s): Favorites and back, then NPC, a search typed, cleared, typed again,
+        // erased until Backspace leaves the page, then Back on the main page closes the menu.
+        open_main(&mut m, &mut navs);
+        feed_all(&mut m, &mut navs, &[Down, Down, Down, Down, Down, Down, Up, Up]);
+        assert_eq!(m.page().unwrap().selected(), 4, "his first Select is on Favorites");
+        feed_all(&mut m, &mut navs, &[Select, Down, Back]);
+        assert_eq!(here(&m).0, MAIN);
+        feed_all(&mut m, &mut navs, &[Up, Up]);
+        feed_all(&mut m, &mut navs, &[Down; 10]);
+        feed_all(&mut m, &mut navs, &[Up; 7]);
+        assert_eq!(m.page().unwrap().selected(), 5, "his second Select is on NPC");
+        feed_all(&mut m, &mut navs, &[Select, Up, Down, Right, Char('m'), Char('a'), Char('n'), Erase, Erase, Erase, Right]);
+        feed_all(&mut m, &mut navs, &[Char('c'), Char('o'), Char('p')]);
+        feed_all(&mut m, &mut navs, &[Down; 13]);
+        feed_all(&mut m, &mut navs, &[Up, Up, Down, Down, Down]);
+        feed_all(&mut m, &mut navs, &[Erase, Erase, Erase]);
+        assert_eq!(here(&m).0, NPC, "three letters erased: still on NPC");
+        feed(&mut m, &mut navs, Erase);
+        assert_eq!(here(&m).0, MAIN, "Backspace on an empty search leaves the page");
+        assert!(navs.nav.is_empty(), "back on the main page: no open path");
+        feed_all(&mut m, &mut navs, &[Down; 18]);
+        feed(&mut m, &mut navs, Back);
+        assert!(!m.is_open());
+        assert_eq!(navs.last_nav.len(), 1, "the last page is NPC alone, not Favorites > NPC");
+        assert_eq!((navs.last_nav[0].page, navs.last_nav[0].row, navs.last_nav[0].to), (MAIN, 5, NPC));
+        assert_eq!(navs.detail(), "NPC");
+
+        // Session 2 (162.7 s), case (a): Return must open NPC (beta.89 opened Favorites).
+        open_main(&mut m, &mut navs);
+        feed_all(&mut m, &mut navs, &[Down, Up, Select]);
+        assert_eq!(here(&m), (NPC, String::from("NPC")));
+        assert_eq!(m.page().unwrap().selected(), 0, "the row he left NPC on");
+        feed_all(&mut m, &mut navs, &[Down, Back]);
+        assert_eq!(here(&m).0, MAIN);
+        // Then Clothes > All accessories > Bags, and L3 + R3 closes the menu on the Bags list.
+        m.page_mut().unwrap().select(6);
+        feed_all(&mut m, &mut navs, &[Select, Down, Down, Down, Down, Select, Down, Select, Down, Down]);
+        assert_eq!(here(&m), (LIST, String::from("Bags")));
+        assert_eq!(navs.last_nav.len(), 3, "Clothes > All accessories > Bags, nothing before it");
+        m.close();
+
+        // Session 3 (269.1 s), cases (b) and (c): Return must open Bags (beta.89: Favorites).
+        open_main(&mut m, &mut navs);
+        feed(&mut m, &mut navs, Select);
+        assert_eq!(here(&m), (LIST, String::from("Bags")));
+        assert_eq!(m.page().unwrap().selected(), 2, "same row highlighted as when he closed");
+        // A real path under it: Back walks All accessories, Clothes, the main page.
+        for want in [TREE, CLOTHES, MAIN] {
+            feed(&mut m, &mut navs, Back);
+            assert_eq!(here(&m).0, want);
+        }
+        assert_eq!(navs.detail(), "Bags");
     }
 
     #[test]

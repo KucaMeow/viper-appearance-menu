@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.22-beta.90
+
+Fix for bobinson's beta.89 report:
+
+- **"Return to last page" opens the page you really used last.** On beta.89 it kept opening Favorites (after an NPC search, and after Clothes > accessories > Bags). Going back never cut the remembered path: the menu has already left a page when Appearance Menu hears about the Back, so it looked as if nothing had changed. The first page you opened (Favorites, in his log) stayed at the start of the path, everything after it was added on top, and Return opened Favorites and stopped there. Going back now cuts the path at the page you land on, and the main page empties it.
+- Clicking "Return to last page" with the mouse now works too (it did nothing before).
+- Tested with a replay of bobinson's three sessions from his log (Favorites and back, NPC with a search typed and erased, Return; Clothes > All accessories > Bags, closed with L3 + R3, Return).
+
 ## v0.1.22-beta.89
 
 Fixes for bobinson's beta.87 report:
