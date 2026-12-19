@@ -1134,6 +1134,9 @@ struct Wardrobe {
     native_preview_base: Option<(ScriptHandle, Vec<Item>)>,
     /// Active uncommitted hover height preview inside the native Safehouse Wardrobe `(slot, mult)`.
     native_height_preview: Option<(usize, f32)>,
+    /// `(due_ms, slot)`: write a cloth/hair/foot dump to the log this long after a height change,
+    /// so every height report comes with the foot and ground numbers without opening the menu.
+    foot_dump_due: Option<(u64, usize)>,
     /// Active uncommitted hover head-size preview inside the native Safehouse Wardrobe `(slot, mult)`.
     native_head_preview: Option<(usize, f32)>,
     /// Active uncommitted hover breast-jiggle preview inside the native Safehouse Wardrobe `(slot, mult)`.
@@ -6755,6 +6758,12 @@ impl Wardrobe {
         if !self.sliders.loaded {
             return;
         }
+        if let Some((due, slot)) = self.foot_dump_due {
+            if viper_rt::sys::now_ms() >= due {
+                self.foot_dump_due = None;
+                self.dump_physics_state(g, slot);
+            }
+        }
         self.flush_sliders_if_due(g);
         let s0 = self.effective_scales(0);
         let s1 = self.effective_scales(1);
@@ -7512,6 +7521,7 @@ impl Wardrobe {
     fn set_height_value(&mut self, g: &Game<'_>, slot: usize, next: f32, debounced: bool) {
         let clamped = height::clamp(next);
         self.native_height_preview = None;
+        self.foot_dump_due = Some((viper_rt::sys::now_ms().saturating_add(4_000), slot));
         self.height_lock_guards[slot].reset();
         height::set_slot_yielding(slot, false);
         self.sliders.leads[slot].set_height(clamped);

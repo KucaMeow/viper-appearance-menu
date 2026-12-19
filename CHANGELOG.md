@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.22-beta.80
+
+- **Measuring the tip-toe / feet-in-the-ground problem** (reported by bobinson on beta.79). His beta.79 numbers show the toes now sit exactly where the game puts them at 1.00x (within 1 mm), so the remaining problem is the angle of the foot, not the height. This beta does not change how feet are placed; it adds the measurements needed to fix that exactly:
+  - The physics dump now gives, for each foot, the ankle and toe heights in the world, the ground height straight below each of them (how many cm above or in the ground they are) and the foot's pitch angle.
+  - 4 seconds after any height change, the dump is written to the log on its own, so a report needs no menu steps: stand still on flat ground at 1.00x, then switch to 0.75x and stand still again, and send viper_appearance_menu.log.
+
 ## v0.1.22-beta.79
 
 - **Fixed: feet sinking into the ground at reduced height** (reported by bobinson with his beta.78 dump, thanks). The dump's new foot lines showed what was wrong: the height the mod had been grounding on (0.925 m below the character's centre) is where her ankles are, not her soles; her toes rest about 9 cm lower. Grounding on the ankle left the soles 2 cm high in beta.77 (tip-toe), and beta.78's natural-size correction pushed them 3.4 cm into the ground. The mod now grounds on the toes: at every height the soles stay exactly where the game puts them at 1.00x, so feet are flat on the ground.

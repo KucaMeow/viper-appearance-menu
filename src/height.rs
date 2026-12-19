@@ -712,6 +712,24 @@ fn sqrt_f32(x: f32) -> f32 {
 }
 
 #[inline]
+fn libm_atan2(y: f32, x: f32) -> f32 {
+    // Small no_std atan2 (max error ~0.005 rad), enough for a logged foot pitch.
+    if x == 0.0 && y == 0.0 {
+        return 0.0;
+    }
+    let (ax, ay) = (x.abs(), y.abs());
+    let a = if ax >= ay { ay / ax } else { ax / ay };
+    let s = a * a;
+    let mut r = ((-0.046_496_47 * s + 0.159_314_22) * s - 0.327_622_76) * s * a + a;
+    if ay > ax {
+        r = 1.570_796_3 - r;
+    }
+    if x < 0.0 {
+        r = 3.141_592_7 - r;
+    }
+    if y < 0.0 { -r } else { r }
+}
+
 fn quat_norm(q: [f32; 4]) -> [f32; 4] {
     let n2 = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
     if n2 > 1e-10 && n2.is_finite() {
@@ -4698,21 +4716,57 @@ mod runtime {
                         "[PHYSICS DUMP] toe rest (skeleton space, measured): {:.3}",
                         f32::from_bits(SLOT_TOE_REST_BITS[slot].load(Ordering::Acquire))
                     );
-                    for (label, tag) in [
-                        ("L_Foot", 0x3EC3_BB37u32),
-                        ("R_Foot", 0xAFCE_3373),
-                        ("L_Toe0", 0x7E92_B994),
-                        ("R_Toe0", 0xC5AE_0503),
-                    ] {
+                    // World positions (ped matrix rows x effective scale + origin) and the ground
+                    // straight below each bone, so a report shows exactly how far each part of the
+                    // foot is above or in the ground, and how steeply the foot is pitched.
+                    let rows = rd::<[f32; 16]>(ped_addr + ENT_RIGHT_OFF);
+                    let origin = entity_world_pos(ped_addr);
+                    let bone_obj = |tag: u32| -> Option<[f32; 3]> {
                         let bi = bone_index_from_tag(skel, tag);
-                        let sl = if bi >= 0 { rd::<i16>(remap_base + bi as usize * 2).unwrap_or(-1) } else { -1 };
-                        if sl >= 0 && (sl as i32) < active {
-                            let z = rd::<f32>(obj_base + sl as usize * 0x30 + 0x18).unwrap_or(f32::NAN);
-                            viper::log!(
-                                "[PHYSICS DUMP] foot {label}: obj_z={z:.3} scaled_z={:.3}",
-                                z * eff
-                            );
+                        if bi < 0 {
+                            return None;
                         }
+                        let sl = rd::<i16>(remap_base + bi as usize * 2).unwrap_or(-1);
+                        if sl < 0 || (sl as i32) >= active {
+                            return None;
+                        }
+                        rd::<[f32; 3]>(obj_base + sl as usize * 0x30 + 0x10).filter(|v| v.iter().all(|c| c.is_finite()))
+                    };
+                    let to_world = |o: [f32; 3]| -> Option<[f32; 3]> {
+                        let (m, p) = (rows?, origin?);
+                        Some(core::array::from_fn(|k| {
+                            p[k] + eff * (m[k] * o[0] + m[4 + k] * o[1] + m[8 + k] * o[2])
+                        }))
+                    };
+                    for (side, ankle_tag, toe_tag) in [
+                        ("L", 0x3EC3_BB37u32, SKEL_L_TOE0_TAG),
+                        ("R", 0xAFCE_3373u32, SKEL_R_TOE0_TAG),
+                    ] {
+                        let (Some(a), Some(t)) = (bone_obj(ankle_tag), bone_obj(toe_tag)) else {
+                            continue;
+                        };
+                        let (aw, tw) = (to_world(a), to_world(t));
+                        let ground = |w: Option<[f32; 3]>| {
+                            w.and_then(|w| {
+                                viper_rt::engine::ground_z(viper_rt::math::Vec3 { x: w[0], y: w[1], z: w[2] + 1.0 })
+                            })
+                        };
+                        let (ga, gt) = (ground(aw), ground(tw));
+                        let horiz = ((a[0] - t[0]) * (a[0] - t[0]) + (a[1] - t[1]) * (a[1] - t[1])).max(1e-8);
+                        let pitch_deg = libm_atan2(a[2] - t[2], sqrt_f32(horiz)) * 57.29578;
+                        let fmt_w = |w: Option<[f32; 3]>, g: Option<f32>| match (w, g) {
+                            (Some(w), Some(g)) => format!("z={:.3} ground={:.3} above={:+.1}cm", w[2], g, (w[2] - g) * 100.0),
+                            (Some(w), None) => format!("z={:.3} ground=?", w[2]),
+                            _ => String::from("?"),
+                        };
+                        viper::log!(
+                            "[PHYSICS DUMP] foot {side}: ankle obj_z={:.3} {} | toe obj_z={:.3} {} | ankle-toe drop={:.1}cm (skeleton) pitch={pitch_deg:.1}deg",
+                            a[2],
+                            fmt_w(aw, ga),
+                            t[2],
+                            fmt_w(tw, gt),
+                            (a[2] - t[2]) * 100.0,
+                        );
                     }
                 }
             }
