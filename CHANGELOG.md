@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.1.22
+
+Stable release of the 0.1.22 betas (beta.1 to beta.92; the code is beta.92's). Thanks to bobinson and everyone who tested the betas.
+
+- **New: Height scale** (0.50x to 2.00x, Restore to Vanilla) without flicker, with feet on the ground at every height (no hovering, sinking or tip-toe), shirts and hair that follow the scale, and its own head size scale.
+- **New: Face sculptor** (live facial bones) and **jiggle physics control** (five zones, 0% to 250%).
+- **New: Scene / intimacy alignment**: automatic alignment plus a manual offset with bindable hotkeys (set in the launcher), and the "Reset scale during intimacy" option.
+- **New: menus**: every page looks like the slider pages, search on every section page (Clothes, Body editor, NPC, hair sections), "Return to last page" and "Close menu", hairstyles and hair colors in sections, Accessories > Ties, Body editor > Remove earrings & piercings, Preset & persist mode "Off".
+- **New: Studio camera** (smooth 60-240 Hz, mouse orbit/pan/zoom, focus lock) and mouse and controller sliders.
+- **New: native safehouse Wardrobe and Phone OS integration**: Clothes opens on the wardrobe screen, worn pieces can be removed both ways, Back returns to the phone.
+- **New: BBC plugins host** (`mods/bbc/`, on by default) and Hot-CofVIe detection that matches the BBC pack v16 on every runtime.
+- **Fixed: Appearance Menu and CharEdit fighting over the same character**, and the game stopping on its skeleton bone limit with CharEdit's helper rig on a full outfit.
+- **Fixed: fps drops** (the 1 fps after opening the menu, traffic and free-roam hitches at non-default heights, face-morph and outfit-swap hitches).
+- **Fixed: favorites** stay with Lucia or Jason while you play an NPC, a model staged for an offline character is kept until they spawn, and stray earrings, orphan hair-color overrides and fallback outfits no longer come back.
+
 ## v0.1.22-beta.92
 
 - **Hot-CofVIe is now recognised the same way as in the BBC pack v16, on every runtime.** Appearance Menu waits for Hot-CofVIe before hooking the pose update, and follows its log to keep the height at 1.00x during its scenes. The old check only knew a loaded module named exactly `hotcofvie.asi`, so it missed VISE's hot-reload copies (`plugins\.vise-hot\hotcofvie.<n>.<pid>.asi`) and Hot-CofVIe's core copies (`hotcofvie\runtime\core-<n>.dll`), ignored `vise.ini`'s `plugins_dir`, and its "installed in VISE's plugins folder" test looked at a wrong path, so it never matched. Now: a loaded `hotcofvie*` module or core copy, or `hotcofvie.asi` in the plugins folder of a VISE install (the folder of the loaded `vise_core.dll`, or the game's folder or the one above it when it holds `vise_core.dll`). VISE alone is not Hot-CofVIe.
