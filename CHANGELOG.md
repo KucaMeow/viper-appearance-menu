@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.1.22-beta.79
+
+- **Fixed: feet sinking into the ground at reduced height** (reported by bobinson with his beta.78 dump, thanks). The dump's new foot lines showed what was wrong: the height the mod had been grounding on (0.925 m below the character's centre) is where her ankles are, not her soles; her toes rest about 9 cm lower. Grounding on the ankle left the soles 2 cm high in beta.77 (tip-toe), and beta.78's natural-size correction pushed them 3.4 cm into the ground. The mod now grounds on the toes: at every height the soles stay exactly where the game puts them at 1.00x, so feet are flat on the ground.
+- The toe height is also measured live while the character stands with both feet planted, so a body pack or anything else that changes the length of her legs is followed automatically. Height scale > Dump Cloth & Hair State logs the measured value.
+
 ## v0.1.22-beta.78
 
 - **Fixed: standing on tip-toe at reduced height** (reported by bobinson: in beta.77 she touched the ground but stood on her toes at rest). beta.77 lowered the character by the chosen height alone and forgot that each character also has her own natural size (Lucia is drawn at 0.942 of the default). So her soles still stopped about 5 cm above the ground, and the game's foot placement stretched her legs and pointed her toes to reach it. The lowering now uses the size she is actually drawn at (natural size x chosen height), which puts her soles flat on the ground the game's character capsule stands on. Tall heights use the same rule and get the same correction. At 1.00x nothing changes.

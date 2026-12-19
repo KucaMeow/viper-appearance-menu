@@ -419,29 +419,48 @@ pub fn parse_jiggle_value(s: &str) -> Option<f32> {
     Some(if v > 3.5 { clamp_jiggle(v / 100.0) } else { clamp_jiggle(v) })
 }
 
-/// Verified GTA VI 1.0.2.1 unscaled capsule-origin-to-sole vertical distance calibrated for flush
-/// ground contact on both Jason and Lucia (eliminates floating feet AND minimal floor clipping).
-pub const Z_SOLE_LOCAL: f32 = -0.925;
+/// Rest height of the toe bones (`SKEL_L/R_Toe0`) in skeleton space, i.e. where the game's own
+/// pose puts the soles relative to the ped origin before any scale. Measured on Lucia standing at
+/// rest (beta.78 dump: toe obj_z -1.399/-1.396 with a -0.384 m shift, so -1.015/-1.012). Used until
+/// the character has been seen standing with both feet planted, then replaced per protagonist by
+/// the live measurement (see `sample_toe_rest`), which also follows body packs that change the legs.
+pub const TOE_REST_LOCAL: f32 = -1.013;
 
-/// Computes the local-skeleton Z shift (`dz_local`) that puts the soles on the ground the ped's
-/// capsule stands on. `Z_SOLE_LOCAL` is that ground's height below the ped origin in WORLD units,
-/// and the body is drawn at the effective scale `natural * mult`, so the soles land on it when
-/// `natural * mult * (Z_SOLE_LOCAL + dz) == Z_SOLE_LOCAL`, i.e. `dz = Z_SOLE_LOCAL * (1 / eff - 1)`.
-/// Negative (lower the root) below the ground-flush size, positive (lift it) above.
+/// Local-skeleton Z shift (`dz_local`) that keeps the soles where the game grounds them for this
+/// character at height 1.00x: `mult * (toe_rest + dz) == toe_rest`, i.e.
+/// `dz = toe_rest * (1 / mult - 1)`. The game draws the pose at `natural * mult`, so the soles' world
+/// height then equals `natural * toe_rest`, exactly the vanilla one. Negative (lower the root)
+/// below 1.00x, positive (lift it) above; 1.00x is the game's own pose and is not shifted.
 ///
-/// beta.77 used `mult` alone and so left the soles at the natural-size height, `(1 - natural) *
-/// 0.925 m` above the ground (5.4 cm for Lucia, natural 0.942); the leg IK then stretched the legs
-/// and pointed the toes to reach it (tip-toe at rest). At 1.00x (`mult` vanilla) nothing is
-/// shifted: that is the game's own pose, which it grounds itself.
+/// History: until beta.77 this used -0.925 m as the reference, which is the ANKLE height in the
+/// skeleton, not the sole: the soles stayed 2 cm high at 0.75x and the leg IK pointed the toes
+/// (tip-toe). beta.78 multiplied in the natural size as well, which lowered them 3.4 cm too far
+/// (feet in the ground). Measured against the toe bones, both errors match.
 #[inline]
-pub fn foot_ground_local_dz(natural: f32, mult: f32) -> f32 {
+pub fn foot_ground_local_dz(toe_rest: f32, mult: f32) -> f32 {
     let m = clamp(mult);
     if is_vanilla(m) {
         return 0.0;
     }
-    let nat = if natural.is_finite() && (0.80..=1.20).contains(&natural) { natural } else { 1.0 };
-    let eff = nat * m;
-    (Z_SOLE_LOCAL * (1.0 / eff - 1.0)).clamp(FRAME_SHIFT_MIN, FRAME_SHIFT_MAX)
+    let r = if toe_rest.is_finite() && (-1.25..=-0.80).contains(&toe_rest) { toe_rest } else { TOE_REST_LOCAL };
+    (r * (1.0 / m - 1.0)).clamp(FRAME_SHIFT_MIN, FRAME_SHIFT_MAX)
+}
+
+/// One sample of the toe rest height: `toes` are the two toe bones' skeleton-space Z with our own
+/// vertical shift removed. Accepted only when both feet are planted level (within 2 cm) and the
+/// value is near the current reference (rejects jumps, crouches, kneeling and ladders); blended in
+/// slowly so stairs and walking average out. Returns the new reference.
+#[inline]
+pub fn sample_toe_rest(current: f32, toes: [f32; 2]) -> f32 {
+    let cur = if current.is_finite() && (-1.25..=-0.80).contains(&current) { current } else { TOE_REST_LOCAL };
+    if !toes[0].is_finite() || !toes[1].is_finite() || (toes[0] - toes[1]).abs() > 0.02 {
+        return cur;
+    }
+    let low = toes[0].min(toes[1]);
+    if (low - cur).abs() > 0.10 {
+        return cur;
+    }
+    (cur + (low - cur) * 0.01).clamp(-1.25, -0.80)
 }
 
 /// Lock-free per-bone EMA + bounded spring-mass dynamic jiggle tracker across ALL 5 jiggle zones
@@ -1131,6 +1150,13 @@ static TRACKED_HEAD_IDX: [AtomicI32; MAX_TRACKED_PEDS] = [
 ];
 /// Cached `SKEL_Pelvis` bone index per tracked slot (`-2` = unresolved, `-1` = absent).
 static TRACKED_PELVIS_IDX: [AtomicI32; MAX_TRACKED_PEDS] = [const { AtomicI32::new(-2) }; MAX_TRACKED_PEDS];
+/// Cached `SKEL_L_Toe0` / `SKEL_R_Toe0` bone indices per tracked ped (`-2` = not looked up yet).
+static TRACKED_TOE_IDX: [[AtomicI32; 2]; MAX_TRACKED_PEDS] = [const { [const { AtomicI32::new(-2) }; 2] }; MAX_TRACKED_PEDS];
+/// Per-protagonist measured toe rest height in skeleton space (see `sample_toe_rest`).
+static SLOT_TOE_REST_BITS: [AtomicU32; 2] = [
+    AtomicU32::new(0xBF81_A9FC), // -1.013
+    AtomicU32::new(0xBF81_A9FC),
+];
 /// Cached jiggle bone indices per tracked slot (`[entry * NUM_JIGGLE_BONES + b]`, `-2` = unresolved, `-1` = absent).
 static TRACKED_JIGGLE_BONE_IDX: [AtomicI32; MAX_TRACKED_PEDS * NUM_JIGGLE_BONES] =
     [const { AtomicI32::new(-2) }; MAX_TRACKED_PEDS * NUM_JIGGLE_BONES];
@@ -1386,7 +1412,7 @@ impl AnchorRig {
 
     #[inline]
     pub fn scaled_world(&self, local: [f32; 3]) -> [f32; 3] {
-        let dz = if self.upright { foot_ground_local_dz(self.natural, self.mult) } else { 0.0 };
+        let dz = if self.upright { foot_ground_local_dz(TOE_REST_LOCAL, self.mult) } else { 0.0 };
         self.world_from_local([local[0], local[1], local[2] + dz], self.natural * self.mult)
     }
 
@@ -2336,6 +2362,10 @@ pub fn track_ped_full(
                 if prev_skel != skel_addr {
                     TRACKED_HEAD_IDX[i].store(-2, Ordering::Release);
                     TRACKED_PELVIS_IDX[i].store(-2, Ordering::Release);
+        TRACKED_TOE_IDX[i][0].store(-2, Ordering::Release);
+        TRACKED_TOE_IDX[i][1].store(-2, Ordering::Release);
+                    TRACKED_TOE_IDX[i][0].store(-2, Ordering::Release);
+                    TRACKED_TOE_IDX[i][1].store(-2, Ordering::Release);
                     for k in 0..NUM_JIGGLE_BONES {
                         TRACKED_JIGGLE_BONE_IDX[i * NUM_JIGGLE_BONES + k].store(-2, Ordering::Release);
                     }
@@ -2366,6 +2396,8 @@ pub fn track_ped_full(
     TRACKED_JIGGLE_X100[idx].store(jx, Ordering::Release);
     TRACKED_HEAD_IDX[idx].store(-2, Ordering::Release);
     TRACKED_PELVIS_IDX[idx].store(-2, Ordering::Release);
+    TRACKED_TOE_IDX[idx][0].store(-2, Ordering::Release);
+    TRACKED_TOE_IDX[idx][1].store(-2, Ordering::Release);
     for k in 0..NUM_JIGGLE_BONES {
         TRACKED_JIGGLE_BONE_IDX[idx * NUM_JIGGLE_BONES + k].store(-2, Ordering::Release);
     }
@@ -2459,6 +2491,8 @@ pub fn clear_tracked_peds() {
         TRACKED_JIGGLE_X100[i].store(VANILLA_X100 as u32, Ordering::Release);
         TRACKED_HEAD_IDX[i].store(-2, Ordering::Release);
         TRACKED_PELVIS_IDX[i].store(-2, Ordering::Release);
+        TRACKED_TOE_IDX[i][0].store(-2, Ordering::Release);
+        TRACKED_TOE_IDX[i][1].store(-2, Ordering::Release);
         for k in 0..NUM_JIGGLE_BONES {
             TRACKED_JIGGLE_BONE_IDX[i * NUM_JIGGLE_BONES + k].store(-2, Ordering::Release);
             unsafe { (*core::ptr::addr_of_mut!(JIGGLE_EMA))[i * NUM_JIGGLE_BONES + k].reset() };
@@ -3017,6 +3051,8 @@ mod runtime {
     /// Verified GTA VI 1.0.2.1 bone tag hashes (`joaat_lower`).
     const SKEL_PELVIS_TAG: u32 = 0x8133_DE19;
     const SKEL_HEAD_TAG: u32 = 0x34C5_3E77;
+    const SKEL_L_TOE0_TAG: u32 = 0x7E92_B994;
+    const SKEL_R_TOE0_TAG: u32 = 0xC5AE_0503;
     const SKEL_L_HAND_TAG: u32 = 0xA49B_BD43;
     const SKEL_R_HAND_TAG: u32 = 0xB35A_BA83;
 
@@ -3549,8 +3585,8 @@ mod runtime {
                 true
             };
             if upright {
-                let natural = cached_natural_scale(slot).unwrap_or(1.0);
-                shift_z += foot_ground_local_dz(natural, from_x100(mult_x100));
+                let toe_rest = f32::from_bits(SLOT_TOE_REST_BITS[slot].load(Ordering::Acquire));
+                shift_z += foot_ground_local_dz(toe_rest, from_x100(mult_x100));
             }
         }
         if want_align {
@@ -3648,6 +3684,37 @@ mod runtime {
                     if t[0].is_finite() && t[1].is_finite() && t[2].is_finite() {
                         wr(dst, [t[0] + shift_x, t[1] + shift_y, t[2] + obj_shift_z, t[3]]);
                     }
+                }
+            }
+        }
+        // Measure where this character's toes rest (with our own vertical shift taken out) while
+        // she stands upright with both feet planted, so grounding follows her real legs.
+        if want_height && SLOT_GROUND_ENABLE[slot].load(Ordering::Acquire) && shift_z.is_finite() {
+            let upright = head_idx >= 0 && head_idx < total_bones && {
+                let hsl = rd::<i16>(remap_base + (head_idx as usize) * 2).unwrap_or(-1);
+                hsl >= 0
+                    && (hsl as i32) < active_slots
+                    && rd::<f32>(obj_base + (hsl as usize) * 0x30 + 0x18).is_some_and(|hz| hz.is_finite() && hz > 0.15)
+            };
+            if upright {
+                let mut toes = [f32::NAN; 2];
+                for (k, tag) in [SKEL_L_TOE0_TAG, SKEL_R_TOE0_TAG].into_iter().enumerate() {
+                    let mut bi = TRACKED_TOE_IDX[entry_i][k].load(Ordering::Acquire);
+                    if bi == -2 {
+                        bi = bone_index_from_tag(skel, tag);
+                        TRACKED_TOE_IDX[entry_i][k].store(bi, Ordering::Release);
+                    }
+                    if bi >= 0 && bi < total_bones {
+                        let tsl = rd::<i16>(remap_base + (bi as usize) * 2).unwrap_or(-1);
+                        if tsl >= 0 && (tsl as i32) < active_slots {
+                            toes[k] = rd::<f32>(obj_base + (tsl as usize) * 0x30 + 0x18).unwrap_or(f32::NAN) - shift_z;
+                        }
+                    }
+                }
+                let cur = f32::from_bits(SLOT_TOE_REST_BITS[slot].load(Ordering::Acquire));
+                let next = sample_toe_rest(cur, toes);
+                if next.to_bits() != cur.to_bits() {
+                    SLOT_TOE_REST_BITS[slot].store(next.to_bits(), Ordering::Release);
                 }
             }
         }
@@ -4619,7 +4686,7 @@ mod runtime {
             );
         }
         // Foot heights: ankle and toe bones in skeleton space and scaled (relative to the ped
-        // origin), to check grounding against the natural-size sole (`Z_SOLE_LOCAL`).
+        // origin), to check grounding against the measured toe rest height.
         if valid_ptr(skel) {
             if let (Some(pose_buf), Some(active)) = (rd::<usize>(skel), rd::<i32>(skel + 0x1D8)) {
                 if valid_ptr(pose_buf) && active > 0 && active <= 2048 {
@@ -4627,6 +4694,10 @@ mod runtime {
                     let obj_base = pose_buf + n * 0x30 + 0x30;
                     let remap_base = pose_buf + n * 0x60 + 0x30;
                     let eff = read_live_scale(ped_addr).map_or(1.0, |(_, z)| z);
+                    viper::log!(
+                        "[PHYSICS DUMP] toe rest (skeleton space, measured): {:.3}",
+                        f32::from_bits(SLOT_TOE_REST_BITS[slot].load(Ordering::Acquire))
+                    );
                     for (label, tag) in [
                         ("L_Foot", 0x3EC3_BB37u32),
                         ("R_Foot", 0xAFCE_3373),
@@ -5771,24 +5842,40 @@ mod tests {
 
     #[test]
     fn foot_ground_offset_plants_feet_at_all_scales() {
-        assert_eq!(foot_ground_local_dz(0.942, 1.00), 0.0);
-        // Every scale puts the drawn sole exactly on the capsule ground (Z_SOLE_LOCAL in world units).
-        for &nat in &[1.0f32, 0.942] {
-            for &m in &[0.50f32, 0.60, 0.70, 0.75, 0.80, 0.90, 0.96, 1.05, 1.25, 1.50] {
-                let dz = foot_ground_local_dz(nat, m);
-                let world = nat * m * (Z_SOLE_LOCAL + dz);
-                assert!((world - Z_SOLE_LOCAL).abs() < 1e-4, "{nat} x {m}: sole at {world}");
-                assert!(frame_shift_in_range(dz), "{nat} x {m}: shift {dz} must fit the frame");
-            }
+        assert_eq!(foot_ground_local_dz(TOE_REST_LOCAL, 1.00), 0.0);
+        // Every height keeps the toes at their 1.00x height in skeleton space x height:
+        // mult * (toe + dz) == toe, so the drawn sole equals vanilla natural * toe.
+        for &m in &[0.50f32, 0.60, 0.70, 0.75, 0.80, 0.90, 0.96, 1.05, 1.25, 1.50] {
+            let dz = foot_ground_local_dz(TOE_REST_LOCAL, m);
+            assert!((m * (TOE_REST_LOCAL + dz) - TOE_REST_LOCAL).abs() < 1e-4, "{m}");
+            assert!(frame_shift_in_range(dz), "{m}x shift {dz} must fit the frame");
         }
-        // Lucia (natural 0.942) at 0.75x: about 7.7 cm lower in skeleton space than beta.77 (which
-        // used 0.75 alone), i.e. the 5.4 cm her soles sat above the ground.
-        let dz_new = foot_ground_local_dz(0.942, 0.75);
-        let dz_b77 = Z_SOLE_LOCAL * (1.0 / 0.75 - 1.0);
-        let lift_b77_world = 0.942 * 0.75 * ((Z_SOLE_LOCAL + dz_b77) - (Z_SOLE_LOCAL + dz_new));
-        assert!((lift_b77_world - 0.925 * (1.0 - 0.942)).abs() < 1e-3, "{lift_b77_world}");
-        assert!(foot_ground_local_dz(1.0, 0.50) < foot_ground_local_dz(1.0, 0.75));
-        assert!(foot_ground_local_dz(0.942, 1.25) > 0.0);
+        // bobinson's beta.77 / beta.78 numbers at 0.75x (Lucia, natural 0.942): vanilla toe world
+        // height -0.954; beta.77 (-0.308) left it 2.1 cm high (tip-toe), beta.78 (-0.384) 3.3 cm
+        // low (in the ground); now it is level.
+        let toe_world = |dz: f32| 0.942 * 0.75 * (TOE_REST_LOCAL + dz);
+        let vanilla = 0.942 * TOE_REST_LOCAL;
+        assert!((toe_world(-0.308) - vanilla) > 0.015);
+        assert!((toe_world(-0.384) - vanilla) < -0.025);
+        assert!((toe_world(foot_ground_local_dz(TOE_REST_LOCAL, 0.75)) - vanilla).abs() < 1e-4);
+        assert!(foot_ground_local_dz(TOE_REST_LOCAL, 0.50) < foot_ground_local_dz(TOE_REST_LOCAL, 0.75));
+        assert!(foot_ground_local_dz(TOE_REST_LOCAL, 1.25) > 0.0);
+    }
+
+    #[test]
+    fn toe_rest_sampling_follows_planted_feet_and_ignores_lifted_ones() {
+        // Planted, level feet 2 cm higher (shorter legs from a body pack): converges there.
+        let mut r = TOE_REST_LOCAL;
+        for _ in 0..2000 {
+            r = sample_toe_rest(r, [-0.993, -0.994]);
+        }
+        assert!((r - (-0.994)).abs() < 1e-3, "{r}");
+        // One foot lifted (walking step, stairs): ignored.
+        assert_eq!(sample_toe_rest(r, [-0.99, -0.90]).to_bits(), r.to_bits());
+        // Far off (jump, kneel): ignored.
+        assert_eq!(sample_toe_rest(r, [-0.70, -0.70]).to_bits(), r.to_bits());
+        // Garbage resets to the default.
+        assert_eq!(sample_toe_rest(f32::NAN, [f32::NAN, 0.0]), TOE_REST_LOCAL);
     }
 
     #[test]
@@ -5822,10 +5909,10 @@ mod tests {
 
     #[test]
     fn groom_bbox_expansion_follows_grounded_head_and_large_head_scale() {
-        // Lucia at 0.60x: foot_ground_local_dz(1.0, 0.60) = -0.6167 m shifts SKEL_Head from +0.65 -> +0.033 m!
+        // Lucia at 0.60x: foot_ground_local_dz(TOE_REST_LOCAL, 0.60) = -0.6167 m shifts SKEL_Head from +0.65 -> +0.033 m!
         // Vanilla groom bbox was [+0.45..+0.95]; without shifting & unioning live SKEL_Head, eyelashes
         // and hair below +0.45 would clamp flat in mid-air!
-        let dz = foot_ground_local_dz(1.0, 0.60);
+        let dz = foot_ground_local_dz(TOE_REST_LOCAL, 0.60);
         let head_z = 0.65 + dz; // ~ +0.033 m
         let (mn, mx) = expand_groom_bbox(
             [-0.25, -0.25, 0.45],
@@ -6209,7 +6296,7 @@ mod tests {
         let work = 0x2000_0000usize;
         let hair_out = 0x3000_0000usize;
         let cloth_out = 0x4000_0000usize;
-        let dz = foot_ground_local_dz(1.0, 0.75);
+        let dz = foot_ground_local_dz(TOE_REST_LOCAL, 0.75);
         assert!(dz < -0.10 && dz > -0.35, "0.75x lowers the root, got {dz}");
         assert!(frame_shift_in_range(dz));
         tr.note_pose_job(owner, map, work);
@@ -6262,7 +6349,7 @@ mod tests {
         let work = 0x2000_0000usize;
         let hair_out = 0x3000_0000usize;
         let cloth_out = 0x4000_0000usize;
-        let dz = foot_ground_local_dz(1.0, 1.25); // positive lift (~ +0.185 m!)
+        let dz = foot_ground_local_dz(TOE_REST_LOCAL, 1.25); // positive lift (~ +0.185 m!)
         assert!(dz > 0.15 && dz < 0.30);
 
         tr.note_pose_job(owner, map, work);
@@ -6309,7 +6396,7 @@ mod tests {
         // Live height slider change (`dz -> dz_new`) while copying an already-shifted source must
         // immediately update destination to `dz_new` instead of holding stale `dz`!
         let _ = tr.on_pose_update(work, 0.0, dz);
-        let dz_new = foot_ground_local_dz(1.0, 1.40);
+        let dz_new = foot_ground_local_dz(TOE_REST_LOCAL, 1.40);
         let updated_hair = tr
             .on_copy_job(hair_out, work, 0x180, dz, dz, dz_new)
             .unwrap();
