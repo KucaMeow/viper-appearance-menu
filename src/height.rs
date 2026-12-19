@@ -4737,6 +4737,10 @@ mod runtime {
 
     /// Total bone count of a ped's skeleton (`skel + 0x1D4`), the number the game checks against
     /// `0x475` after merging a dressed body's skeleton parts.
+    pub fn skeleton_of(ped_addr: usize) -> usize {
+        if ped_addr == 0 { 0 } else { entity_skeleton(ped_addr) }
+    }
+
     pub fn skeleton_total_bones(ped_addr: usize) -> Option<i32> {
         if ped_addr == 0 {
             return None;
@@ -5487,6 +5491,10 @@ mod runtime {
         None
     }
 
+    pub fn skeleton_of(_ped_addr: usize) -> usize {
+        0
+    }
+
     pub fn note_fast_pose_skel(_slot: usize, _skel: usize) {}
     pub fn note_slot_vanilla_height(_slot: usize) {}
 
@@ -5595,6 +5603,11 @@ pub fn is_hotcofvie_present() -> bool {
 
 pub fn is_charedit_present() -> bool {
     runtime::is_charedit_present()
+}
+
+/// The `crSkeleton` of a ped (`0` when there is none).
+pub fn skeleton_of(ped_addr: usize) -> usize {
+    runtime::skeleton_of(ped_addr)
 }
 
 pub fn skeleton_total_bones(ped_addr: usize) -> Option<i32> {

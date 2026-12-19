@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.1.22-beta.75
+
+- **Fixed: the game stopping on its skeleton bone limit with CharEdit's helper rig on a full outfit** (reported by bobinson, with his CharEdit logs). A character's skeleton is built from parts: the body's own skeleton plus the parts that clothes and rigs bring. The game stops itself when those parts add up to 1141 bones or more. It leaves out a duplicate part only when two parts have the same id or the same root bone, but CharEdit puts its 232-bone helper rig on three pieces with different ids and roots, so the rig was counted three times (868 + 3 x 232 = 1564 bones). Appearance Menu now checks every skeleton build before the game makes it:
+  - Under the limit it changes nothing.
+  - Over the limit it leaves out the newest parts whose bones are all already in a part it keeps (the extra copies of the rig), only as many as needed. Their bones stay in the skeleton through the copy that is kept.
+  - If the skeleton would still be too big, it leaves out the newest part other than the body's own skeleton, so the game never reaches its stop.
+  - Each time it acts it writes every part's id, root bone and bone count, and what it left out, to viper_appearance_menu.log (lines starting with "skeleton guard").
+- **New: Height scale > Dump skeleton parts.** Writes the character's current skeleton parts and what the guard has done so far to viper_appearance_menu.log, for bug reports.
+
 ## v0.1.22-beta.74
 
 - **Fixed: at reduced height the shirt still sat too high, the hair puffed out and the sleeves flared** (thanks bobinson for the clean 1.00x / 0.75x pair on beta.72). His two dumps show the cloth simulation keeps the same size at both heights, as it should: it lives in the character's unscaled body space and is drawn through her scaled size. What did not match was the height: to put a short character's feet on the ground the mod lowered her body after the game had posed her, so the shirt's simulation and the hair colliders never saw that move. At 0.75x the body sat 13 cm lower than her shirt and her hair colliders. Now the lowering goes into the animation pose itself, the way a crouch or sit animation lowers the body, so the body, the shirt, the hair and the colliders all move together. Tall characters already worked this way.

@@ -38,6 +38,7 @@ mod presets;
 mod profile;
 mod screen;
 mod sets;
+mod skel_guard;
 mod sliders;
 mod studio_mouse;
 mod studio_ui;
@@ -121,6 +122,7 @@ fn register(m: &mut Mod) {
     sliders::install(sliders_store.cbbe_compat);
     wardrobe_native::install(sliders_store.native_wardrobe);
     height::install();
+    skel_guard::install();
     hair_hit::install();
     camera::install();
     fallback_guard::install_detector();
@@ -274,6 +276,7 @@ fn register(m: &mut Mod) {
         sliders::shutdown();
         wardrobe_native::shutdown();
         height::shutdown();
+        skel_guard::shutdown();
         w.restore_all_heights_to_vanilla(g);
         w.details.restore_all();
         w.clear_lead_redirects(g);
@@ -7395,6 +7398,13 @@ impl Wardrobe {
                     "Writes {who}'s cloth simulation, hair collider and scale matrix state to viper_appearance_menu.log (for bug reports)."
                 )),
         );
+        rows.push(
+            Row::action("Dump skeleton parts")
+                .detail("Log")
+                .description(format!(
+                    "Writes {who}'s skeleton parts (ids, root bone, bone count) and what the skeleton guard did to viper_appearance_menu.log. The game stops at 1141 bones; the guard leaves out duplicate parts before that (for bug reports)."
+                )),
+        );
         page(HEIGHT_EDIT, &format!("Height scale: {who}"), rows)
     }
 
@@ -7448,6 +7458,10 @@ impl Wardrobe {
                 self.dump_physics_state(g, slot);
                 return;
             }
+            r if r == diag_row + 1 => {
+                self.dump_skeleton_parts(g, slot);
+                return;
+            }
             _ => return,
         }
         let updated = self.height_edit_page(g);
@@ -7475,6 +7489,24 @@ impl Wardrobe {
             g,
             &format!("Dumped {who} cloth & hair physics state to viper_appearance_menu.log"),
         );
+    }
+
+    fn dump_skeleton_parts(&self, g: &Game<'_>, slot: usize) {
+        let who = if slot == 0 { "Jason" } else { "Lucia" };
+        let ped_addr = self
+            .subject(g)
+            .ok()
+            .filter(|p| p.is_alive())
+            .map(|p| p.entity().address())
+            .or_else(|| {
+                g.player()
+                    .ok()
+                    .filter(|p| p.is_alive())
+                    .map(|p| p.entity().address())
+            })
+            .unwrap_or(0);
+        skel_guard::dump(who, ped_addr);
+        say(g, &format!("Dumped {who}'s skeleton parts to viper_appearance_menu.log"));
     }
 
     fn set_height_value(&mut self, g: &Game<'_>, slot: usize, next: f32, debounced: bool) {
