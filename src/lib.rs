@@ -9,6 +9,7 @@ extern crate alloc;
 mod about;
 mod anchor;
 mod animal;
+mod bbc_bundle;
 mod bbc_host;
 mod body_hair;
 mod coexist;
@@ -73,7 +74,8 @@ fn register(m: &mut Mod) {
     // `mandy_overhaul.dll`, `lucia_emotes.dll`, etc. FIRST — BEFORE `guard::start()` or any other
     // hook touches `+0x65FB0` (`ItemDef`), so VISF (`intimacy`) always passes its entry-byte check!
     let load_bbc_plugins = m.setting_bool("load_bbc_plugins").unwrap_or(true);
-    bbc_host::install(load_bbc_plugins);
+    let bbc_bundled = m.setting_bool("bbc_bundled").unwrap_or(true);
+    bbc_host::install(load_bbc_plugins, bbc_bundled);
     // Before any save is loaded: saves may name custom pieces (leaves `+0x65FB0` pristine if 0 custom pieces!).
     guard::start();
     // Settings: mods/viper_appearance_menu.toml, [keys] and [mod] (see viper_appearance_menu.ui.html).

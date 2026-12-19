@@ -1,16 +1,22 @@
-//! Native BBC Mods Plugin Host (`mods\bbc\*.dll`) — zero `xinput1_4.dll` proxy required!
+//! Native BBC Mods Plugin Host (`mods\bbc\*.dll`) + Embedded BBC Pack v20 Sync — zero `xinput1_4.dll` proxy required!
 //!
-//! Automatically discovers and loads real BBC Mods plugins (`bbc_mods.dll`, `vi_body.dll`,
-//! `mandy_overhaul.dll`, and any extra drop-in `*.dll`) from `<VIper>\mods\bbc\` (and
-//! `<runtime_exe_dir>\mods\bbc\`), passing `(title_base, title_tls_index)` to each DLL's
-//! `bbc_mod_init(base: usize, tls_index: u32)` export before Appearance Menu hooks install.
+//! Embeds the compressed BBC Pack v20 bundle (`bbc_mods.dll`, `vi_body.dll`, `lucia_emotes.dll`,
+//! Lucia Emotes solo `.panim` poses, and VI Body Studio starter presets) directly inside
+//! `viper_appearance_menu.dll` (`src/bbc_bundle.rs`), keeps `<mods\bbc>` automatically synced via
+//! exact length + CRC32 verification (zero writes & zero decompression on steady-state launches),
+//! and initializes each plugin via `bbc_mod_init(title_base, title_tls_index)` before Appearance
+//! Menu hooks install.
 //!
 //! Strict VIper PE compliance:
 //! - `#![no_std]` + `alloc` only.
 //! - ZERO static imports (`imports=0`, `ep=0`, `tls=False`, `VIPER_LINK` exported):
 //!   all Win32 APIs are resolved dynamically from `kernel32.dll` via `viper_rt::win32::resolve_proc`.
 //! - Safe coexistence with `xinput1_4.dll` / VODKA loaders: checks `GetModuleHandleW(dll_name)`
-//!   before calling `LoadLibraryW` so already-loaded BBC DLLs are skipped cleanly with zero double-init.
+//!   before extracting or calling `LoadLibraryW` so already-loaded BBC DLLs are skipped cleanly
+//!   with zero double-init.
+//! - Developer/user override escape hatch: drop an empty `bbc_override.txt` (or `.bbc_override`)
+//!   inside `mods\bbc\` or set `bbc_bundled = false` in `viper_appearance_menu.toml` to load
+//!   custom external BBC DLLs untouched.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -238,7 +244,18 @@ mod runtime {
     use viper_rt::win32;
 
     const INVALID_HANDLE_VALUE: *mut c_void = (-1isize) as *mut c_void;
+    const INVALID_FILE_ATTRIBUTES: u32 = u32::MAX;
     const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
+    const FILE_ATTRIBUTE_NORMAL: u32 = 0x80;
+    const GENERIC_READ: u32 = 0x8000_0000;
+    const GENERIC_WRITE: u32 = 0x4000_0000;
+    const FILE_SHARE_READ: u32 = 0x1;
+    const FILE_SHARE_WRITE: u32 = 0x2;
+    const FILE_SHARE_DELETE: u32 = 0x4;
+    const OPEN_EXISTING: u32 = 3;
+    const CREATE_ALWAYS: u32 = 2;
+    const MOVEFILE_REPLACE_EXISTING: u32 = 0x1;
+    const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
 
     #[repr(C)]
     struct Win32FindDataW {
@@ -264,6 +281,23 @@ mod runtime {
         find_next_file_w: unsafe extern "system" fn(*mut c_void, *mut Win32FindDataW) -> i32,
         find_close: unsafe extern "system" fn(*mut c_void) -> i32,
         get_last_error: unsafe extern "system" fn() -> u32,
+        get_file_attributes_w: unsafe extern "system" fn(*const u16) -> u32,
+        create_directory_w: unsafe extern "system" fn(*const u16, *const c_void) -> i32,
+        create_file_w: unsafe extern "system" fn(
+            *const u16,
+            u32,
+            u32,
+            *const c_void,
+            u32,
+            u32,
+            *mut c_void,
+        ) -> *mut c_void,
+        read_file: unsafe extern "system" fn(*mut c_void, *mut u8, u32, *mut u32, *mut c_void) -> i32,
+        write_file: unsafe extern "system" fn(*mut c_void, *const u8, u32, *mut u32, *mut c_void) -> i32,
+        get_file_size_ex: unsafe extern "system" fn(*mut c_void, *mut i64) -> i32,
+        close_handle: unsafe extern "system" fn(*mut c_void) -> i32,
+        move_file_ex_w: unsafe extern "system" fn(*const u16, *const u16, u32) -> i32,
+        delete_file_w: unsafe extern "system" fn(*const u16) -> i32,
     }
 
     unsafe fn resolve_k32() -> Option<Kernel32Api> {
@@ -277,6 +311,15 @@ mod runtime {
             find_next_file_w: core::mem::transmute(win32::resolve_proc("kernel32.dll", "FindNextFileW")?),
             find_close: core::mem::transmute(win32::resolve_proc("kernel32.dll", "FindClose")?),
             get_last_error: core::mem::transmute(win32::resolve_proc("kernel32.dll", "GetLastError")?),
+            get_file_attributes_w: core::mem::transmute(win32::resolve_proc("kernel32.dll", "GetFileAttributesW")?),
+            create_directory_w: core::mem::transmute(win32::resolve_proc("kernel32.dll", "CreateDirectoryW")?),
+            create_file_w: core::mem::transmute(win32::resolve_proc("kernel32.dll", "CreateFileW")?),
+            read_file: core::mem::transmute(win32::resolve_proc("kernel32.dll", "ReadFile")?),
+            write_file: core::mem::transmute(win32::resolve_proc("kernel32.dll", "WriteFile")?),
+            get_file_size_ex: core::mem::transmute(win32::resolve_proc("kernel32.dll", "GetFileSizeEx")?),
+            close_handle: core::mem::transmute(win32::resolve_proc("kernel32.dll", "CloseHandle")?),
+            move_file_ex_w: core::mem::transmute(win32::resolve_proc("kernel32.dll", "MoveFileExW")?),
+            delete_file_w: core::mem::transmute(win32::resolve_proc("kernel32.dll", "DeleteFileW")?),
         })
     }
 
@@ -344,7 +387,335 @@ mod runtime {
         unsafe { (k32.find_close)(h) };
     }
 
-    pub fn load_plugins() {
+    fn dir_exists(k32: &Kernel32Api, path: &str) -> bool {
+        let w = to_wide_nul(path);
+        let attr = unsafe { (k32.get_file_attributes_w)(w.as_ptr()) };
+        attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) != 0
+    }
+
+    fn file_exists(k32: &Kernel32Api, path: &str) -> bool {
+        let w = to_wide_nul(path);
+        let attr = unsafe { (k32.get_file_attributes_w)(w.as_ptr()) };
+        attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) == 0
+    }
+
+    fn create_dir_all(k32: &Kernel32Api, path: &str) {
+        let clean = trim_trailing_sep(path);
+        if clean.is_empty() || dir_exists(k32, clean) {
+            return;
+        }
+        let mut cur = String::with_capacity(clean.len());
+        let bytes = clean.as_bytes();
+        let mut i = 0usize;
+        // Preserve drive prefix (`C:\`) or UNC prefix (`\\server\share`)
+        if bytes.len() >= 2 && bytes[1] == b':' {
+            cur.push_str(&clean[..2]);
+            i = 2;
+        } else if bytes.len() >= 2 && bytes[0] == b'\\' && bytes[1] == b'\\' {
+            cur.push_str("\\\\");
+            i = 2;
+        }
+        for part in clean[i..].split(['\\', '/']).filter(|p| !p.is_empty()) {
+            if !cur.is_empty() && !cur.ends_with('\\') {
+                cur.push('\\');
+            }
+            cur.push_str(part);
+            if !dir_exists(k32, &cur) {
+                let w = to_wide_nul(&cur);
+                unsafe { (k32.create_directory_w)(w.as_ptr(), core::ptr::null()) };
+            }
+        }
+    }
+
+    fn file_matches_crc32(k32: &Kernel32Api, path: &str, expected_len: u32, expected_crc32: u32) -> bool {
+        let w = to_wide_nul(path);
+        let h = unsafe {
+            (k32.create_file_w)(
+                w.as_ptr(),
+                GENERIC_READ,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                core::ptr::null(),
+                OPEN_EXISTING,
+                FILE_ATTRIBUTE_NORMAL,
+                core::ptr::null_mut(),
+            )
+        };
+        if h.is_null() || h == INVALID_HANDLE_VALUE {
+            return false;
+        }
+        let mut size: i64 = 0;
+        let size_ok = unsafe { (k32.get_file_size_ex)(h, &mut size) } != 0;
+        if !size_ok || size != expected_len as i64 {
+            unsafe { (k32.close_handle)(h) };
+            return false;
+        }
+        let mut crc = 0xFFFF_FFFFu32;
+        let mut buf = [0u8; 32 * 1024];
+        let mut total = 0u64;
+        loop {
+            let mut got = 0u32;
+            let ok = unsafe {
+                (k32.read_file)(
+                    h,
+                    buf.as_mut_ptr(),
+                    buf.len() as u32,
+                    &mut got,
+                    core::ptr::null_mut(),
+                )
+            };
+            if ok == 0 {
+                unsafe { (k32.close_handle)(h) };
+                return false;
+            }
+            if got == 0 {
+                break;
+            }
+            for &b in &buf[..got as usize] {
+                crc ^= b as u32;
+                for _ in 0..8 {
+                    let mask = (crc & 1).wrapping_neg();
+                    crc = (crc >> 1) ^ (0xEDB8_8320u32 & mask);
+                }
+            }
+            total += got as u64;
+        }
+        unsafe { (k32.close_handle)(h) };
+        total == expected_len as u64 && (!crc) == expected_crc32
+    }
+
+    fn write_file_atomic(k32: &Kernel32Api, dst: &str, bytes: &[u8]) -> Result<(), u32> {
+        if let Some(parent) = parent_dir(dst) {
+            create_dir_all(k32, parent);
+        }
+        let mut tmp = String::with_capacity(dst.len() + 8);
+        tmp.push_str(dst);
+        tmp.push_str(".am_tmp");
+        let w_tmp = to_wide_nul(&tmp);
+        let h = unsafe {
+            (k32.create_file_w)(
+                w_tmp.as_ptr(),
+                GENERIC_WRITE,
+                0,
+                core::ptr::null(),
+                CREATE_ALWAYS,
+                FILE_ATTRIBUTE_NORMAL,
+                core::ptr::null_mut(),
+            )
+        };
+        if h.is_null() || h == INVALID_HANDLE_VALUE {
+            return Err(unsafe { (k32.get_last_error)() });
+        }
+        let mut off = 0usize;
+        while off < bytes.len() {
+            let chunk = (bytes.len() - off).min(1024 * 1024) as u32;
+            let mut written = 0u32;
+            let ok = unsafe {
+                (k32.write_file)(
+                    h,
+                    bytes[off..].as_ptr(),
+                    chunk,
+                    &mut written,
+                    core::ptr::null_mut(),
+                )
+            };
+            if ok == 0 || written == 0 {
+                let err = unsafe { (k32.get_last_error)() };
+                unsafe {
+                    (k32.close_handle)(h);
+                    (k32.delete_file_w)(w_tmp.as_ptr());
+                }
+                return Err(err);
+            }
+            off += written as usize;
+        }
+        unsafe { (k32.close_handle)(h) };
+
+        let w_dst = to_wide_nul(dst);
+        let mv = unsafe {
+            (k32.move_file_ex_w)(
+                w_tmp.as_ptr(),
+                w_dst.as_ptr(),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        };
+        if mv == 0 {
+            let err = unsafe { (k32.get_last_error)() };
+            unsafe { (k32.delete_file_w)(w_tmp.as_ptr()) };
+            return Err(err);
+        }
+        Ok(())
+    }
+
+    fn dir_has_any_json(k32: &Kernel32Api, dir: &str) -> bool {
+        let mut pat = String::from(trim_trailing_sep(dir));
+        pat.push_str("\\*.json");
+        let w_pat = to_wide_nul(&pat);
+        let mut data = core::mem::MaybeUninit::<Win32FindDataW>::zeroed();
+        let h = unsafe { (k32.find_first_file_w)(w_pat.as_ptr(), data.as_mut_ptr()) };
+        if h.is_null() || h == INVALID_HANDLE_VALUE {
+            return false;
+        }
+        let mut found = false;
+        loop {
+            let d = unsafe { &*data.as_ptr() };
+            if (d.file_attributes & FILE_ATTRIBUTE_DIRECTORY) == 0 {
+                found = true;
+                break;
+            }
+            if unsafe { (k32.find_next_file_w)(h, data.as_mut_ptr()) } == 0 {
+                break;
+            }
+        }
+        unsafe { (k32.find_close)(h) };
+        found
+    }
+
+    /// Synchronizes the embedded BBC Pack (`VBBC` v1) into `<target_bbc_dir>` (and seeds starter
+    /// presets into `<body_studio_root>\presets\` on clean installs) before `LoadLibraryW` scanning.
+    ///
+    /// - Steady state (all 3 DLLs match length + CRC32, poses exist): ZERO decompressions & ZERO writes!
+    /// - Clean install (no `mods\bbc\` folder): creates `mods\bbc\`, extracts all 3 DLLs + 13 poses +
+    ///   14 starter presets cleanly on first boot.
+    /// - Upgrade (stale BBC v16..v19 DLLs): atomically updates only mismatched DLLs via `.am_tmp` +
+    ///   `MoveFileExW` without touching user presets, `assignments.json`, `grooming_state.json`, or
+    ///   `mods\intimacy\packs`.
+    /// - Escape hatch: if `bbc_override.txt` / `.bbc_override` exists in `<target_bbc_dir>` or
+    ///   `bbc_bundled = false`, leaves external DLLs completely untouched.
+    fn sync_embedded_bundle(
+        k32: &Kernel32Api,
+        dirs: &[String],
+        ed: Option<&str>,
+        cwd: Option<&str>,
+        bbc_bundled: bool,
+    ) {
+        if !bbc_bundled {
+            viper::log!("bbc_bundle: disabled via settings (bbc_bundled = false); using external mods\\bbc\\ only");
+            return;
+        }
+        let Some(archive) = crate::bbc_bundle::embedded_bundle() else {
+            return;
+        };
+        let Some(target_dir) = crate::bbc_bundle::choose_target_bbc_dir(dirs, |d| dir_exists(k32, d)) else {
+            viper::log!("bbc_bundle: could not resolve a target mods\\bbc directory");
+            return;
+        };
+
+        let override_txt = crate::bbc_bundle::join_win_path(&target_dir, "bbc_override.txt");
+        let override_dot = crate::bbc_bundle::join_win_path(&target_dir, ".bbc_override");
+        let override_dlls = file_exists(k32, &override_txt) || file_exists(k32, &override_dot);
+        if override_dlls {
+            viper::log!("bbc_bundle: override marker found in {target_dir} — skipping managed DLL overwrite");
+        }
+
+        create_dir_all(k32, &target_dir);
+
+        let body_env = win32::env_var("VI_BODY_STUDIO_DIR");
+        let body_presets_dir = crate::bbc_bundle::resolve_body_studio_root(
+            body_env.as_deref(),
+            ed,
+            cwd,
+        )
+        .map(|root| crate::bbc_bundle::join_win_path(&root, "presets"));
+        let seed_body_presets = body_presets_dir
+            .as_deref()
+            .is_some_and(|dir| !dir_has_any_json(k32, dir));
+
+        let mut dll_up_to_date = 0u32;
+        let mut dll_extracted = 0u32;
+        let mut dll_skipped_loaded = 0u32;
+        let mut dll_failed = 0u32;
+        let mut poses_added = 0u32;
+        let mut presets_seeded = 0u32;
+
+        for entry in &archive.entries {
+            match entry.kind {
+                crate::bbc_bundle::EntryKind::ManagedDll => {
+                    if override_dlls {
+                        continue;
+                    }
+                    let name = crate::bbc_bundle::basename(entry.rel_path);
+                    let w_name = to_wide_nul(name);
+                    if !unsafe { (k32.get_module_handle_w)(w_name.as_ptr()) }.is_null() {
+                        dll_skipped_loaded += 1;
+                        continue;
+                    }
+                    let dst = crate::bbc_bundle::join_win_path(&target_dir, entry.rel_path);
+                    if file_matches_crc32(k32, &dst, entry.raw_len, entry.raw_crc32) {
+                        dll_up_to_date += 1;
+                        continue;
+                    }
+                    let Some(raw) = archive.decompress_entry(entry) else {
+                        dll_failed += 1;
+                        viper::log!("bbc_bundle: decompress/CRC32 failed for {}", entry.rel_path);
+                        continue;
+                    };
+                    match write_file_atomic(k32, &dst, &raw) {
+                        Ok(()) => {
+                            dll_extracted += 1;
+                            viper::log!(
+                                "bbc_bundle: synced {} -> {} ({} bytes, crc32={:08x})",
+                                entry.rel_path,
+                                dst,
+                                raw.len(),
+                                entry.raw_crc32
+                            );
+                        }
+                        Err(err) => {
+                            dll_failed += 1;
+                            viper::log!("bbc_bundle: write failed for {dst} (win32 err={err})");
+                        }
+                    }
+                }
+                crate::bbc_bundle::EntryKind::PoseAsset => {
+                    let dst = crate::bbc_bundle::join_win_path(&target_dir, entry.rel_path);
+                    if file_exists(k32, &dst) {
+                        continue;
+                    }
+                    if let Some(raw) = archive.decompress_entry(entry) {
+                        if write_file_atomic(k32, &dst, &raw).is_ok() {
+                            poses_added += 1;
+                        }
+                    }
+                }
+                crate::bbc_bundle::EntryKind::StarterPreset => {
+                    let ref_dst = crate::bbc_bundle::join_win_path(&target_dir, entry.rel_path);
+                    let need_ref = !file_exists(k32, &ref_dst);
+                    let live_dst = if seed_body_presets {
+                        body_presets_dir.as_deref().map(|dir| {
+                            crate::bbc_bundle::join_win_path(
+                                dir,
+                                crate::bbc_bundle::basename(entry.rel_path),
+                            )
+                        })
+                    } else {
+                        None
+                    };
+                    let need_live = live_dst.as_deref().is_some_and(|p| !file_exists(k32, p));
+                    if !need_ref && !need_live {
+                        continue;
+                    }
+                    if let Some(raw) = archive.decompress_entry(entry) {
+                        if need_ref {
+                            let _ = write_file_atomic(k32, &ref_dst, &raw);
+                        }
+                        if let Some(ref lp) = live_dst {
+                            if need_live && write_file_atomic(k32, lp, &raw).is_ok() {
+                                presets_seeded += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        viper::log!(
+            "bbc_bundle: '{}' -> {} (dlls: up_to_date={dll_up_to_date} extracted={dll_extracted} loaded_ext={dll_skipped_loaded} failed={dll_failed}, poses_added={poses_added}, presets_seeded={presets_seeded})",
+            archive.tag,
+            target_dir
+        );
+    }
+
+    pub fn load_plugins(bbc_bundled: bool) {
         if !viper_rt::link::is_linked() {
             return;
         }
@@ -367,6 +738,8 @@ mod runtime {
             ed.as_deref(),
             cwd.as_deref(),
         );
+
+        sync_embedded_bundle(&k32, &dirs, ed.as_deref(), cwd.as_deref(), bbc_bundled);
 
         let mut raw_candidates: Vec<(String, String)> = Vec::new();
         for dir in &dirs {
@@ -448,11 +821,13 @@ mod runtime {
 
 #[cfg(not(all(not(test), target_os = "windows", target_arch = "x86_64")))]
 mod runtime {
-    pub fn load_plugins() {}
+    pub fn load_plugins(_bbc_bundled: bool) {}
 }
 
 /// Initializes native BBC plugin loading once per process when `enabled` is `true`.
-pub fn install(enabled: bool) {
+/// When `bbc_bundled` is `true` (default), automatically syncs the embedded BBC Pack v20
+/// DLLs, Lucia Emotes poses, and starter presets into `mods\bbc\` before loading.
+pub fn install(enabled: bool, bbc_bundled: bool) {
     if !enabled {
         viper::log!("bbc_host: disabled via settings (load_bbc_plugins = false)");
         return;
@@ -460,7 +835,7 @@ pub fn install(enabled: bool) {
     if RAN.swap(true, Ordering::AcqRel) {
         return;
     }
-    runtime::load_plugins();
+    runtime::load_plugins(bbc_bundled);
 }
 
 #[cfg(test)]

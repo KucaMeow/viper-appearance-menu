@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.22-beta.93
+
+- **Merged BBC Pack v20 directly into Appearance Menu (`src/bbc_bundle.rs` + `src/bbc_host.rs`).** Appearance Menu now embeds the compressed `VBBC` v1 bundle (`bbc_mods.dll v0.7.61+viper20`, `vi_body.dll v1.4.5-viper7`, `lucia_emotes.dll v0.1.5-viper`, 12 solo Lucia Emotes `.panim` poses + `poses.json`, and 14 VI Body Studio starter presets) inside `viper_appearance_menu.dll` while remaining strictly `#![no_std]` with zero static imports and well under the 8 MB PE cap.
+- On launch, `bbc_host::install` checks exact byte length + IEEE CRC32 against `mods\bbc\`:
+  - **Steady state**: zero decompressions and zero disk writes when v20 DLLs are already in place.
+  - **Fresh install / upgrade**: automatically creates `mods\bbc\`, atomically syncs mismatched/missing DLLs (`.am_tmp` -> `MoveFileExW`), adds missing Lucia Emotes poses, and seeds starter presets into `mods\body_studio\presets\` only if that folder has 0 `.json` files (never touches custom presets, `assignments.json`, `grooming_state.json`, or `mods\intimacy\packs`).
+  - **Escape hatch**: drop `bbc_override.txt` (or `.bbc_override`) inside `mods\bbc\` or set `bbc_bundled = false` in `viper_appearance_menu.toml` to load external BBC DLLs untouched.
+
 ## v0.1.22-beta.92
 
 - **Hot-CofVIe is now recognised the same way as in the BBC pack v16, on every runtime.** Appearance Menu waits for Hot-CofVIe before hooking the pose update, and follows its log to keep the height at 1.00x during its scenes. The old check only knew a loaded module named exactly `hotcofvie.asi`, so it missed VISE's hot-reload copies (`plugins\.vise-hot\hotcofvie.<n>.<pid>.asi`) and Hot-CofVIe's core copies (`hotcofvie\runtime\core-<n>.dll`), ignored `vise.ini`'s `plugins_dir`, and its "installed in VISE's plugins folder" test looked at a wrong path, so it never matched. Now: a loaded `hotcofvie*` module or core copy, or `hotcofvie.asi` in the plugins folder of a VISE install (the folder of the loaded `vise_core.dll`, or the game's folder or the one above it when it holds `vise_core.dll`). VISE alone is not Hot-CofVIe.
