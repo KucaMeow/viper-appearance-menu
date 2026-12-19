@@ -407,6 +407,8 @@ impl MenuHandler for SharedMenu {
         w.flush_sliders_now(g);
         w.menu_open = false;
         studio_mouse::set_active(false);
+        // Nothing of the menu's mouse handling stays on the game window after it closes.
+        studio_mouse::menu_closed();
         camera::set_trigger_zoom_suppressed(false);
         w.studio_drag.clear();
         w.studio_side.reset();

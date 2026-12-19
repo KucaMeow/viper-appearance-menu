@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.22-beta.88
+
+- **Fixed: the game dropping to about 1 fps after opening the menu (and staying there after closing it)** (reported by bobinson on beta.86). The cause was the menu's mouse handling: to follow the mouse it registered itself for the game's raw mouse input. A program can have only one receiver for that, so it took it away from the game runtime's own mouse handling, which logged "another component took the raw mouse input; the dedicated raw-input thread stops, falling back to game window pump" at the exact moment the menu opened. From then on every mouse event went through the game's main loop, and the game ran at about 1 frame per second, also after the menu closed. Since beta.85 every page uses the menu screen, so this now happened on every menu open instead of only on the slider pages.
+  - The menu no longer takes raw mouse input when anything else (the runtime, an input mod) already uses it; it follows the normal mouse cursor instead.
+  - When it did register (nothing else had), it gives the raw input back when the menu closes, and it removes its window hook on close unless another program hooked the window after it.
+  - Raw mouse messages are never swallowed any more: they always continue to the game window.
+- The timing lines from beta.87 stay, to confirm it in the game.
+
 ## v0.1.22-beta.87
 
 - **Investigating the 1 fps after opening the menu on beta.86** (reported by bobinson). His logs show the game taking about 0.8 s of processor time per frame (not the graphics card) from about 1.5 s after the first menu input, and staying that way after the menu closed. We could not find anything in Appearance Menu that does that: the menu's work does not grow with the size of the clothing list (tested with 32,000 pieces: sorting hair into sections takes 31 ms once at load, a search 2 ms per key, a menu redraw 0.006 ms), and after the menu closes Appearance Menu runs exactly what it ran before it opened, when the game was at full speed. This beta measures it in the game:

@@ -262,6 +262,7 @@ mod win {
     const RID_INPUT: u32 = 0x1000_0003;
     const RIM_TYPEMOUSE: u32 = 0;
     const RIDEV_INPUTSINK: u32 = 0x0000_0100;
+    const RIDEV_REMOVE: u32 = 0x0000_0001;
     const MOUSE_MOVE_ABSOLUTE: u16 = 0x0001;
     const RI_MOUSE_LEFT_BUTTON_DOWN: u16 = 0x0001;
     const RI_MOUSE_LEFT_BUTTON_UP: u16 = 0x0002;
@@ -332,6 +333,7 @@ mod win {
     type FnLoadCursorW = unsafe extern "system" fn(*mut c_void, *const u16) -> *mut c_void;
     type FnShowCursor = unsafe extern "system" fn(i32) -> i32;
     type FnRegisterRawInputDevices = unsafe extern "system" fn(*const RawInputDevice, u32, u32) -> i32;
+    type FnGetRegisteredRawInputDevices = unsafe extern "system" fn(*mut RawInputDevice, *mut u32, u32) -> u32;
     type FnGetRawInputData =
         unsafe extern "system" fn(isize, u32, *mut c_void, *mut u32, u32) -> u32;
 
@@ -348,6 +350,7 @@ mod win {
     static FN_REGISTER_RAW_INPUT: AtomicUsize = AtomicUsize::new(0);
     static FN_GET_RAW_INPUT_DATA: AtomicUsize = AtomicUsize::new(0);
     static RAW_REGISTERED: AtomicBool = AtomicBool::new(false);
+    static FN_GET_REGISTERED_RAW: AtomicUsize = AtomicUsize::new(0);
     use core::sync::atomic::AtomicUsize;
 
     fn resolve_user32() -> bool {
@@ -377,6 +380,9 @@ mod win {
             }
             if let Some(p) = win32::resolve_proc("user32.dll", "RegisterRawInputDevices") {
                 FN_REGISTER_RAW_INPUT.store(p as usize, Ordering::Release);
+            }
+            if let Some(p) = win32::resolve_proc("user32.dll", "GetRegisteredRawInputDevices") {
+                FN_GET_REGISTERED_RAW.store(p as usize, Ordering::Release);
             }
             if let Some(p) = win32::resolve_proc("user32.dll", "GetRawInputData") {
                 FN_GET_RAW_INPUT_DATA.store(p as usize, Ordering::Release);
@@ -444,8 +450,43 @@ mod win {
         }
     }
 
+    /// Whether something else in the game process already receives raw mouse input (the runtime's
+    /// mouse aiming, an input mod). A process has ONE raw-mouse target: registering ours would take
+    /// it away (bobinson, beta.86: the runtime logged "another component took the raw mouse input;
+    /// the dedicated raw-input thread stops, falling back to game window pump" the moment the menu
+    /// opened, and the game ran at about 1 fps from then on, also after the menu closed).
+    unsafe fn other_raw_mouse_registered() -> bool {
+        let f = FN_GET_REGISTERED_RAW.load(Ordering::Acquire);
+        if f == 0 {
+            return true; // can't tell: don't risk taking it
+        }
+        let get: FnGetRegisteredRawInputDevices = core::mem::transmute(f);
+        let size = core::mem::size_of::<RawInputDevice>() as u32;
+        let mut n: u32 = 0;
+        let _ = get(core::ptr::null_mut(), &mut n, size);
+        if n == 0 {
+            return false;
+        }
+        let mut list: [RawInputDevice; 16] = core::array::from_fn(|_| RawInputDevice {
+            usage_page: 0,
+            usage: 0,
+            flags: 0,
+            target: core::ptr::null_mut(),
+        });
+        let mut cap = list.len().min(n as usize) as u32;
+        let got = get(list.as_mut_ptr(), &mut cap, size);
+        if got == u32::MAX {
+            return true;
+        }
+        list[..(got as usize).min(list.len())].iter().any(|d| d.usage_page == 0x01 && d.usage == 0x02)
+    }
+
     unsafe fn register_raw_mouse(hwnd: Hwnd) {
         if RAW_REGISTERED.load(Ordering::Acquire) {
+            return;
+        }
+        if other_raw_mouse_registered() {
+            viper::log!("studio_mouse: raw mouse input is already in use (runtime or input mod): using the normal mouse cursor only");
             return;
         }
         let f = FN_REGISTER_RAW_INPUT.load(Ordering::Acquire);
@@ -638,11 +679,10 @@ mod win {
                         }
                     }
                 }
-                WM_INPUT => {
+                WM_INPUT if RAW_REGISTERED.load(Ordering::Acquire) => {
+                    // Read our delta, then let the window's own procedure finish the message
+                    // (DefWindowProc cleanup; never swallow another component's raw input).
                     handle_raw_mouse_input(hwnd, lparam);
-                    // Swallow raw mouse input while Studio UI is active so the game camera never
-                    // spins or fights our sliders even without KB&M mod!
-                    return 0;
                 }
                 WM_MOUSEMOVE => {
                     let (cx, cy) = lparam_xy(lparam);
@@ -854,15 +894,43 @@ mod win {
         }
     }
 
+    /// Module unload: always unhook (our code is going away).
     pub fn shutdown() {
+        release(true);
+    }
+
+    /// Menu closed: give back raw input if it was ours and unhook if nothing hooked after us.
+    pub fn menu_closed() {
+        release(false);
+    }
+
+    fn release(force: bool) {
         UI_ACTIVE.store(false, Ordering::SeqCst);
-        RAW_REGISTERED.store(false, Ordering::Release);
+        if RAW_REGISTERED.swap(false, Ordering::AcqRel) {
+            // Only ours (nobody else had one when we registered): give it back.
+            let f = FN_REGISTER_RAW_INPUT.load(Ordering::Acquire);
+            if f != 0 {
+                unsafe {
+                    let reg: FnRegisterRawInputDevices = core::mem::transmute(f);
+                    let dev = RawInputDevice { usage_page: 0x01, usage: 0x02, flags: RIDEV_REMOVE, target: core::ptr::null_mut() };
+                    let _ = reg(&dev, 1, core::mem::size_of::<RawInputDevice>() as u32);
+                }
+            }
+        }
         restore_os_cursor_visibility();
-        let hwnd_raw = HOOKED_HWND.swap(0, Ordering::AcqRel);
-        let orig = ORIG_WNDPROC.swap(0, Ordering::AcqRel);
+        let hwnd_raw = HOOKED_HWND.load(Ordering::Acquire);
+        let orig = ORIG_WNDPROC.load(Ordering::Acquire);
         if hwnd_raw != 0 && orig != 0 {
             unsafe {
-                let _ = win32::set_window_long_ptr(hwnd_raw as Hwnd, GWLP_WNDPROC, orig);
+                // Unhook only if we are still the outermost procedure: if another component
+                // subclassed the window after us, putting `orig` back would cut it out, so we stay
+                // in the chain as a pass-through (UI inactive) instead.
+                let cur = win32::get_window_long_ptr(hwnd_raw as Hwnd, GWLP_WNDPROC);
+                if force || cur == studio_wndproc as *const c_void as isize {
+                    let _ = win32::set_window_long_ptr(hwnd_raw as Hwnd, GWLP_WNDPROC, orig);
+                    HOOKED_HWND.store(0, Ordering::Release);
+                    ORIG_WNDPROC.store(0, Ordering::Release);
+                }
             }
         }
     }
@@ -928,12 +996,15 @@ mod win {
     pub fn shutdown() {
         UI_ACTIVE.store(false, Ordering::SeqCst);
     }
+    pub fn menu_closed() {
+        UI_ACTIVE.store(false, Ordering::SeqCst);
+    }
     pub fn poll_frame() -> MouseFrame {
         MouseFrame::default()
     }
 }
 
-pub use win::{ensure_hooked, install, poll_frame, shutdown};
+pub use win::{ensure_hooked, install, menu_closed, poll_frame, shutdown};
 
 /// Lock-free, non-destructive read of the virtual cursor `(sx, sy, draw_overlay_cursor)`.
 /// `draw_overlay_cursor` is `true` ONLY when the runtime traps the OS cursor (`RAW_CURSOR_MODE`);
