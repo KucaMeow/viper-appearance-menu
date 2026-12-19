@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.22-beta.84
+
+- **Fixed: the sneaker's toe bending up at reduced height** (thanks bobinson for the 0.75x / 1.00x side shots on beta.83). The foot itself was already right (same angle and height as at 1.00x), but the toes were set to keep the direction they had while the game was still pointing the foot down, which left the front of the shoe bent up. Now the toes get exactly the bend they have at 1.00x: the mod learns it while the character stands still at normal height (both feet flat), saves it, and uses it at every other height.
+  - Stand still at 1.00x for a couple of seconds once (any session; it is remembered). Until then the previous behaviour is used.
+  - The log line for the foot correction and the physics dump say whether the 1.00x toe position has been learned.
+
 ## v0.1.22-beta.83
 
 - **The log now says when and how much the feet are corrected** (for bobinson's "no change on the feet" on beta.82). His beta.82 log shows why nothing changed: the height was set back to 1.00x (Restore Height to Vanilla) just before the measurement and stayed there, and the body pack was put on after that. At 1.00x the mod does not touch the feet at all, so what he saw is the feet as the game (and the body pack) draw them at normal height. The foot and toe correction only runs at other heights.

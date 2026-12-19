@@ -6758,6 +6758,21 @@ impl Wardrobe {
         if !self.sliders.loaded {
             return;
         }
+        if height::take_toe_rest_dirty() {
+            let mut changed = false;
+            for sl in 0..2 {
+                for ft in 0..2 {
+                    let q = height::toe_rest(sl, ft);
+                    if q.is_some() && q != self.sliders.toe_rest[sl][ft] {
+                        self.sliders.toe_rest[sl][ft] = q;
+                        changed = true;
+                    }
+                }
+            }
+            if changed {
+                self.mark_sliders_dirty(g);
+            }
+        }
         if let Some((due, slot)) = self.foot_dump_due {
             if viper_rt::sys::now_ms() >= due {
                 self.foot_dump_due = None;

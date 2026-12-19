@@ -1214,6 +1214,55 @@ static TRACKED_HEAD_IDX: [AtomicI32; MAX_TRACKED_PEDS] = [
 static TRACKED_PELVIS_IDX: [AtomicI32; MAX_TRACKED_PEDS] = [const { AtomicI32::new(-2) }; MAX_TRACKED_PEDS];
 /// Cached `SKEL_L_Toe0` / `SKEL_R_Toe0` bone indices per tracked ped (`-2` = not looked up yet).
 static TRACKED_TOE_IDX: [[AtomicI32; 2]; MAX_TRACKED_PEDS] = [const { [const { AtomicI32::new(-2) }; 2] }; MAX_TRACKED_PEDS];
+/// The toes' rest rotation relative to the foot (`SKEL_*_Toe0` local quaternion), per protagonist
+/// and foot, learned while the character stands still at 1.00x (where the game's foot placement
+/// sees the right ground and leaves the toes as the animation has them). At other heights the toe
+/// joint is set back to it after the foot is turned back. Persisted in the sliders file.
+static TOE_REST_Q: [[[AtomicU32; 4]; 2]; 2] = [
+    [[const { AtomicU32::new(0) }; 4], [const { AtomicU32::new(0) }; 4]],
+    [[const { AtomicU32::new(0) }; 4], [const { AtomicU32::new(0) }; 4]],
+];
+static TOE_REST_VALID: [[AtomicBool; 2]; 2] = [[const { AtomicBool::new(false) }; 2], [const { AtomicBool::new(false) }; 2]];
+static TOE_REST_DIRTY: AtomicBool = AtomicBool::new(false);
+
+/// The learned toe rest rotation of `slot`'s foot `foot` (0 left, 1 right), if any.
+pub fn toe_rest(slot: usize, foot: usize) -> Option<[f32; 4]> {
+    if slot >= 2 || foot >= 2 || !TOE_REST_VALID[slot][foot].load(Ordering::Acquire) {
+        return None;
+    }
+    let q: [f32; 4] = core::array::from_fn(|i| f32::from_bits(TOE_REST_Q[slot][foot][i].load(Ordering::Acquire)));
+    q.iter().all(|c| c.is_finite()).then_some(q)
+}
+
+/// Loads a saved toe rest rotation (from the sliders file).
+pub fn set_toe_rest(slot: usize, foot: usize, q: Option<[f32; 4]>) {
+    if slot >= 2 || foot >= 2 {
+        return;
+    }
+    match q.filter(|q| q.iter().all(|c| c.is_finite()) && (q.iter().map(|c| c * c).sum::<f32>() - 1.0).abs() < 0.05) {
+        Some(q) => {
+            for i in 0..4 {
+                TOE_REST_Q[slot][foot][i].store(q[i].to_bits(), Ordering::Release);
+            }
+            TOE_REST_VALID[slot][foot].store(true, Ordering::Release);
+        }
+        None => TOE_REST_VALID[slot][foot].store(false, Ordering::Release),
+    }
+}
+
+/// `true` once after a new toe rest rotation was learned (the game thread then saves it).
+pub fn take_toe_rest_dirty() -> bool {
+    TOE_REST_DIRTY.swap(false, Ordering::AcqRel)
+}
+
+/// Blends a new toe rest sample into the stored one (normalized lerp, same hemisphere).
+pub fn blend_toe_rest(cur: Option<[f32; 4]>, sample: [f32; 4], t: f32) -> [f32; 4] {
+    let Some(c) = cur else { return quat_norm(sample) };
+    let d = c[0] * sample[0] + c[1] * sample[1] + c[2] * sample[2] + c[3] * sample[3];
+    let s = if d < 0.0 { [-sample[0], -sample[1], -sample[2], -sample[3]] } else { sample };
+    quat_norm(core::array::from_fn(|i| c[i] + (s[i] - c[i]) * t))
+}
+
 /// Last foot correction per protagonist and foot: foot lift (deg x 100) and toe counter-turn
 /// (deg x 100), plus a key so the log line is written once per height.
 static SLOT_FOOT_LIFT_CDEG: [[AtomicI32; 2]; 2] = [[const { AtomicI32::new(0) }; 2], [const { AtomicI32::new(0) }; 2]];
@@ -3386,6 +3435,87 @@ mod runtime {
         wrote
     }
 
+    /// At 1.00x, while the character stands upright with both feet planted level, learns each
+    /// toe joint's rotation relative to the foot (see `TOE_REST_Q`).
+    fn sample_toe_rest_rotation(skel: usize, entry_i: usize, slot: usize) {
+        let (Some(pose_buf), Some(total_bones), Some(active_slots)) =
+            (rd::<usize>(skel), rd::<i32>(skel + 0x1D4), rd::<i32>(skel + 0x1D8))
+        else {
+            return;
+        };
+        if !valid_ptr(pose_buf) || total_bones <= 0 || active_slots <= 0 || total_bones > 2048 {
+            return;
+        }
+        let n = active_slots as usize;
+        let obj_base = pose_buf + n * 0x30 + 0x30;
+        let remap_base = pose_buf + n * 0x60 + 0x30;
+        let slot_of = |bi: i32| -> Option<usize> {
+            if bi < 0 || bi >= total_bones {
+                return None;
+            }
+            let sl = rd::<i16>(remap_base + (bi as usize) * 2).unwrap_or(-1);
+            (sl >= 0 && (sl as i32) < active_slots).then_some(sl as usize)
+        };
+        let lookup = |cache: &AtomicI32, tag: u32| -> i32 {
+            let mut bi = cache.load(Ordering::Acquire);
+            if bi == -2 {
+                bi = bone_index_from_tag(skel, tag);
+                cache.store(bi, Ordering::Release);
+            }
+            bi
+        };
+        let mut head_idx = TRACKED_HEAD_IDX[entry_i].load(Ordering::Acquire);
+        if head_idx == -2 {
+            head_idx = bone_index_from_tag(skel, SKEL_HEAD_TAG);
+            TRACKED_HEAD_IDX[entry_i].store(head_idx, Ordering::Release);
+        }
+        let upright = slot_of(head_idx)
+            .and_then(|hs| rd::<f32>(obj_base + hs * 0x30 + 0x18))
+            .is_some_and(|hz| hz.is_finite() && hz > 0.15);
+        if !upright {
+            return;
+        }
+        let mut feet = [(0usize, 0usize); 2];
+        let mut toe_z = [0.0f32; 2];
+        for k in 0..2 {
+            let fi = lookup(&TRACKED_FOOT_IDX[entry_i][k], [SKEL_L_FOOT_TAG, SKEL_R_FOOT_TAG][k]);
+            let ti = lookup(&TRACKED_TOE_IDX[entry_i][k], [SKEL_L_TOE0_TAG, SKEL_R_TOE0_TAG][k]);
+            let (Some(fs), Some(ts)) = (slot_of(fi), slot_of(ti)) else {
+                return;
+            };
+            let (Some(a), Some(t)) = (rd::<f32>(obj_base + fs * 0x30 + 0x18), rd::<f32>(obj_base + ts * 0x30 + 0x18)) else {
+                return;
+            };
+            // Planted flat: toe 3-6.5 cm below the ankle and near the ground under the origin.
+            let drop = a - t;
+            if !(0.03..=0.065).contains(&drop) || (t - (GROUND_LOCAL + TOE_CLEAR_LOCAL)).abs() > 0.03 {
+                return;
+            }
+            feet[k] = (fs, ts);
+            toe_z[k] = t;
+        }
+        if (toe_z[0] - toe_z[1]).abs() > 0.02 {
+            return;
+        }
+        for k in 0..2 {
+            let Some(q) = rd::<[f32; 4]>(pose_buf + feet[k].1 * 0x30) else {
+                continue;
+            };
+            if !q.iter().all(|c| c.is_finite()) {
+                continue;
+            }
+            let had = toe_rest(slot, k);
+            let next = blend_toe_rest(had, q, 0.05);
+            set_toe_rest(slot, k, Some(next));
+            let moved = had.map_or(1.0, |h| {
+                1.0 - (h[0] * next[0] + h[1] * next[1] + h[2] * next[2] + h[3] * next[3]).abs()
+            });
+            if moved > 1e-5 {
+                TOE_REST_DIRTY.store(true, Ordering::Release);
+            }
+        }
+    }
+
     /// Post-pass executed inside `crSkeleton::PoseAndUpdateFused` and `crSkeleton::Update`:
     /// 1. Keeps all 4 ped matrices (`ped+0x40`, `[ped+0x28]+0x160/+0x1E0`, `[ped+0x38]+0x50`) &
     ///    `[skel + 0x08]` (`m_Parent` `Mat34V`) locked to Body Height Scale.
@@ -3418,6 +3548,9 @@ mod runtime {
         let want_jiggle = jiggle_x100 != VANILLA_X100 || slot_has_custom_jiggle(slot);
         let align_mm = combined_align_mm(slot);
         let want_align = align_mm[0] != 0 || align_mm[1] != 0 || align_mm[2] != 0;
+        if mult_x100 == VANILLA_X100 && !yielding && SLOT_GROUND_ENABLE[slot].load(Ordering::Acquire) {
+            sample_toe_rest_rotation(skel, entry_i, slot);
+        }
         if !want_height && !want_head && !want_jiggle && !want_align {
             SLOT_GROUND_Z_BITS[slot].store(0, Ordering::Release);
             for ax in 0..3 {
@@ -3862,7 +3995,12 @@ mod runtime {
                 let tp = get_bone_parent(toe_idx, part0_count, part0_parents, extra_parents);
                 if let Some(tpsl) = (tp >= 0 && tp < total_bones).then(|| slot_of(tp)).flatten() {
                     let tpq = quat_norm(rd::<[f32; 4]>(obj_base + tpsl * 0x30).unwrap_or([0.0, 0.0, 0.0, 1.0]));
-                    let tl = quat_norm(quat_mul([-tpq[0], -tpq[1], -tpq[2], tpq[3]], old_toe_q));
+                    // Prefer the toe joint as it is at 1.00x (learned); without it, keep the toes'
+                    // world direction from before the turn (beta.83, overshoots a little).
+                    let tl = match toe_rest(slot, k) {
+                        Some(rest) => quat_norm(rest),
+                        None => quat_norm(quat_mul([-tpq[0], -tpq[1], -tpq[2], tpq[3]], old_toe_q)),
+                    };
                     if tl.iter().all(|c| c.is_finite()) {
                         // How far the toe's local rotation changed (deg), for the log.
                         let old_tl = quat_norm(rd::<[f32; 4]>(pose_buf + tsl * 0x30).unwrap_or([0.0, 0.0, 0.0, 1.0]));
@@ -3873,12 +4011,13 @@ mod runtime {
                         if k == 1 && SLOT_FOOT_LOG_KEY[slot].swap(key, Ordering::AcqRel) != key {
                             let who = if slot == 0 { "Jason" } else { "Lucia" };
                             viper::log!(
-                                "height: foot correction on {who} at {:.2}x: foot turned back L {:.1} / R {:.1} deg, toes counter-turned L {:.1} / R {:.1} deg",
+                                "height: foot correction on {who} at {:.2}x: foot turned back L {:.1} / R {:.1} deg, toes turned L {:.1} / R {:.1} deg (toe rest from 1.00x: {})",
                                 from_x100(mult_x100),
                                 SLOT_FOOT_LIFT_CDEG[slot][0].load(Ordering::Relaxed) as f32 / 100.0,
                                 SLOT_FOOT_LIFT_CDEG[slot][1].load(Ordering::Relaxed) as f32 / 100.0,
                                 SLOT_TOE_TURN_CDEG[slot][0].load(Ordering::Relaxed) as f32 / 100.0,
                                 SLOT_TOE_TURN_CDEG[slot][1].load(Ordering::Relaxed) as f32 / 100.0,
+                                toe_rest(slot, 0).is_some() && toe_rest(slot, 1).is_some(),
                             );
                         }
                         wr(pose_buf + tsl * 0x30, tl);
@@ -4868,11 +5007,13 @@ mod runtime {
                     let remap_base = pose_buf + n * 0x60 + 0x30;
                     let eff = read_live_scale(ped_addr).map_or(1.0, |(_, z)| z);
                     viper::log!(
-                        "[PHYSICS DUMP] foot correction (last): foot turned back L {:.1} / R {:.1} deg, toes counter-turned L {:.1} / R {:.1} deg (0 at 1.00x: nothing runs there)",
+                        "[PHYSICS DUMP] foot correction (last): foot turned back L {:.1} / R {:.1} deg, toes counter-turned L {:.1} / R {:.1} deg (0 at 1.00x: nothing runs there); toe rest learned at 1.00x: L {} / R {}",
                         SLOT_FOOT_LIFT_CDEG[slot][0].load(Ordering::Relaxed) as f32 / 100.0,
                         SLOT_FOOT_LIFT_CDEG[slot][1].load(Ordering::Relaxed) as f32 / 100.0,
                         SLOT_TOE_TURN_CDEG[slot][0].load(Ordering::Relaxed) as f32 / 100.0,
                         SLOT_TOE_TURN_CDEG[slot][1].load(Ordering::Relaxed) as f32 / 100.0,
+                        toe_rest(slot, 0).is_some(),
+                        toe_rest(slot, 1).is_some(),
                     );
                     // World positions (ped matrix rows x effective scale + origin) and the ground
                     // straight below each bone, so a report shows exactly how far each part of the
@@ -6068,6 +6209,22 @@ mod tests {
         let natural = 0.942f32;
         let origin = 1.939 - 0.706 * -1.258;
         assert!(((1.885 - origin) - GROUND_LOCAL * natural).abs() < 0.003);
+    }
+
+    #[test]
+    fn toe_rest_store_blends_and_validates() {
+        set_toe_rest(1, 0, None);
+        assert!(toe_rest(1, 0).is_none());
+        let a = [0.0, 0.0, 0.258_819, 0.965_926]; // 30 deg about z
+        let first = blend_toe_rest(None, a, 0.05);
+        assert!((first[2] - a[2]).abs() < 1e-5);
+        // Opposite-sign quaternion of the same rotation blends without flipping.
+        let same = blend_toe_rest(Some(first), [-a[0], -a[1], -a[2], -a[3]], 0.5);
+        assert!((same[2] - a[2]).abs() < 1e-4 && same[3] > 0.0);
+        set_toe_rest(1, 0, Some(same));
+        assert!(toe_rest(1, 0).is_some());
+        set_toe_rest(1, 0, Some([0.0, 0.0, 0.0, 0.0]));
+        assert!(toe_rest(1, 0).is_none(), "a zero quaternion is not a rotation");
     }
 
     #[test]

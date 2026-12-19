@@ -2591,6 +2591,8 @@ pub struct SliderStore {
     pub align_contact_mode: crate::height::AlignContactMode,
     /// Manual alignment step in millimetres (one of `height::ALIGN_STEPS_MM`).
     pub align_step_mm: i32,
+    /// Learned toe rest rotations `[slot][foot]` (see `height::toe_rest`).
+    pub toe_rest: [[Option<[f32; 4]>; 2]; 2],
     pub toml_cbbe: Option<CbbeCompatMode>,
     pub toml_native_wardrobe: Option<bool>,
     pub toml_uncapped: Option<bool>,
@@ -2625,6 +2627,7 @@ impl Default for SliderStore {
             auto_reset_align_on_exit: true,
             align_contact_mode: crate::height::AlignContactMode::Auto,
             align_step_mm: crate::height::DEFAULT_ALIGN_STEP_MM,
+            toe_rest: [[None; 2]; 2],
             toml_cbbe: None,
             toml_native_wardrobe: None,
             toml_uncapped: None,
@@ -2684,6 +2687,7 @@ impl SliderStore {
             auto_reset_align_on_exit: toml_auto_reset_align.unwrap_or(true),
             align_contact_mode: toml_align_contact_mode.unwrap_or(crate::height::AlignContactMode::Auto),
             align_step_mm: crate::height::DEFAULT_ALIGN_STEP_MM,
+            toe_rest: [[None; 2]; 2],
             toml_cbbe,
             toml_native_wardrobe,
             toml_uncapped,
@@ -2905,6 +2909,19 @@ impl SliderStore {
                         });
                     }
                     "auto_reset_align_on_exit" => stored_auto_reset_align = parse_bool(v),
+                    k if k.starts_with("toe_rest_") => {
+                        let mut parts = k["toe_rest_".len()..].split('_');
+                        let (Some(sl), Some(ft)) = (
+                            parts.next().and_then(|x| x.parse::<usize>().ok()),
+                            parts.next().and_then(|x| x.parse::<usize>().ok()),
+                        ) else {
+                            continue;
+                        };
+                        let q: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse::<f32>().ok()).collect();
+                        if sl < 2 && ft < 2 && q.len() == 4 {
+                            self.toe_rest[sl][ft] = Some([q[0], q[1], q[2], q[3]]);
+                        }
+                    }
                     "toml_auto_reset_align" => {
                         seen_toml_auto_reset_align = Some(if v.eq_ignore_ascii_case("none") {
                             None
@@ -3244,6 +3261,13 @@ impl SliderStore {
             }
         ));
         out.push_str(&format!("auto_reset_align_on_exit={}\n", self.auto_reset_align_on_exit));
+        for sl in 0..2 {
+            for ft in 0..2 {
+                if let Some(q) = self.toe_rest[sl][ft] {
+                    out.push_str(&format!("toe_rest_{sl}_{ft}={},{},{},{}\n", q[0], q[1], q[2], q[3]));
+                }
+            }
+        }
         out.push_str(&format!(
             "toml_auto_reset_align={}\n",
             match self.toml_auto_reset_align {
@@ -3324,6 +3348,13 @@ impl SliderStore {
         SLIDERS_UNCAPPED.store(self.uncapped, Ordering::Release);
         crate::height::set_yield_in_intimacy(self.yield_scale_in_intimacy);
         crate::height::set_auto_align_config(self.auto_align_intimacy, self.align_contact_mode);
+        for sl in 0..2 {
+            for ft in 0..2 {
+                if self.toe_rest[sl][ft].is_some() {
+                    crate::height::set_toe_rest(sl, ft, self.toe_rest[sl][ft]);
+                }
+            }
+        }
         for slot in 0..2 {
             let lead = &self.leads[slot];
             crate::face_sculpt::publish_slot(slot, &lead.face);
@@ -3778,6 +3809,7 @@ mod tests {
         s.auto_reset_align_on_exit = false;
         s.align_contact_mode = crate::height::AlignContactMode::Oral;
         s.align_step_mm = 1;
+        s.toe_rest[1][0] = Some([0.1, -0.2, 0.05, 0.97]);
         s.leads[1].apply_starter(&STARTER_PRESETS[0]);
         s.leads[1].set_height(1.35);
         s.leads[1].set_head_scale(2.50);
@@ -3818,6 +3850,8 @@ mod tests {
         assert!(!loaded.auto_reset_align_on_exit);
         assert_eq!(loaded.align_contact_mode, crate::height::AlignContactMode::Oral);
         assert_eq!(loaded.align_step_mm, 1);
+        assert_eq!(loaded.toe_rest[1][0], Some([0.1, -0.2, 0.05, 0.97]));
+        assert_eq!(loaded.toe_rest[0][1], None);
         assert_eq!(loaded.leads[1].active_preset, "CBBE Curvy Hourglass");
         assert!((loaded.leads[1].get("gcbreasts") - 0.85).abs() < 0.01);
         assert!((loaded.leads[1].height() - 1.35).abs() < 0.005);
