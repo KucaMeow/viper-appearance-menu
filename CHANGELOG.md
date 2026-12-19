@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.22-beta.81
+
+- **Fixed: tip-toe and toes in the ground at reduced height** (thanks bobinson for the beta.80 measurements at 1.00x and 0.75x). The measurements showed what was going on:
+  - The ground stays 0.942 m below Lucia's centre at every height, so the mod now lowers the body onto exactly that ground. Ankles end up as high above it as at 1.00x, scaled with her size.
+  - The foot itself was the real problem. The game places her feet on the animation before the mod lowers her. At 0.75x it sees the ground a third further down than her feet and points the toes down as far as the ankle allows: the foot tilted 49 degrees instead of 21. After lowering, the toes were 1-2 cm in the ground with the heels up.
+  - The mod now turns each foot back about the ankle until the toes sit as high above the ground as a flat foot's toes do at 1.00x, so her feet stand flat.
+- Taller heights use the same ground rule. 1.00x is unchanged.
+
 ## v0.1.22-beta.80
 
 - **Measuring the tip-toe / feet-in-the-ground problem** (reported by bobinson on beta.79). His beta.79 numbers show the toes now sit exactly where the game puts them at 1.00x (within 1 mm), so the remaining problem is the angle of the foot, not the height. This beta does not change how feet are placed; it adds the measurements needed to fix that exactly:
