@@ -3510,7 +3510,8 @@ mod runtime {
             let moved = had.map_or(1.0, |h| {
                 1.0 - (h[0] * next[0] + h[1] * next[1] + h[2] * next[2] + h[3] * next[3]).abs()
             });
-            if moved > 1e-5 {
+            // Save only real changes (not the idle sway of every frame).
+            if moved > 1e-3 {
                 TOE_REST_DIRTY.store(true, Ordering::Release);
             }
         }
@@ -4112,7 +4113,9 @@ mod runtime {
             // Head Size Scale, 5-Zone Jiggle Physics, and Foot-Grounding!).
             crate::face_sculpt::fs_pose(skel, ORIG_SKEL_UPDATE.load(Ordering::Acquire));
         }
+        let t0 = viper_rt::sys::now_us();
         apply_skel_postpass(skel, Some((frame_data, map)));
+        crate::perf::record(crate::perf::Probe::SkelPostPass, viper_rt::sys::now_us().saturating_sub(t0));
     }
 
     unsafe extern "win64" fn hook_skel_update(skel: usize) {
@@ -4121,7 +4124,9 @@ mod runtime {
             let f: unsafe extern "win64" fn(usize) = core::mem::transmute(orig);
             f(skel);
         }
+        let t0 = viper_rt::sys::now_us();
         apply_skel_postpass(skel, None);
+        crate::perf::record(crate::perf::Probe::SkelPostPass, viper_rt::sys::now_us().saturating_sub(t0));
     }
 
     /// ABI-lossless naked post-hook on GTA VI's pose job (`0x048AB3F0`):

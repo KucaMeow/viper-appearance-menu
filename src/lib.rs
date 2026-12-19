@@ -34,6 +34,7 @@ mod kinds;
 mod npcs;
 mod mesh;
 mod other;
+mod perf;
 mod presets;
 mod profile;
 mod screen;
@@ -347,6 +348,7 @@ struct SharedMenu(Rc<RefCell<Wardrobe>>);
 
 impl MenuHandler for SharedMenu {
     fn open(&mut self, g: &Game<'_>) -> Result<Page> {
+        perf::report_until(u64::MAX);
         let mut w = self.0.borrow_mut();
         w.menu_open = true;
         w.opened_on_phone = height::is_cellphone_active();
@@ -390,6 +392,35 @@ impl MenuHandler for SharedMenu {
     }
 
     fn event(&mut self, g: &Game<'_>, menu: &mut Menu, event: Event) -> Result<()> {
+        perf::time(perf::Probe::MenuEvent, || self.event_inner(g, menu, event))
+    }
+
+    fn tick(&mut self, g: &Game<'_>, menu: &mut Menu) {
+        perf::time(perf::Probe::MenuTick, || self.tick_inner(g, menu));
+    }
+
+
+    fn closed(&mut self, g: &Game<'_>) {
+        perf::report_until(g.now_ms().saturating_add(15_000));
+        let mut w = self.0.borrow_mut();
+        w.commit_vi_body_live_edits_on_close(g);
+        w.flush_sliders_now(g);
+        w.menu_open = false;
+        studio_mouse::set_active(false);
+        camera::set_trigger_zoom_suppressed(false);
+        w.studio_drag.clear();
+        w.studio_side.reset();
+        w.screen.hide(g);
+        w.opened_on_phone = false;
+        w.leave_shop(g);
+        w.camera.off(g);
+        w.free_other(g);
+        w.offline_slot = None;
+    }
+}
+
+impl SharedMenu {
+    fn event_inner(&mut self, g: &Game<'_>, menu: &mut Menu, event: Event) -> Result<()> {
         let mut w = self.0.borrow_mut();
         let on_phone = w.opened_on_phone;
         let group = w.group;
@@ -465,7 +496,7 @@ impl MenuHandler for SharedMenu {
         result
     }
 
-    fn tick(&mut self, g: &Game<'_>, menu: &mut Menu) {
+    fn tick_inner(&mut self, g: &Game<'_>, menu: &mut Menu) {
         let mut w = self.0.borrow_mut();
         w.flush_sliders_if_due(g);
         // Rows can change without input (progress, live values): redraw the screen page.
@@ -474,23 +505,6 @@ impl MenuHandler for SharedMenu {
         }
         w.tick_studio_interaction(g, menu);
         w.camera.tick_if_fallback(g);
-    }
-
-    fn closed(&mut self, g: &Game<'_>) {
-        let mut w = self.0.borrow_mut();
-        w.commit_vi_body_live_edits_on_close(g);
-        w.flush_sliders_now(g);
-        w.menu_open = false;
-        studio_mouse::set_active(false);
-        camera::set_trigger_zoom_suppressed(false);
-        w.studio_drag.clear();
-        w.studio_side.reset();
-        w.screen.hide(g);
-        w.opened_on_phone = false;
-        w.leave_shop(g);
-        w.camera.off(g);
-        w.free_other(g);
-        w.offline_slot = None;
     }
 }
 
@@ -7042,6 +7056,11 @@ impl Wardrobe {
     /// `skel_addr` registered for our real-time `CPed::SetMatrix`, `ApplyScale`, and `crSkeleton`
     /// post-hooks, and respects `sliders.yield_scale_in_intimacy`.
     pub(crate) fn tick_live_heights(&mut self, g: &Game<'_>) {
+        perf::maybe_report(g.now_ms());
+        perf::time(perf::Probe::HeightTick, || self.tick_live_heights_inner(g));
+    }
+
+    fn tick_live_heights_inner(&mut self, g: &Game<'_>) {
         if !self.sliders.loaded {
             return;
         }
@@ -10379,6 +10398,41 @@ mod tests {
         assert_eq!(nav.len(), 1);
         track_nav(&mut nav, "APPEARANCE", Some((BODY_MENU, 0)), "Body editor", "APPEARANCE");
         assert!(nav.is_empty());
+    }
+
+    #[test]
+    fn big_catalog_work_is_bounded() {
+        // 32 000 pieces, like bobinson's catalog: sorting hair into sections happens once (load);
+        // a section search filters with `matches`; a menu tick only draws the visible rows.
+        let names = ["Straight High Ponytail", "Box Braids", "Messy Bun", "Buzz Cut", "Golden Blonde", "Jet Black", "Denim Jacket"];
+        let mut pieces: Vec<Piece> = (0..32_000u32)
+            .map(|i| {
+                let mut p = piece(i, 0x864B_03AE, true, Slot::Body);
+                p.kind = if i % 3 == 0 { HAIRSTYLE_KIND } else if i % 3 == 1 { HAIR_COLOR_KIND } else { "Tops / Jackets" };
+                p.label = alloc::format!("{} {i}", names[i as usize % names.len()]);
+                p.haystack = p.label.to_lowercase();
+                p
+            })
+            .collect();
+        let t0 = std::time::Instant::now();
+        categorize_hair(&mut pieces);
+        let sort_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        let t1 = std::time::Instant::now();
+        let hits = pieces.iter().filter(|p| matches(&p.haystack, "pony 12")).count();
+        let search_ms = t1.elapsed().as_secs_f64() * 1000.0;
+        assert!(hits > 0);
+        let rows: Vec<Row> = pieces.iter().map(|p| Row::action(p.label.clone()).detail("Woman")).collect();
+        let mut big = page(LIST, "Everything", rows);
+        big.select(20_000);
+        let t2 = std::time::Instant::now();
+        for _ in 0..100 {
+            let _ = clothes_view(&big);
+        }
+        let tick_ms = t2.elapsed().as_secs_f64() * 1000.0 / 100.0;
+        std::println!("32k: hair sections {sort_ms:.1} ms once, search {search_ms:.1} ms per keystroke, screen view {tick_ms:.3} ms per tick");
+        assert!(sort_ms < 500.0, "hair sections took {sort_ms} ms");
+        assert!(search_ms < 200.0, "search took {search_ms} ms");
+        assert!(tick_ms < 2.0, "a menu tick on a 32k-row page took {tick_ms} ms");
     }
 
     #[test]

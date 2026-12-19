@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.1.22-beta.87
+
+- **Investigating the 1 fps after opening the menu on beta.86** (reported by bobinson). His logs show the game taking about 0.8 s of processor time per frame (not the graphics card) from about 1.5 s after the first menu input, and staying that way after the menu closed. We could not find anything in Appearance Menu that does that: the menu's work does not grow with the size of the clothing list (tested with 32,000 pieces: sorting hair into sections takes 31 ms once at load, a search 2 ms per key, a menu redraw 0.006 ms), and after the menu closes Appearance Menu runs exactly what it ran before it opened, when the game was at full speed. This beta measures it in the game:
+  - While the menu is open, for 15 s after it closes, and whenever any part of Appearance Menu takes longer than 8 ms, the log gets one line every 5 seconds: how often and how long the menu's events, the menu tick, the per-frame skeleton work and the height tick ran. If Appearance Menu is the cause, those lines will show it.
+  - The learned toe position is saved only when it really changes (it was marked as changed on almost every frame while standing at 1.00x).
+- Everything from beta.86 is unchanged.
+
 ## v0.1.22-beta.86
 
 Quality-of-life round requested by bobinson:
