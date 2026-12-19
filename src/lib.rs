@@ -369,6 +369,8 @@ impl MenuHandler for SharedMenu {
         let page = w.open(g)?;
         w.hold_other(g);
         w.rest_camera(g);
+        w.main_title = page.title.clone();
+        w.nav.clear();
         let page = match reopen {
             Some((path, _)) => w.folder_page(g, &path, 0),
             None => page,
@@ -397,7 +399,29 @@ impl MenuHandler for SharedMenu {
         if matches!(&event, Event::Moved { .. } | Event::Side { .. }) {
             studio_mouse::hide_cursor();
         }
-        let result = w.event(g, menu, event);
+        // "Close menu" (last row of every screen page) closes the whole menu from anywhere.
+        if let Event::Selected { row, .. } = &event {
+            if menu.page().is_some_and(|p| *row + 1 == p.rows.len() && p.rows[*row].label == CLOSE_LABEL) {
+                menu.close();
+                return Ok(());
+            }
+        }
+        let before = menu.page().map(|p| p.title.clone()).unwrap_or_default();
+        let chose = match &event {
+            Event::Selected { page, row } => Some((*page, *row)),
+            _ => None,
+        };
+        let return_last = matches!(&event, Event::Selected { page: MAIN, row }
+            if branch(MAIN).and_then(|b| b.get(*row)).is_some_and(|r| r.0 == Go::ReturnLast));
+        let result = if return_last {
+            w.replay_last_path(g, menu);
+            Ok(())
+        } else {
+            w.event(g, menu, event)
+        };
+        if !return_last {
+            w.note_nav(menu, chose, &before);
+        }
         if w.shop.is_some() {
             studio_mouse::set_active(true);
             return result;
@@ -408,9 +432,8 @@ impl MenuHandler for SharedMenu {
             w.screen.hide(g);
             studio_mouse::set_active(false);
             camera::set_trigger_zoom_suppressed(false);
-            camera::set_slider_input_armed(false);
             w.studio_drag.clear();
-            w.studio_scrub.reset();
+            w.studio_side.reset();
             if w.opened_on_phone {
                 w.camera.off(g);
                 if returning_to_main && height::is_cellphone_active() {
@@ -460,9 +483,8 @@ impl MenuHandler for SharedMenu {
         w.menu_open = false;
         studio_mouse::set_active(false);
         camera::set_trigger_zoom_suppressed(false);
-        camera::set_slider_input_armed(false);
         w.studio_drag.clear();
-        w.studio_scrub.reset();
+        w.studio_side.reset();
         w.screen.hide(g);
         w.opened_on_phone = false;
         w.leave_shop(g);
@@ -717,9 +739,9 @@ fn claim_clothes_page(p: &mut Page) {
 
 fn page_view_with_top(p: &Page) -> (usize, screen::View) {
     let hints = if p.search.is_some() {
-        "Type to search | Enter/A Select | B Back"
+        "Type to search | Enter/A Select | B Back | F1 / L3+R3 Close"
     } else {
-        "Enter/A Select | B Back"
+        "Enter/A Select | B Back | F1 / L3+R3 Close"
     };
     studio_ui::build_view(
         &p.title,
@@ -1146,7 +1168,15 @@ struct Wardrobe {
     /// Active mouse slider-drag session state for the wide Studio UI.
     studio_drag: studio_ui::SliderDrag,
     /// Smooth progressive controller/keyboard hold-to-scrub accelerator.
-    studio_scrub: studio_mouse::ScrubAccel,
+    studio_side: studio_ui::SideRepeat,
+    /// The pages opened from the main page right now: `(page, row chosen, title of what it opened)`.
+    nav: Vec<NavStep>,
+    /// The deepest path used last (replayed by "Return to last page"), its title and highlighted row.
+    last_nav: Vec<NavStep>,
+    last_nav_title: String,
+    last_sel: usize,
+    /// The main page's title (the path is relative to it).
+    main_title: String,
     /// Edge-detection state for `X` / `Del` / `R` reset-to-vanilla hotkey on slider rows.
     studio_reset_was_down: bool,
     /// Top row index currently scrolled to on the active Studio screen.
@@ -1250,6 +1280,12 @@ struct Wardrobe {
 struct Node {
     group: Group,
     rows: Vec<Branching>,
+    /// Where this section is (`""` for the top), so typing on it searches everything under it.
+    place: String,
+    /// The section's own rows, put back when the search is cleared.
+    ui_rows: Vec<Row>,
+    /// The page shows search results (pieces in `Wardrobe::shown`) instead of its sections.
+    searching: bool,
 }
 
 /// What a row of a section opens.
@@ -1318,6 +1354,37 @@ const FACE_SCULPT: u32 = 33;
 const FACE_SCULPT_CAT: u32 = 35;
 const TREE_END: u32 = 120;
 
+/// One step down the menu: on page `page`, row `row` was chosen and opened a page titled `title`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct NavStep {
+    page: u32,
+    row: usize,
+    title: String,
+}
+
+/// Updates the open path after an event: a choice that opened a new page adds a step, going back
+/// (Back, or a handler stepping back after wearing something) removes steps. Returns the path.
+fn track_nav(nav: &mut Vec<NavStep>, main_title: &str, chose: Option<(u32, usize)>, before: &str, after: &str) {
+    if before == after {
+        return;
+    }
+    // Went back to a page already on the path (or to the main page)?
+    if after == main_title {
+        nav.clear();
+        return;
+    }
+    if let Some(k) = nav.iter().rposition(|s| s.title == after) {
+        nav.truncate(k + 1);
+        return;
+    }
+    if let Some((page, row)) = chose {
+        nav.push(NavStep { page, row, title: String::from(after) });
+    }
+}
+
+/// The last row of every page drawn on the screen: closes the whole menu.
+const CLOSE_LABEL: &str = "Close menu";
+
 /// What a row of the menu tree does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Go {
@@ -1374,14 +1441,16 @@ enum Go {
     TogglePersistBodyHair,
     ToggleYieldScaleInIntimacy,
     Test,
+    ReturnLast,
 }
 
 type Branch = &'static [(Go, &'static str, &'static str)];
 
 const MAIN_ROWS: Branch = &[
+    (Go::ReturnLast, "Return to last page", "Opens the page you used last again (this session), with the same row highlighted."),
     (Go::Target, "Target character", "Choose who edits and presets apply to: Current Player, Jason, or Lucia. Live when spawned nearby; staged and auto-applied on spawn/switch when offline."),
     (Go::Current, "Current preset", "The preset this character wears now, with its folder path."),
-    (Go::Presets, "Presets", "Save your whole look under a name, in folders, and put it on again later."),
+    (Go::Presets, "Presets", "Regular presets save the WHOLE look under a name: clothes, accessories, hair, makeup, tattoos and body parts, and put it all on again later. Not the same as CBBE presets (Body editor > Body sliders), which only hold body-slider shape values and are shared with VI Body Studio."),
     (Go::Favorites, "Favorites", "Your starred clothes, hair, makeup, tattoos and body morphs for this character. Press Tab (KB) or Y/Triangle (controller) while browsing to star any part."),
     (Go::Npc, "NPC", "Become any person or animal in the game, or go back to your own character."),
     (Go::Clothes, "Clothes", "See what you wear, take it off, and try on any clothes or accessories."),
@@ -1611,6 +1680,88 @@ fn low(s: &str) -> String {
 }
 
 /// Whether a piece listed at `at` is under `place`.
+/// The head-hair kinds that get one more level of sections.
+const HAIRSTYLE_KIND: &str = "Hair / Head hair / Hairstyle";
+const HAIR_COLOR_KIND: &str = "Hair / Head hair / Color";
+
+/// The section a hairstyle goes in, from words in its name (first match wins).
+pub fn hair_style_category(label: &str) -> &'static str {
+    let l = label.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| l.contains(w));
+    if has(&["ponytail", "pony tail", "pigtail", "pig tail"]) {
+        "Ponytails & pigtails"
+    } else if has(&["braid", "cornrow", "plait", "twist"]) {
+        "Braids & twists"
+    } else if has(&["loc", "dread"]) && !l.contains("clock") {
+        "Locs & dreads"
+    } else if has(&["bun", "updo", "up-do", "top knot", "topknot", "chignon", "knot"]) {
+        "Buns & updos"
+    } else if has(&["afro", "curl", "coil", "kinky", "fro "]) || l.ends_with(" fro") {
+        "Curly & afro"
+    } else if has(&["buzz", "shaved", "shave", "crew", "fade", "undercut", "bald", "pixie", "crop", "short"]) {
+        "Short & buzzed"
+    } else if has(&["bob", "lob", "medium", "shoulder", "shag", "mullet"]) {
+        "Medium & bob"
+    } else if has(&["long", "waist", "flowing"]) {
+        "Long"
+    } else if has(&["wav", "beach"]) {
+        "Wavy"
+    } else if has(&["straight", "sleek", "slick", "part"]) {
+        "Straight"
+    } else {
+        "Other"
+    }
+}
+
+/// The color family a hair color goes in, from words in its name (first match wins).
+pub fn hair_color_family(label: &str) -> &'static str {
+    let l = label.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| l.contains(w));
+    if has(&["blue", "green", "pink", "purple", "violet", "teal", "turquoise", "lavender", "rainbow", "neon", "mint", "magenta", "lilac"]) {
+        "Bright colors"
+    } else if has(&["blond", "platinum", "golden", "gold", "honey", "sandy", "flaxen", "bleach"]) {
+        "Blonde"
+    } else if has(&["red", "auburn", "ginger", "copper", "burgundy", "cherry", "wine", "orange", "strawberry"]) {
+        "Red & auburn"
+    } else if has(&["gray", "grey", "silver", "white", "salt"]) {
+        "Gray & white"
+    } else if has(&["black", "ebony", "jet", "raven", "dark"]) {
+        "Black & dark"
+    } else if has(&["brown", "brunette", "chestnut", "chocolate", "mocha", "caramel", "hazel", "coffee", "bronze", "light"]) {
+        "Brown"
+    } else {
+        "Other"
+    }
+}
+
+/// Puts head hairstyles and head hair colors into sections by kind (ponytails, braids, ...) and
+/// color family (blonde, brown, ...), one more level under their kind. The section name is also
+/// added to what a search looks through, so typing "ponytail" or "blonde" finds them.
+fn categorize_hair(pieces: &mut [Piece]) {
+    let mut made: BTreeMap<String, &'static str> = BTreeMap::new();
+    for p in pieces.iter_mut() {
+        let cat = if p.kind == HAIRSTYLE_KIND {
+            hair_style_category(&p.label)
+        } else if p.kind == HAIR_COLOR_KIND {
+            hair_color_family(&p.label)
+        } else {
+            continue;
+        };
+        let path = format!("{}{SEP}{cat}", p.kind);
+        let kind: &'static str = match made.get(&path) {
+            Some(k) => k,
+            None => {
+                let leaked: &'static str = alloc::boxed::Box::leak(path.clone().into_boxed_str());
+                made.insert(path, leaked);
+                leaked
+            }
+        };
+        p.kind = kind;
+        p.haystack.push(' ');
+        p.haystack.push_str(&cat.to_lowercase());
+    }
+}
+
 fn under(at: &str, place: &str) -> bool {
     place.is_empty() || at.strip_prefix(place).is_some_and(|r| r.is_empty() || r.starts_with(SEP))
 }
@@ -1967,6 +2118,7 @@ impl Wardrobe {
         let body = self.pieces.iter().filter(|p| p.body).count();
         viper::log!("appearance: {body} pieces are hair, skin or body parts; {} kinds", kind_names.len());
         self.name_unnamed();
+        categorize_hair(&mut self.pieces);
         self.log_body_shape_summary();
         self.pieces.sort_by(|a, b| (a.kind, numbered(&a.label), &a.raw).cmp(&(b.kind, numbered(&b.label), &b.raw)));
         self.by_hash = self.pieces.iter().enumerate().map(|(i, p)| (p.hash, i)).collect();
@@ -2263,6 +2415,11 @@ impl Wardrobe {
             .iter()
             .map(|&(go, label, what)| {
                 let row = match go {
+                    Go::ReturnLast => Row::submenu(label).detail(if self.last_nav.is_empty() {
+                        String::from("none yet")
+                    } else {
+                        self.last_nav_title.clone()
+                    }),
                     Go::TogglePreview => Row::toggle(label, self.preview_on),
                     Go::ToggleShop => Row::toggle(label, self.shop_on),
                     Go::ToggleCamera => Row::toggle(label, self.camera_on),
@@ -2387,6 +2544,8 @@ impl Wardrobe {
             Go::Body => menu.push(self.branch_page(BODY_MENU, "Body editor")),
             Go::Settings => menu.push(self.branch_page(SETTINGS, "Settings")),
             Go::Test => self.test_pieces(g)?,
+            // Handled by `SharedMenu::event` (it replays the recorded path).
+            Go::ReturnLast => {}
             Go::Custom => {
                 let p = self.custom_page(g, "", 0);
                 menu.push(p);
@@ -2867,12 +3026,40 @@ impl Wardrobe {
             rows.push(Row::action("Nothing here").description("No piece matches. Settings may hide some."));
         }
         self.tree.truncate(level);
-        self.tree.push(Node { group, rows: to });
-        page(TREE + level as u32, name, rows)
+        self.tree.push(Node { group, rows: to, place: place.to_string(), ui_rows: rows.clone(), searching: false });
+        page(TREE + level as u32, name, rows).with_search()
+    }
+
+    /// Typing on a section page: lists every piece under it whose name, color or ID matches
+    /// (partial words), as a list you can choose from; clearing the text brings the sections back.
+    fn tree_search(&mut self, g: &Game<'_>, menu: &mut Menu, level: usize, text: &str) {
+        let Some(node) = self.tree.get_mut(level) else { return };
+        let rows = if text.trim().is_empty() {
+            node.searching = false;
+            node.ui_rows.clone()
+        } else {
+            node.searching = true;
+            let (group, place) = (node.group, node.place.clone());
+            (self.group, self.exact) = (group, false);
+            self.kind = if place.is_empty() { None } else { Some(place) };
+            let rows = self.list_rows(g, text);
+            if rows.is_empty() {
+                alloc::vec![Row::action("No match").description("Nothing here has that in its name, color or ID. Erase letters to see more.")]
+            } else {
+                rows
+            }
+        };
+        if let Some(p) = menu.page_mut() {
+            p.set_rows(rows);
+        }
     }
 
     fn tree_event(&mut self, g: &Game<'_>, menu: &mut Menu, level: usize, row: usize) {
         let Some(node) = self.tree.get(level) else { return };
+        if node.searching {
+            let _ = self.list_select(g, menu, row);
+            return;
+        }
         let group = node.group;
         match node.rows.get(row) {
             Some(Branching::Section(place)) => {
@@ -2897,6 +3084,25 @@ impl Wardrobe {
             }
             None => {}
         }
+    }
+
+    /// Choosing a piece in a list of pieces (`self.shown`): wear / preview it, or open its styles.
+    fn list_select(&mut self, g: &Game<'_>, menu: &mut Menu, row: usize) -> Result<()> {
+        if let Some(&i) = self.shown.get(row) {
+            if self.preview_on || self.pieces[i].variants.len() == 1 || self.group == Group::Favorites {
+                let fav_group = self.group == Group::Favorites;
+                let list = self
+                    .shown
+                    .iter()
+                    .map(|&j| Choice::Piece(j, if fav_group { self.fav_style_idx(&self.pieces[j]) } else { 0 }))
+                    .collect();
+                self.choose(g, menu, list, row)?;
+            } else {
+                self.styles_of = i;
+                menu.push(self.styles_page(g));
+            }
+        }
+        Ok(())
     }
 
     fn list_rows(&mut self, g: &Game<'_>, query: &str) -> Vec<Row> {
@@ -4467,6 +4673,56 @@ impl Wardrobe {
         self.shop_on && !self.screen.failed()
     }
 
+    /// Records where the menu is after an event (see `track_nav`): the path, the last path used and
+    /// its highlighted row.
+    fn note_nav(&mut self, menu: &mut Menu, chose: Option<(u32, usize)>, before: &str) {
+        let after = menu.page().map(|p| p.title.clone()).unwrap_or_default();
+        let mut nav = core::mem::take(&mut self.nav);
+        track_nav(&mut nav, &self.main_title, chose, before, &after);
+        if !nav.is_empty() && nav != self.last_nav {
+            self.last_nav = nav.clone();
+            self.last_nav_title = after;
+        }
+        self.nav = nav;
+        if !self.nav.is_empty() && self.nav == self.last_nav {
+            self.last_sel = menu.page().map_or(0, |p| p.selected());
+        }
+        // Back on the main page: show where "Return to last page" goes.
+        if let Some(p) = menu.page_mut().filter(|p| p.id == MAIN) {
+            if let Some(r) = p.rows.iter_mut().find(|r| r.label == "Return to last page") {
+                r.detail = if self.last_nav.is_empty() { String::from("none yet") } else { self.last_nav_title.clone() };
+            }
+        }
+    }
+
+    /// "Return to last page": chooses the recorded rows again from the main page, then highlights
+    /// the row that was highlighted there. Stops where a page no longer matches.
+    fn replay_last_path(&mut self, g: &Game<'_>, menu: &mut Menu) {
+        let steps = self.last_nav.clone();
+        let mut done = Vec::new();
+        for step in steps {
+            if menu.page().map(|p| p.id) != Some(step.page) {
+                break;
+            }
+            if let Some(p) = menu.page_mut() {
+                p.select(step.row);
+            }
+            let before = menu.page().map(|p| p.title.clone()).unwrap_or_default();
+            let _ = self.event(g, menu, Event::Selected { page: step.page, row: step.row });
+            let after = menu.page().map(|p| p.title.clone()).unwrap_or_default();
+            if after == before || self.shop.is_some() {
+                break;
+            }
+            done.push(NavStep { title: after, ..step });
+        }
+        if !done.is_empty() && done.len() == self.last_nav.len() {
+            if let Some(p) = menu.page_mut() {
+                p.select(self.last_sel);
+            }
+        }
+        self.nav = done;
+    }
+
     /// Draws the current page on the Studio screen when it belongs there (see `screen_page`):
     /// slider pages with their slider rows, every other page with the same row list. Returns
     /// whether the screen now shows it.
@@ -4476,6 +4732,13 @@ impl Wardrobe {
         if !self.use_shop_screen() || !screen_page(pid, self.group, self.opened_on_phone) {
             return false;
         }
+        // Every screen page ends with "Close menu".
+        if let Some(p) = menu.page_mut() {
+            if p.rows.last().is_none_or(|r| r.label != CLOSE_LABEL) {
+                p.rows.push(Row::action(CLOSE_LABEL).description("Closes the menu from any page. Shortcut: the menu key (F1) or hold L3 + R3."));
+            }
+        }
+        let Some(p) = menu.page() else { return false };
         let (top, view) = if studio_slider_page(pid) { self.studio_slider_view(g, p) } else { page_view_with_top(p) };
         self.studio_top = top;
         self.screen.show(g, view);
@@ -6244,9 +6507,9 @@ impl Wardrobe {
             Row::submenu("Starter presets (CBBE-compatible)")
                 .detail(status_detail)
                 .description(if yielding {
-                    "Synced live with vi_body.dll (Body Studio): edits stream via live_preview.json and saved presets appear directly in Safehouse Wardrobe."
+                    "CBBE presets only set the body sliders (the shape of breasts, hips, muscles...): no clothes, hair or face. They are shared with VI Body Studio in the safehouse wardrobe. Regular presets (main menu > Presets) save the whole look instead."
                 } else {
-                    "One-click CBBE-compatible body presets for Jason & Lucia, tuned cleanly inside GTA VI's native rig envelope."
+                    "CBBE presets only set the body sliders (the shape of breasts, hips, muscles...): no clothes, hair or face. Regular presets (main menu > Presets) save the whole look instead."
                 }),
             Row::toggle("Uncapped slider range", self.sliders.uncapped)
                 .description("Off: safe standard range (-1.0 to +1.0). On: extended BodySlide range (-1.5 to +2.2)."),
@@ -6290,7 +6553,7 @@ impl Wardrobe {
         rows.push(
             Row::action(SLIDER_PRESET_SAVE_LABEL)
                 .detail(who)
-                .description("Saves your current body sliders as a new VICBBE .json preset inside mods\\body_studio\\presets\\ so it syncs with Safehouse Wardrobe too."),
+                .description("Saves only your body slider values as a CBBE preset (mods\\body_studio\\presets\\, also shown in VI Body Studio). For the whole look (clothes, hair, body parts) use main menu > Presets."),
         );
         map.push(SliderPresetRow::SaveCurrent);
 
@@ -8172,7 +8435,7 @@ impl Wardrobe {
             _ => String::from(who),
         };
         let specs = self.studio_slider_specs(g, p.id);
-        let hints = "D-Pad Tap: ±1 | Hold: Scroll | LT Fine / RT Fast | LB/RB Zoom | X Reset | B Back";
+        let hints = "Left/Right, D-Pad or Left Stick: ±1 (hold to scroll) | LT Fine / RT Fast | LB/RB Zoom | X Reset | B Back";
         studio_ui::build_view(
             &p.title,
             &sub,
@@ -8329,16 +8592,14 @@ impl Wardrobe {
         let Some(page_id) = menu.page().map(|p| p.id) else {
             studio_mouse::set_active(false);
             camera::set_trigger_zoom_suppressed(false);
-            camera::set_slider_input_armed(false);
             self.studio_drag.clear();
-            self.studio_scrub.reset();
+            self.studio_side.reset();
             return;
         };
         let is_slider_pg = studio_slider_page(page_id);
         let is_shop = page_id == SHOP && self.shop.is_some();
         if !self.screen.is_shown() && !is_slider_pg {
             camera::set_trigger_zoom_suppressed(false);
-            camera::set_slider_input_armed(false);
             return;
         }
 
@@ -8353,54 +8614,19 @@ impl Wardrobe {
                 .is_some();
         // Suppress Studio Camera LT/RT zoom whenever the highlighted row is a continuous slider
         // so LT (Fine) and RT (Fast) work purely as slider speed modifiers! (LB/RB still zoom.)
+        // Left/Right on a slider row arrive as menu `Side` events (see `SideRepeat`).
         camera::set_trigger_zoom_suppressed(on_slider_row);
-        camera::set_slider_input_armed(on_slider_row);
-
-        if is_slider_pg && on_slider_row {
-            if camera::is_render_hook_firing() {
-                // Drain 60–240 Hz render-frame latched D-Pad / Arrow taps + hold scroll + X/Del/R
-                // reset edges -> ZERO missed rapid taps even when script ticks wake every 200–500 ms!
-                let (latched_steps, latched_reset) = camera::take_latched_slider_input();
-                if latched_steps.abs() > 1e-4 {
-                    studio_mouse::hide_cursor();
-                    let _ = self.step_studio_slider(g, menu, page_id, sel, latched_steps, true);
-                }
-                if latched_reset {
-                    let _ = self.reset_studio_slider(g, menu, page_id, sel);
-                }
-                self.studio_scrub.reset();
-                self.studio_reset_was_down = false;
-            } else {
-                let pad = camera::read_unified_pad(now_ms, false);
-                let shift_down = viper_rt::win32::async_key_down(0x10);
-                let ctrl_down = viper_rt::win32::async_key_down(0x11);
-                let fine = shift_down || pad.lt > 0.25;
-                let fast = ctrl_down || pad.rt > 0.25;
-                let left_held = (pad.buttons & viper_rt::pad::BTN_DPAD_LEFT != 0)
-                    || viper_rt::win32::async_key_down(0x25);
-                let right_held = (pad.buttons & viper_rt::pad::BTN_DPAD_RIGHT != 0)
-                    || viper_rt::win32::async_key_down(0x27);
-                let dir: i8 = match (left_held, right_held) {
-                    (true, false) => -1,
-                    (false, true) => 1,
-                    _ => 0,
-                };
-                let scrub = self.studio_scrub.tick(dir, now_ms, fine, fast);
-                if scrub.abs() > 1e-4 {
-                    studio_mouse::hide_cursor();
-                    let _ = self.step_studio_slider(g, menu, page_id, sel, scrub, true);
-                }
-
-                let reset_down = (pad.buttons & viper_rt::pad::BTN_X != 0)
-                    || viper_rt::win32::async_key_down(0x2E) // VK_DELETE
-                    || viper_rt::win32::async_key_down(0x52); // VK_R
-                if reset_down && !self.studio_reset_was_down {
-                    let _ = self.reset_studio_slider(g, menu, page_id, sel);
-                }
-                self.studio_reset_was_down = reset_down;
+        if on_slider_row {
+            let pad = camera::read_unified_pad(now_ms, false);
+            let reset_down = (pad.buttons & viper_rt::pad::BTN_X != 0)
+                || viper_rt::win32::async_key_down(0x2E) // VK_DELETE
+                || viper_rt::win32::async_key_down(0x52); // VK_R
+            if reset_down && !self.studio_reset_was_down {
+                let _ = self.reset_studio_slider(g, menu, page_id, sel);
             }
+            self.studio_reset_was_down = reset_down;
         } else {
-            self.studio_scrub.reset();
+            self.studio_side.reset();
             self.studio_reset_was_down = false;
         }
 
@@ -8493,7 +8719,13 @@ impl Wardrobe {
                         return;
                     }
                 }
+                if menu.page().is_some_and(|p| row_idx + 1 == p.rows.len() && p.rows[row_idx].label == CLOSE_LABEL) {
+                    menu.close();
+                    return;
+                }
+                let before = menu.page().map(|p| p.title.clone()).unwrap_or_default();
                 let _ = self.event(g, menu, Event::Selected { page: page_id, row: row_idx });
+                self.note_nav(menu, Some((page_id, row_idx)), &before);
                 if is_slider_pg {
                     self.refresh_studio_page(g, menu, page_id);
                 } else if !is_shop {
@@ -9905,26 +10137,19 @@ impl MenuHandler for Wardrobe {
             }
             Event::Side { page, right } if studio_slider_page(page) => {
                 let now_ms = g.now_ms();
-                // Skip if our 60–240 Hz `SliderLatch` (or fallback `ScrubAccel`) already captured
-                // the rising-edge tap step so a single tap NEVER double-steps!
-                let already_handled = camera::is_render_hook_firing()
-                    || camera::recently_latched_slider_edge(now_ms)
-                    || self.studio_scrub.recently_stepped_edge(now_ms);
-                if !already_handled {
-                    let pad = camera::read_unified_pad(now_ms, false);
-                    let fine = viper_rt::win32::async_key_down(0x10) || pad.lt > 0.25;
-                    let fast = viper_rt::win32::async_key_down(0x11) || pad.rt > 0.25;
-                    let mag = if fine {
-                        0.20
-                    } else if fast {
-                        3.00
-                    } else {
-                        1.00
-                    };
-                    let step_mult = if right { mag } else { -mag };
-                    let sel = menu.page().map_or(0, |p| p.selected());
-                    let _ = self.step_studio_slider(g, menu, page, sel, step_mult, true);
-                }
+                let pad = camera::read_unified_pad(now_ms, false);
+                let fine = viper_rt::win32::async_key_down(0x10) || pad.lt > 0.25;
+                let fast = viper_rt::win32::async_key_down(0x11) || pad.rt > 0.25;
+                let mag = if fine {
+                    0.20
+                } else if fast {
+                    3.00
+                } else {
+                    1.00
+                };
+                let step_mult = self.studio_side.step(right, now_ms, mag);
+                let sel = menu.page().map_or(0, |p| p.selected());
+                let _ = self.step_studio_slider(g, menu, page, sel, step_mult, true);
             }
             Event::Selected { page: at, row } if (CUSTOM..CUSTOM_END).contains(&at) => {
                 self.custom_event(g, menu, (at - CUSTOM) as usize, row)?;
@@ -10048,21 +10273,9 @@ impl MenuHandler for Wardrobe {
                     p.set_rows(rows);
                 }
             }
-            Event::Selected { page: LIST, row } => {
-                if let Some(&i) = self.shown.get(row) {
-                    if self.preview_on || self.pieces[i].variants.len() == 1 || self.group == Group::Favorites {
-                        let fav_group = self.group == Group::Favorites;
-                        let list = self
-                            .shown
-                            .iter()
-                            .map(|&j| Choice::Piece(j, if fav_group { self.fav_style_idx(&self.pieces[j]) } else { 0 }))
-                            .collect();
-                        self.choose(g, menu, list, row)?;
-                    } else {
-                        self.styles_of = i;
-                        menu.push(self.styles_page(g));
-                    }
-                }
+            Event::Selected { page: LIST, row } => self.list_select(g, menu, row)?,
+            Event::Search { page: at, text } if (TREE..TREE_END).contains(&at) => {
+                self.tree_search(g, menu, (at - TREE) as usize, &text);
             }
             Event::Selected { page: STYLES, row } => {
                 let n = self.pieces.get(self.styles_of).map_or(0, |p| p.variants.len());
@@ -10151,6 +10364,56 @@ mod tests {
     use alloc::vec;
 
     #[test]
+    fn nav_path_follows_choices_and_back_and_handler_pops() {
+        let mut nav = Vec::new();
+        // Main -> Body editor -> Height scale.
+        track_nav(&mut nav, "APPEARANCE", Some((MAIN, 7)), "APPEARANCE", "Body editor");
+        track_nav(&mut nav, "APPEARANCE", Some((BODY_MENU, 3)), "Body editor", "Height scale: Lucia");
+        assert_eq!(nav.len(), 2);
+        assert_eq!(nav[1], NavStep { page: BODY_MENU, row: 3, title: String::from("Height scale: Lucia") });
+        // A change on the same page (title unchanged) adds nothing.
+        track_nav(&mut nav, "APPEARANCE", Some((HEIGHT_EDIT, 4)), "Height scale: Lucia", "Height scale: Lucia");
+        assert_eq!(nav.len(), 2);
+        // Back one page, then a handler stepping back to the main page.
+        track_nav(&mut nav, "APPEARANCE", None, "Height scale: Lucia", "Body editor");
+        assert_eq!(nav.len(), 1);
+        track_nav(&mut nav, "APPEARANCE", Some((BODY_MENU, 0)), "Body editor", "APPEARANCE");
+        assert!(nav.is_empty());
+    }
+
+    #[test]
+    fn hairstyles_and_hair_colors_get_sections() {
+        assert_eq!(hair_style_category("Straight High Ponytail"), "Ponytails & pigtails");
+        assert_eq!(hair_style_category("Box Braids Long"), "Braids & twists");
+        assert_eq!(hair_style_category("Shoulder Locs"), "Locs & dreads");
+        assert_eq!(hair_style_category("Messy Top Knot"), "Buns & updos");
+        assert_eq!(hair_style_category("Tight Curls"), "Curly & afro");
+        assert_eq!(hair_style_category("Buzz Cut"), "Short & buzzed");
+        assert_eq!(hair_style_category("Straight Lob & Wide Headband"), "Medium & bob");
+        assert_eq!(hair_style_category("Long head hair hairstyle 4"), "Long");
+        assert_eq!(hair_style_category("Straight Middle Part Clipped"), "Straight");
+        assert_eq!(hair_style_category("Hair 864B03AE"), "Other");
+        assert_eq!(hair_color_family("Platinum Blonde"), "Blonde");
+        assert_eq!(hair_color_family("Strawberry Blonde"), "Blonde");
+        assert_eq!(hair_color_family("Auburn"), "Red & auburn");
+        assert_eq!(hair_color_family("Jet Black"), "Black & dark");
+        assert_eq!(hair_color_family("Chestnut Brown"), "Brown");
+        assert_eq!(hair_color_family("Silver"), "Gray & white");
+        assert_eq!(hair_color_family("Pastel Pink"), "Bright colors");
+
+        let mut pieces = vec![piece(1, 0x864B_03AE, true, Slot::Body), piece(2, 0x83BC_550A, true, Slot::Body)];
+        pieces[0].kind = HAIRSTYLE_KIND;
+        pieces[0].label = String::from("Straight High Ponytail");
+        pieces[1].kind = HAIR_COLOR_KIND;
+        pieces[1].label = String::from("Golden Blonde");
+        categorize_hair(&mut pieces);
+        assert_eq!(pieces[0].kind, "Hair / Head hair / Hairstyle / Ponytails & pigtails");
+        assert_eq!(pieces[1].kind, "Hair / Head hair / Color / Blonde");
+        assert!(under(pieces[0].kind, "Hair / Head hair"), "still under its kind for every list");
+        assert!(pieces[0].haystack.contains("ponytails"), "searchable by section");
+    }
+
+    #[test]
     fn every_desktop_page_uses_the_studio_screen_style() {
         let all = [
             MAIN, LIST, STYLES, SETS, WORN, PREVIEW, IDS, PRESET_MOVE, PRESET, BODY_EDITOR,
@@ -10189,7 +10452,7 @@ mod tests {
         assert_eq!(lines.len(), 4);
         assert!(lines[1].ends_with("\ton") && lines[2].ends_with("\toff"), "{lines:?}");
         assert!(lines[3].contains("\tPinned\t"), "{lines:?}");
-        assert_eq!(v.hints, "Enter/A Select | B Back");
+        assert_eq!(v.hints, "Enter/A Select | B Back | F1 / L3+R3 Close");
     }
 
     #[test]
@@ -10509,8 +10772,9 @@ mod tests {
 
     #[test]
     fn target_character_selector_is_first_row_of_main_menu() {
-        assert_eq!(MAIN_ROWS[0].0, Go::Target);
-        assert_eq!(MAIN_ROWS[0].1, "Target character");
+        assert_eq!(MAIN_ROWS[0].0, Go::ReturnLast);
+        assert_eq!(MAIN_ROWS[1].0, Go::Target);
+        assert_eq!(MAIN_ROWS[1].1, "Target character");
         assert!(SETTINGS_ROWS.iter().any(|r| r.0 == Go::CyclePresetMode));
     }
 

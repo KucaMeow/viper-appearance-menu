@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.1.22-beta.86
+
+Quality-of-life round requested by bobinson:
+
+- **Sliders move with the D-pad, the left stick and the arrow keys again.** A tap moves one step; holding keeps moving and speeds up (LT / Shift finer, RT / Ctrl faster, X / Delete / R resets). The slider pages now take Left/Right from the same place the menu reads Up/Down, so every controller that can move through the menu can move the sliders. The mouse works as before.
+- **Search on every section page.** Just start typing on any clothes, accessories, hair, body-part or body-shape section: it lists every piece under that section whose name, color or ID contains what you typed (several words narrow it down). Choose a result like any other piece; erase the text (Backspace) to get the sections back, or press Back. Outfits, NPCs, favorites and presets keep their own search.
+- **Hairstyles and hair colors have sections.** Head hair > Hairstyle is split into Ponytails & pigtails, Braids & twists, Locs & dreads, Buns & updos, Curly & afro, Short & buzzed, Medium & bob, Long, Wavy, Straight and Other; Head hair > Color into Blonde, Brown, Black & dark, Red & auburn, Gray & white, Bright colors and Other (sorted by the names the game gives them).
+- **Presets vs CBBE presets explained** in the help line: regular presets (main page) save the whole look (clothes, hair, body parts); CBBE presets (Body sliders) only hold body-slider shape values and are shared with VI Body Studio.
+- **"Return to last page"** at the top of the main page opens the page you used last again, with the same row highlighted.
+- **"Close menu"** is the last row of every page, so the menu closes from anywhere (the menu key F1, or holding L3 + R3, also close it; the bottom right now says so).
+
+Small additions (tell us if you'd rather not have them):
+- The slider pages' control line now names all the ways to move a slider (Left/Right, D-pad or left stick).
+- "Return to last page" also puts the highlight back on the row you were on.
+- Section search also matches the hair sections' names, so typing "ponytail" or "blonde" on Head hair finds them.
+
 ## v0.1.22-beta.85
 
 - **All menu pages now look like the slider pages** (requested by bobinson for Appearance Menu 2.0). The main menu, Settings, Clothes, Outfits, Worn, Favorites, Presets, NPC outfits, custom models, the body editor pages and every list are now drawn on the same Studio screen as Body Sliders, Height and Face Sculptor: the same panel next to your character, title, row list with values and check boxes, highlighted row, help text under the list and the controls at the bottom right. Before, only the slider pages (and the clothing pages when opened from the phone) used it; everything else used VIper's plain list.

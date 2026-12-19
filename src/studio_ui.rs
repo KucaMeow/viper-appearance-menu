@@ -52,6 +52,43 @@ pub fn slider_from_norm(norm01: f32, min: f32, max: f32) -> f32 {
     (min + n * (max - min)).clamp(min, max)
 }
 
+/// Turns the menu's Left/Right presses on a slider row into slider steps. The VIper menu reads
+/// every input the player uses (D-pad, left stick, arrow keys, any pad the game sees) and repeats
+/// a held direction (350 ms, then every 90 ms), so this is the only slider input besides the mouse:
+/// a tap is one step, and while the same direction keeps repeating the step grows from 1x to 4x
+/// over 1.2 s.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SideRepeat {
+    dir: i8,
+    start_ms: u64,
+    last_ms: u64,
+}
+
+impl SideRepeat {
+    /// A press counts as part of a hold when it follows the previous one this quickly.
+    pub const HOLD_GAP_MS: u64 = 250;
+
+    /// The step for one Left (`right == false`) or Right press at `now_ms`, in slider steps
+    /// (signed), with `mod_mult` = 0.2 fine / 1 / 3 fast.
+    pub fn step(&mut self, right: bool, now_ms: u64, mod_mult: f32) -> f32 {
+        let dir: i8 = if right { 1 } else { -1 };
+        let held = dir == self.dir && self.last_ms != 0 && now_ms.saturating_sub(self.last_ms) <= Self::HOLD_GAP_MS;
+        if !held {
+            self.start_ms = now_ms;
+        }
+        self.dir = dir;
+        self.last_ms = now_ms;
+        let hold_ms = now_ms.saturating_sub(self.start_ms);
+        let ramp = (hold_ms.saturating_sub(300) as f32 / 1200.0).clamp(0.0, 1.0);
+        let speed = 1.0 + 3.0 * ramp * ramp;
+        f32::from(dir) * speed * mod_mult
+    }
+
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+}
+
 /// Active mouse slider-drag session state.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SliderDrag {
@@ -205,6 +242,33 @@ mod tests {
         // Move +105 px (half track) while Shift held -> moves only +0.05 (0.1x sensitivity).
         let n2 = drag.update(start_x + 105.0, n1, true);
         assert!((n2 - 0.55).abs() < 1e-5);
+    }
+
+    #[test]
+    fn side_presses_step_once_per_tap_and_speed_up_while_held() {
+        let mut r = SideRepeat::default();
+        // Separate taps: exactly one step each, either way.
+        assert_eq!(r.step(true, 1000, 1.0), 1.0);
+        assert_eq!(r.step(true, 1600, 1.0), 1.0);
+        assert_eq!(r.step(false, 1700, 1.0), -1.0);
+        // Fine and fast modifiers.
+        assert!((r.step(true, 3000, 0.2) - 0.2).abs() < 1e-6);
+        assert!((r.step(true, 4000, 3.0) - 3.0).abs() < 1e-6);
+        // A hold: the menu repeats after 350 ms, then every 90 ms; steps grow to 4x.
+        let mut t = 10_000;
+        assert_eq!(r.step(false, t, 1.0), -1.0);
+        t += 350;
+        let mut last = r.step(false, t, 1.0);
+        assert!(last <= -1.0);
+        for _ in 0..20 {
+            t += 90;
+            let s = r.step(false, t, 1.0);
+            assert!(s <= last + 1e-6, "steps only grow while held: {s} after {last}");
+            last = s;
+        }
+        assert!((last + 4.0).abs() < 1e-3, "full speed after 1.5 s: {last}");
+        // Letting go and tapping again starts over.
+        assert_eq!(r.step(false, t + 600, 1.0), -1.0);
     }
 
     #[test]
