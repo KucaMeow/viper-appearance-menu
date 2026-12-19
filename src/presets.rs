@@ -377,6 +377,7 @@ impl Wardrobe {
         let mut cleared = false;
         for slot in 0..2 {
             let lead = if slot == 0 { LEAD_MAN } else { LEAD_WOMAN };
+            self.npc_redirects[slot] = None;
             if self.lead_redirects[slot].take().is_some() || g.is_model_redirected(lead) {
                 let _ = g.restore_model(lead);
                 cleared = true;
@@ -385,41 +386,48 @@ impl Wardrobe {
         cleared
     }
 
-    /// Ensures `ARCHETYPE_MAP` redirects match any custom-model presets pinned to Jason or Lucia.
+    /// Ensures `ARCHETYPE_MAP` redirects match any custom-model presets pinned to Jason or Lucia,
+    /// and keeps the NPC each of them became.
     pub fn sync_pin_redirects(&mut self, g: &Game<'_>) {
         if self.redirects_suppressed {
             return;
         }
-        for slot in 0..2 {
+        let mut pins = [None, None];
+        for (slot, pin) in pins.iter_mut().enumerate() {
             let lead = if slot == 0 { LEAD_MAN } else { LEAD_WOMAN };
             let path = self.preset_pins[slot].clone();
             // Off: a pinned custom-model preset is not put on automatically either.
-            let want = if path.is_empty() || !self.preset_mode.auto_apply() {
-                None
-            } else {
-                self.preset(g, &path)
-                    .and_then(|p| (p.model != 0 && p.model != lead.hash()).then_some(Model::from_hash(p.model)))
-            };
+            if !path.is_empty() && self.preset_mode.auto_apply() {
+                *pin = self
+                    .preset(g, &path)
+                    .and_then(|p| (p.model != 0 && p.model != lead.hash()).then_some(Model::from_hash(p.model)));
+            }
+        }
+        for (slot, want) in redirect_wants(pins, self.npc_redirects).into_iter().enumerate() {
             self.set_lead_redirect(g, slot, want);
         }
     }
 
     /// Maps the current player model back to protagonist slot `0` (Jason) or `1` (Lucia),
     /// including when that protagonist was spawned natively through an active archetype redirect.
+    ///
+    /// A ped that wears an NPC the protagonist became (NPC page) does not count: Jason's and
+    /// Lucia's pins, profiles and saved body are not put on an NPC's body. Only their favorites
+    /// follow them there ([`Wardrobe::fav_lead_slot`]).
     pub fn active_lead_slot(&self, model: Model) -> Option<usize> {
-        if model == LEAD_MAN {
-            Some(0)
-        } else if model == LEAD_WOMAN {
-            Some(1)
-        } else if self.lead_redirects[0] == Some(model) && self.lead_redirects[1] != Some(model) {
-            Some(0)
-        } else if self.lead_redirects[1] == Some(model) && self.lead_redirects[0] != Some(model) {
-            Some(1)
-        } else if self.lead_redirects[0] == Some(model) && self.lead_redirects[1] == Some(model) {
-            Some(self.last_lead_slot)
-        } else {
-            None
-        }
+        lead_slot_of(model, self.lead_body_redirects(), self.last_lead_slot)
+    }
+
+    /// Like [`Wardrobe::active_lead_slot`], also through an NPC the protagonist became: whose
+    /// favorites these are.
+    pub fn fav_lead_slot(&self, model: Model) -> Option<usize> {
+        lead_slot_of(model, self.lead_redirects, self.last_lead_slot)
+    }
+
+    /// The redirects that are still Jason's or Lucia's own body (custom-model presets), without
+    /// the NPCs they became.
+    pub fn lead_body_redirects(&self) -> [Option<Model>; 2] {
+        npc_free(self.lead_redirects, self.npc_redirects)
     }
 
     pub(crate) fn preset(&self, g: &Game<'_>, path: &str) -> Option<Preset> {
@@ -1053,6 +1061,7 @@ impl Wardrobe {
         let lead = p.model == LEAD_MAN.hash() || p.model == LEAD_WOMAN.hash();
         if self.other.is_none() && lead {
             let lead_slot = if p.model == LEAD_MAN.hash() { 0 } else { 1 };
+            self.npc_redirects[lead_slot] = None;
             self.set_lead_redirect(g, lead_slot, None);
         }
         if self.other.is_some() || !lead || !g.player_model_changed() {
@@ -1093,7 +1102,13 @@ impl Wardrobe {
         let is_custom_model = p.model != 0 && p.model != lead_model;
         if is_custom_model {
             let target_model = Model::from_hash(p.model);
+            // Worn like an NPC from the NPC page: the pin sync keeps it.
+            self.npc_redirects[slot] = Some(target_model);
             self.set_lead_redirect(g, slot, Some(target_model));
+        }
+        if p.model == LEAD_MAN.hash() || p.model == LEAD_WOMAN.hash() {
+            // Their own model again: the next pin sync drops the NPC redirect.
+            self.npc_redirects[slot] = None;
         }
         let effective_model = if p.model != 0 { p.model } else { lead_model };
         match self.preset_mode {
@@ -1904,7 +1919,7 @@ impl Wardrobe {
             return;
         }
         let Ok(model) = me.model() else { return };
-        let is_lucia_active = model == LEAD_WOMAN || self.lead_redirects[1] == Some(model);
+        let is_lucia_active = model == LEAD_WOMAN || self.lead_body_redirects()[1] == Some(model);
         crate::wardrobe_native::set_player_is_lucia(is_lucia_active);
         let Some(slot) = self.active_lead_slot(model) else {
             if auto && self.sliders.persist_body_hair && self.body_hair.get(model.hash()).is_some() {
@@ -1981,7 +1996,7 @@ impl Wardrobe {
         // anti-reset anchor accessory without waiting for a character switch.
         let other_slot = 1 - slot;
         let other_lead = if other_slot == 0 { LEAD_MAN } else { LEAD_WOMAN };
-        let other_model = self.lead_redirects[other_slot].unwrap_or(other_lead);
+        let other_model = self.lead_body_redirects()[other_slot].unwrap_or(other_lead);
         let need_other_staged = self.profiles.leads[other_slot].staged.pending;
         let need_other_pin = auto && !self.preset_pins[other_slot].is_empty();
         let need_other_body =
@@ -2262,4 +2277,32 @@ fn move_folder(g: &Game<'_>, from: &str, to: &str) -> Result<()> {
         let _ = g.delete_mod_file(&full(&join(f, FOLDER)));
     }
     Ok(())
+}
+
+/// The redirect each of `[Jason, Lucia]` should have: the pinned custom-model preset's model
+/// (`pins`), else the NPC they became (`npcs`), else none.
+pub(crate) fn redirect_wants(pins: [Option<Model>; 2], npcs: [Option<Model>; 2]) -> [Option<Model>; 2] {
+    [pins[0].or(npcs[0]), pins[1].or(npcs[1])]
+}
+
+/// Protagonist slot `0` (Jason) or `1` (Lucia) of a player model, also when that protagonist
+/// wears another model through a redirect (`redirects`); `last` decides when both have it.
+pub(crate) fn lead_slot_of(model: Model, redirects: [Option<Model>; 2], last: usize) -> Option<usize> {
+    if model == LEAD_MAN {
+        Some(0)
+    } else if model == LEAD_WOMAN {
+        Some(1)
+    } else {
+        match (redirects[0] == Some(model), redirects[1] == Some(model)) {
+            (true, false) => Some(0),
+            (false, true) => Some(1),
+            (true, true) => Some(last),
+            (false, false) => None,
+        }
+    }
+}
+
+/// `redirects` without the ones that are an NPC the protagonist became (`npcs`).
+pub(crate) fn npc_free(redirects: [Option<Model>; 2], npcs: [Option<Model>; 2]) -> [Option<Model>; 2] {
+    [redirects[0].filter(|&m| npcs[0] != Some(m)), redirects[1].filter(|&m| npcs[1] != Some(m))]
 }

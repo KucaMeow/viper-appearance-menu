@@ -1038,6 +1038,9 @@ struct Wardrobe {
     /// Active archetype-map redirects installed for `[Jason, Lucia]` so the game natively
     /// spawns that protagonist using the target NPC's 3D model while preserving full protagonist identity.
     lead_redirects: [Option<Model>; 2],
+    /// The NPC each of `[Jason, Lucia]` became (NPC page): kept by the pin sync, which otherwise
+    /// only keeps redirects of pinned presets. Cleared by "Back to my character".
+    npc_redirects: [Option<Model>; 2],
     /// Last observed protagonist slot (`0` = Jason, `1` = Lucia).
     last_lead_slot: usize,
     /// Set when the user explicitly chooses "Back to my character" so `persist_tick` does not
@@ -2771,6 +2774,7 @@ impl Wardrobe {
             }
             Go::Me if self.offline_slot.is_some() => {
                 if let Some(slot) = self.offline_slot {
+                    self.npc_redirects[slot] = None;
                     self.set_lead_redirect(g, slot, None);
                     let who_name = if slot == 0 { "Jason" } else { "Lucia" };
                     say(g, &format!("Cleared custom model redirect for {who_name}"));
@@ -2955,6 +2959,7 @@ impl Wardrobe {
     fn become_npc(&mut self, g: &Game<'_>, model: Model, then: Option<Preset>) -> Result<()> {
         if let Some(slot) = self.offline_slot {
             self.redirects_suppressed = false;
+            self.npc_redirects[slot] = (model != LEAD_MAN && model != LEAD_WOMAN).then_some(model);
             self.set_lead_redirect(g, slot, Some(model));
             let who_name = if slot == 0 { "Jason" } else { "Lucia" };
             if let Some(p) = then {
@@ -2977,7 +2982,9 @@ impl Wardrobe {
         if model != LEAD_MAN && model != LEAD_WOMAN {
             self.redirects_suppressed = false;
             if let Ok(cur_model) = g.player().and_then(|p| p.model()) {
-                if let Some(slot) = self.active_lead_slot(cur_model) {
+                // Also from one NPC to the next: still the same protagonist.
+                if let Some(slot) = self.fav_lead_slot(cur_model) {
+                    self.npc_redirects[slot] = Some(model);
                     self.set_lead_redirect(g, slot, Some(model));
                 }
             }
@@ -6025,7 +6032,7 @@ impl Wardrobe {
     /// Whose favorites are shown: Jason's and Lucia's stay theirs while they wear another model
     /// (NPC > "become this character" redirects the model, which used to show an empty list).
     fn fav_key(&self, g: &Game<'_>) -> u64 {
-        fav_key_for(self.target_model(g), self.active_lead_slot(self.target_model(g)))
+        fav_key_for(self.target_model(g), self.fav_lead_slot(self.target_model(g)))
     }
 
     fn fav_style_idx(&self, p: &Piece) -> usize {
@@ -10708,6 +10715,41 @@ mod tests {
             assert_eq!(here(&m).0, want);
         }
         assert_eq!(navs.detail(), "Bags");
+    }
+
+    /// bobinson on beta.90: Lucia's favorites were gone while he played an NPC. Becoming the NPC
+    /// set Lucia's redirect to it, then the pin sync (every settled persist tick with the menu
+    /// closed) set it back to "no pinned custom model": no redirect, so the NPC's model no longer
+    /// counted as Lucia and the favorites key became the NPC's. The NPC redirect is now its own.
+    #[test]
+    fn becoming_an_npc_survives_the_pin_sync_and_keeps_lucias_favorites() {
+        use crate::presets::{lead_slot_of, redirect_wants};
+        let npc = Model::from_hash(0x1234_5678_9ABC_DEF0);
+        let mut set: [Option<Model>; 2] = [None, None];
+        let mut npcs: [Option<Model>; 2] = [None, None];
+        // Lucia becomes the NPC (become_npc: her slot from her own model, then the redirect).
+        let slot = lead_slot_of(LEAD_WOMAN, set, 1).unwrap();
+        assert_eq!(slot, 1);
+        npcs[slot] = Some(npc);
+        set[slot] = Some(npc);
+        // Menu closed: 40 persist ticks, nothing pinned.
+        for _ in 0..40 {
+            set = redirect_wants([None, None], npcs);
+        }
+        assert_eq!(set, [None, Some(npc)], "the NPC redirect is still set");
+        let as_lead = lead_slot_of(npc, set, 1);
+        assert_eq!(as_lead, Some(1));
+        assert_eq!(fav_key_for(npc, as_lead), LEAD_WOMAN.hash(), "favorites are still Lucia's");
+        // Pins, profiles and the saved body do not take the NPC for Lucia (as in beta.90).
+        assert_eq!(lead_slot_of(npc, crate::presets::npc_free(set, npcs), 1), None);
+        // beta.90: the sync only knew pins, so one tick dropped it and the key became the NPC's.
+        let old = redirect_wants([None, None], [None, None]);
+        assert_eq!(fav_key_for(npc, lead_slot_of(npc, old, 1)), npc.hash());
+        // A pinned custom-model preset still wins; "Back to my character" clears the NPC.
+        let pinned = Model::from_hash(0x0F0F_0F0F_0F0F_0F0F);
+        assert_eq!(redirect_wants([None, Some(pinned)], npcs), [None, Some(pinned)]);
+        npcs = [None, None];
+        assert_eq!(redirect_wants([None, None], npcs), [None, None]);
     }
 
     #[test]

@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.1.22-beta.91
+
+Fix for bobinson's beta.90 report:
+
+- **Lucia's (and Jason's) favorites stay theirs while you play an NPC, also after the menu is closed.** Becoming an NPC marks the NPC as "Lucia in another body", which is how the favorites know whose they are. A few seconds after the menu closed, the part that keeps pinned presets on the character removed that mark again, because no custom-model preset was pinned, and from then on the favorites were looked up for the NPC (none). The NPC you became is now kept apart from pinned presets and stays until "Back to my character".
+  - This also keeps "Lucia comes back as this NPC" for her next spawn (save load, character switch), as the NPC page intended; that was removed by the same thing.
+  - Lucia's pinned preset, saved body and other profile pieces are still not put on the NPC's body.
+- Also for an offline character (Target character: Jason or Lucia while not spawned): a model staged from the NPC page is no longer dropped before they spawn.
+
 ## v0.1.22-beta.90
 
 Fix for bobinson's beta.89 report:
