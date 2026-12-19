@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.1.22-beta.82
+
+- **Fixed: toes pointing up at reduced height** (reported by bobinson: in beta.81 the feet were on the ground but the toes pointed up). beta.81's measurements were right for the foot itself: at 0.75x the foot now has exactly its 1.00x angle (21-22 degrees) and the toes are 2.5 cm above the ground, as at 1.00x scaled to her size. What turned up were the toes: while the game was pointing her foot down it also bent the toes up to keep them on the ground, and when the mod turned the foot back, the toes came along and pointed up. The toes now keep the direction they had (flat on the ground) when the foot is turned back. 1.00x is unchanged.
+
 ## v0.1.22-beta.81
 
 - **Fixed: tip-toe and toes in the ground at reduced height** (thanks bobinson for the beta.80 measurements at 1.00x and 0.75x). The measurements showed what was going on:

@@ -3805,6 +3805,9 @@ mod runtime {
                 let pq_inv = [-pq[0], -pq[1], -pq[2], pq[3]];
                 let lp = pose_buf + fsl * 0x30;
                 let lq = quat_norm(rd::<[f32; 4]>(lp).unwrap_or([0.0, 0.0, 0.0, 1.0]));
+                // The toes' orientation in the world before the foot turns: the game bent them up
+                // to keep them on the ground under its pointed foot, so they must keep it.
+                let old_toe_q = quat_norm(rd::<[f32; 4]>(obj_base + tsl * 0x30).unwrap_or([0.0, 0.0, 0.0, 1.0]));
                 let nl = quat_norm(quat_mul(quat_mul(pq_inv, quat_mul(delta, pq)), lq));
                 if !nl.iter().all(|c| c.is_finite()) {
                     continue;
@@ -3814,25 +3817,43 @@ mod runtime {
                     pose_buf, obj_base, remap_base, total_bones, active_slots,
                     part0_count, part0_parents, extra_parents, foot_idx,
                 );
-                let mut dirty = [0u64; 32];
-                let fu = foot_idx as usize;
-                if fu < 2048 {
-                    dirty[fu >> 6] |= 1u64 << (fu & 63);
-                }
-                for _pass in 0..2 {
-                    for bidx in 0..total_bones {
-                        let u = bidx as usize;
-                        if u >= 2048 || (dirty[u >> 6] & (1u64 << (u & 63))) != 0 {
-                            continue;
+                let propagate = |root: i32| {
+                    let mut dirty = [0u64; 32];
+                    let ru = root as usize;
+                    if ru < 2048 {
+                        dirty[ru >> 6] |= 1u64 << (ru & 63);
+                    }
+                    for _pass in 0..2 {
+                        for bidx in 0..total_bones {
+                            let u = bidx as usize;
+                            if u >= 2048 || (dirty[u >> 6] & (1u64 << (u & 63))) != 0 {
+                                continue;
+                            }
+                            let p = get_bone_parent(bidx, part0_count, part0_parents, extra_parents);
+                            if p >= 0 && (p as usize) < 2048 && (dirty[(p as usize) >> 6] & (1u64 << (p as usize & 63))) != 0 {
+                                dirty[u >> 6] |= 1u64 << (u & 63);
+                                recompute_obj_from_parent(
+                                    pose_buf, obj_base, remap_base, total_bones, active_slots,
+                                    part0_count, part0_parents, extra_parents, bidx,
+                                );
+                            }
                         }
-                        let p = get_bone_parent(bidx, part0_count, part0_parents, extra_parents);
-                        if p >= 0 && (p as usize) < 2048 && (dirty[(p as usize) >> 6] & (1u64 << (p as usize & 63))) != 0 {
-                            dirty[u >> 6] |= 1u64 << (u & 63);
-                            recompute_obj_from_parent(
-                                pose_buf, obj_base, remap_base, total_bones, active_slots,
-                                part0_count, part0_parents, extra_parents, bidx,
-                            );
-                        }
+                    }
+                };
+                propagate(foot_idx);
+                // Counter-rotate the toes so they keep their world orientation (flat on the
+                // ground) instead of turning up with the foot: toe_local = inv(parent_obj) * old.
+                let tp = get_bone_parent(toe_idx, part0_count, part0_parents, extra_parents);
+                if let Some(tpsl) = (tp >= 0 && tp < total_bones).then(|| slot_of(tp)).flatten() {
+                    let tpq = quat_norm(rd::<[f32; 4]>(obj_base + tpsl * 0x30).unwrap_or([0.0, 0.0, 0.0, 1.0]));
+                    let tl = quat_norm(quat_mul([-tpq[0], -tpq[1], -tpq[2], tpq[3]], old_toe_q));
+                    if tl.iter().all(|c| c.is_finite()) {
+                        wr(pose_buf + tsl * 0x30, tl);
+                        recompute_obj_from_parent(
+                            pose_buf, obj_base, remap_base, total_bones, active_slots,
+                            part0_count, part0_parents, extra_parents, toe_idx,
+                        );
+                        propagate(toe_idx);
                     }
                 }
             }
