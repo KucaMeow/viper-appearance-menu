@@ -423,23 +423,20 @@ pub fn parse_jiggle_value(s: &str) -> Option<f32> {
 /// ground contact on both Jason and Lucia (eliminates floating feet AND minimal floor clipping).
 pub const Z_SOLE_LOCAL: f32 = -0.925;
 
-/// Computes the local-skeleton Z shift (`dz_local`) so that extreme scales plant feet cleanly on
-/// the ground:
-/// - `[0.90x ..= 1.00x]`: returns `0.0`! GTA VI's native foot IK already plants feet cleanly across
-///   normal slightly-shorter scales (e.g. Lucia `0.94x..0.98x`, matching Modmee `jiggle.inc:143`)
-///   without needing any root Z shift that could fight hair/cloth simulation.
-/// - `< 0.90x`: gentle downward root shift (in the animation frame) relative to the `0.90x` native IK reach.
-/// - `> 1.00x`: exact positive upward lift `Z_SOLE_LOCAL * (1.0 / m - 1.0)` so tall/giant peds
-///   never sink into the floor.
+/// Computes the local-skeleton Z shift (`dz_local`) that keeps the soles where the game plants
+/// them at the character's natural size: `mult * (Z_SOLE_LOCAL + dz) == Z_SOLE_LOCAL`, i.e.
+/// `dz = Z_SOLE_LOCAL * (1 / mult - 1)`. Negative (lower the root) below 1.00x, positive (lift it)
+/// above. The shift goes into the animation frame, so the game's leg IK sees feet that already
+/// touch the ground and only does its usual slope and stair work; it does not have to reach for
+/// the floor. (Until beta.76 the lowering stopped at the 0.90x sole height and counted on the IK
+/// for the rest, which it does not do, so short characters hovered: about 9 cm at 0.75x.)
 #[inline]
 pub fn foot_ground_local_dz(mult: f32) -> f32 {
     let m = clamp(mult);
-    if is_vanilla(m) || (0.90..=1.00).contains(&m) {
+    if is_vanilla(m) {
         0.0
-    } else if m < 0.90 {
-        (Z_SOLE_LOCAL * (0.90 / m - 1.0)).clamp(-1.05, 0.0)
     } else {
-        (Z_SOLE_LOCAL * (1.0 / m - 1.0)).clamp(0.0, 0.55)
+        (Z_SOLE_LOCAL * (1.0 / m - 1.0)).clamp(FRAME_SHIFT_MIN, FRAME_SHIFT_MAX)
     }
 }
 
@@ -4616,6 +4613,34 @@ mod runtime {
                 skeleton_total_bones(ped_addr),
             );
         }
+        // Foot heights: ankle and toe bones in skeleton space and scaled (relative to the ped
+        // origin), to check grounding against the natural-size sole (`Z_SOLE_LOCAL`).
+        if valid_ptr(skel) {
+            if let (Some(pose_buf), Some(active)) = (rd::<usize>(skel), rd::<i32>(skel + 0x1D8)) {
+                if valid_ptr(pose_buf) && active > 0 && active <= 2048 {
+                    let n = active as usize;
+                    let obj_base = pose_buf + n * 0x30 + 0x30;
+                    let remap_base = pose_buf + n * 0x60 + 0x30;
+                    let eff = read_live_scale(ped_addr).map_or(1.0, |(_, z)| z);
+                    for (label, tag) in [
+                        ("L_Foot", 0x3EC3_BB37u32),
+                        ("R_Foot", 0xAFCE_3373),
+                        ("L_Toe0", 0x7E92_B994),
+                        ("R_Toe0", 0xC5AE_0503),
+                    ] {
+                        let bi = bone_index_from_tag(skel, tag);
+                        let sl = if bi >= 0 { rd::<i16>(remap_base + bi as usize * 2).unwrap_or(-1) } else { -1 };
+                        if sl >= 0 && (sl as i32) < active {
+                            let z = rd::<f32>(obj_base + sl as usize * 0x30 + 0x18).unwrap_or(f32::NAN);
+                            viper::log!(
+                                "[PHYSICS DUMP] foot {label}: obj_z={z:.3} scaled_z={:.3}",
+                                z * eff
+                            );
+                        }
+                    }
+                }
+            }
+        }
         viper::log!("[PHYSICS DUMP] === END ===");
     }
 
@@ -5741,22 +5766,20 @@ mod tests {
 
     #[test]
     fn foot_ground_offset_plants_feet_at_all_scales() {
-        // Vanilla 1.00x and normal slightly-shorter scales [0.90..=1.00] -> exact 0.0 offset
-        // (GTA VI's native foot IK handles [0.90..=1.00] cleanly without shifting hair/cloth Z!).
         assert_eq!(foot_ground_local_dz(1.00), 0.0);
-        assert_eq!(foot_ground_local_dz(0.96), 0.0);
-        assert_eq!(foot_ground_local_dz(0.90), 0.0);
-        // Extreme < 0.90x ped shifts gently down relative to the 0.90x native IK reach.
-        let dz60 = foot_ground_local_dz(0.60);
-        let world_z_60 = 0.60 * (Z_SOLE_LOCAL + dz60);
-        assert!((world_z_60 - 0.90 * Z_SOLE_LOCAL).abs() < 1e-4, "0.60x world foot z={world_z_60}");
-        let dz70 = foot_ground_local_dz(0.70);
-        let world_z_70 = 0.70 * (Z_SOLE_LOCAL + dz70);
-        assert!((world_z_70 - 0.90 * Z_SOLE_LOCAL).abs() < 1e-4, "0.70x world foot z={world_z_70}");
-        // 1.50x giant ped shifts up so feet don't sink into the floor!
-        let dz150 = foot_ground_local_dz(1.50);
-        let world_z_150 = 1.50 * (Z_SOLE_LOCAL + dz150);
-        assert!((world_z_150 - Z_SOLE_LOCAL).abs() < 1e-4, "1.50x world foot z={world_z_150}");
+        // Every scale puts the sole exactly where the natural-size sole is (no reliance on IK).
+        for &m in &[0.50f32, 0.60, 0.70, 0.75, 0.80, 0.90, 0.96, 1.05, 1.25, 1.50] {
+            let dz = foot_ground_local_dz(m);
+            let world = m * (Z_SOLE_LOCAL + dz);
+            assert!((world - Z_SOLE_LOCAL).abs() < 1e-4, "{m}x sole at {world}");
+            assert!(frame_shift_in_range(dz), "{m}x shift {dz} must fit the frame");
+        }
+        // 0.75x lowers the root by about 31 cm in local space (about 9 cm more than before).
+        let dz75 = foot_ground_local_dz(0.75);
+        assert!((dz75 - (-0.3083)).abs() < 1e-3, "{dz75}");
+        // Shorter is lower, taller is higher.
+        assert!(foot_ground_local_dz(0.50) < foot_ground_local_dz(0.75));
+        assert!(foot_ground_local_dz(1.25) > 0.0);
     }
 
     #[test]
@@ -5961,7 +5984,7 @@ mod tests {
             ActiveContact::None
         );
 
-        // 2. Pelvis <-> Pelvis pose (pelvises 0.25 m apart): lifts 0.60x Lucia cleanly to meet 1.00x partner!
+        // 2. Pelvis <-> Pelvis pose (pelvises 0.25 m apart): lifts 0.60x Lucia (grounded at her natural sole height) to meet 1.00x partner!
         //    Even if a hand rests closer (0.18 m) on partner's hip/waist, Pelvis <-> Pelvis MUST win!
         let a_pel = base_rig([0.0, 0.0, 10.0], 0.60, [0.0, 0.0, 0.65], [0.0, 0.18, 0.0]);
         let b_pel = base_rig([0.0, 0.25, 10.0], 1.00, [0.0, 0.0, 0.65], [0.25, 0.10, 0.0]);
@@ -5971,7 +5994,7 @@ mod tests {
         let van_pel = a_pel.vanilla_world(a_pel.pelvis_local);
         let scl_pel = a_pel.scaled_world(a_pel.pelvis_local);
         assert!(((scl_pel[2] + d_pel[2]) - van_pel[2]).abs() < 1e-4);
-        assert!(d_pel[2] > 0.25 && d_pel[2] < 0.35, "expected ~+0.278 m lift, got {:?}", d_pel);
+        assert!(d_pel[2] > 0.30 && d_pel[2] < 0.42, "expected ~+0.37 m lift, got {:?}", d_pel);
 
         // 3. Oral pose (Lucia kneeling so her Head is at partner's Pelvis height while her Pelvis is lower/back):
         let a_oral = base_rig([0.0, -0.45, 9.65], 0.60, [0.0, 0.35, 0.35], [0.25, 0.20, 0.0]);
@@ -6178,7 +6201,7 @@ mod tests {
         let hair_out = 0x3000_0000usize;
         let cloth_out = 0x4000_0000usize;
         let dz = foot_ground_local_dz(0.75);
-        assert!(dz < -0.10 && dz > -0.30, "0.75x lowers the root, got {dz}");
+        assert!(dz < -0.10 && dz > -0.35, "0.75x lowers the root, got {dz}");
         assert!(frame_shift_in_range(dz));
         tr.note_pose_job(owner, map, work);
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.1.22-beta.77
+
+- **Fixed: short characters hovering a few centimetres above the ground** (reported by bobinson, right after confirming beta.74 fixed the hair and shirt). Below 0.90x the mod only lowered the character down to where her soles would be at 0.90x and counted on the game's foot placement to reach the floor for the rest. The game doesn't reach that far, so at 0.75x she stood about 9 cm too high (this was already so before beta.74, the shirt and hair problems just hid it). Now every height lowers or lifts the character by exactly the amount that keeps her soles where they are at her natural size, the same rule tall characters already used. Her feet touch the ground at every height, and the game's foot placement only does its usual work on slopes and stairs.
+- Height scale > Dump Cloth & Hair State also logs the ankle and toe heights, so a hovering or sinking report can be measured.
+
 ## v0.1.22-beta.76
 
 - **Fixed: the game stopping on its skeleton bone limit with CharEdit's helper rig on a full outfit** (reported by bobinson, with his CharEdit logs; replaces the first version of this guard in beta.75). A character's skeleton is built from parts: the body's own skeleton plus the parts that clothes and rigs bring. The game stops itself when those parts add up to 1141 bones or more. It leaves out a duplicate part only when two parts have the same id or the same root bone, and CharEdit's 232-bone helper rig sits on three pieces with different ids, so it could be counted three times (868 + 3 x 232 = 1564 bones). Appearance Menu now checks every skeleton build just before the game makes it:
