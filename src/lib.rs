@@ -686,7 +686,6 @@ fn clothes_page(id: u32, group: Group) -> bool {
             | ALIGN_EDIT
             | FACE_SCULPT
             | FACE_SCULPT_CAT
-            | HEIGHT_DEBUG
     ) || ((TREE..TREE_END).contains(&id)
         && matches!(
             group,
@@ -1317,7 +1316,6 @@ const JIGGLE_EDIT: u32 = 31;
 const ALIGN_EDIT: u32 = 32;
 const FACE_SCULPT: u32 = 33;
 const FACE_SCULPT_CAT: u32 = 35;
-const HEIGHT_DEBUG: u32 = 36;
 const TREE_END: u32 = 120;
 
 /// What a row of the menu tree does.
@@ -7370,16 +7368,6 @@ impl Wardrobe {
             "Body Height Scale for {who}: {val_text} (range 0.50x to 2.00x). Left/Right or drag bar to scrub; Shift/LT fine, Ctrl/RT fast, R-Click/X reset."
         );
         let yield_lbl = if self.sliders.yield_scale_in_intimacy { "ON" } else { "OFF" };
-        let hair_mode_lbl = if self.sliders.hair_rigid_lbs {
-            "Rigid LBS"
-        } else {
-            "Live Physics"
-        };
-        let cloth_mode_lbl = if self.sliders.cloth_rigid_lbs {
-            "Rigid LBS"
-        } else {
-            "Live Physics"
-        };
         let mut rows = alloc::vec![
             Row::action("Body Height Scale")
                 .detail(format!("< {val_text} >"))
@@ -7387,12 +7375,6 @@ impl Wardrobe {
             Row::action("Reset scale during intimacy")
                 .detail(yield_lbl)
                 .description("ON: temporarily yields Height & Head Scale to 1.00x during bbc-mods / Hot-CofVIe intimacy scenes so attached props stay aligned. OFF: keeps your custom Body & Head Scale during intimacy."),
-            Row::action("Scaled Hair Mode")
-                .detail(hair_mode_lbl)
-                .description("Live Physics (default): keeps GPU strand hair physics ON while scaling hair collision capsules at < 1.0x & > 1.0x. Rigid LBS: pins hair rigidly to the scaled skeleton."),
-            Row::action("Scaled Cloth Mode")
-                .detail(cloth_mode_lbl)
-                .description("Live Physics (default): keeps shirt & dress cloth simulation LIVE while scaling SecMo cloth colliders to match custom height. Rigid LBS: compat fallback that blends cloth smoothly to GPU-skinned LBS."),
             Row::action("Restore Height to Vanilla (1.00x)")
                 .detail(if height::is_vanilla(cur) { String::from("Active") } else { val_text })
                 .description(format!(
@@ -7407,8 +7389,11 @@ impl Wardrobe {
             rows.push(r);
         }
         rows.push(
-            Row::action("Physics Diagnostics >")
-                .description("1-click cloth & hair state dump + live A/B physics toggles (zero reload)."),
+            Row::action("Dump Cloth & Hair State")
+                .detail("Log")
+                .description(format!(
+                    "Writes {who}'s cloth simulation, hair collider and scale matrix state to viper_appearance_menu.log (for bug reports)."
+                )),
         );
         page(HEIGHT_EDIT, &format!("Height scale: {who}"), rows)
     }
@@ -7416,7 +7401,7 @@ impl Wardrobe {
     fn height_edit_event(&mut self, g: &Game<'_>, menu: &mut Menu, row: usize) {
         let slot = self.slider_slot(g);
         let who = if slot == 0 { "Jason" } else { "Lucia" };
-        let diag_row = 5 + height::CLASSIC_PRESETS.len();
+        let diag_row = 3 + height::CLASSIC_PRESETS.len();
         match row {
             0 => {
                 // Pressing Enter/A directly on the slider row steps +0.05x (wraps at 2.00x -> 0.50x)
@@ -7451,44 +7436,16 @@ impl Wardrobe {
                 );
             }
             2 => {
-                let next_rigid = !self.sliders.hair_rigid_lbs;
-                self.sliders.hair_rigid_lbs = next_rigid;
-                self.sliders.sync_atomics();
-                self.write_sliders(g);
-                say(
-                    g,
-                    if next_rigid {
-                        "Scaled Hair Mode: Rigid LBS (pins strand hair to scaled skeleton)"
-                    } else {
-                        "Scaled Hair Mode: Live Physics (GPU strand physics ON + scaled capsules)"
-                    },
-                );
-            }
-            3 => {
-                let next_rigid = !self.sliders.cloth_rigid_lbs;
-                self.sliders.cloth_rigid_lbs = next_rigid;
-                self.sliders.sync_atomics();
-                self.write_sliders(g);
-                say(
-                    g,
-                    if next_rigid {
-                        "Scaled Cloth Mode: Rigid LBS (blends shirts/dresses to GPU-skinned LBS)"
-                    } else {
-                        "Scaled Cloth Mode: Live Physics (live cloth sim ON + scaled SecMo colliders)"
-                    },
-                );
-            }
-            4 => {
                 self.set_height_value(g, slot, height::VANILLA_SCALE, false);
                 say(g, &format!("Restored {who}'s height to Vanilla (1.00x)"));
             }
-            r if r >= 5 && r - 5 < height::CLASSIC_PRESETS.len() => {
-                let next = height::CLASSIC_PRESETS[r - 5].0;
+            r if r >= 3 && r - 3 < height::CLASSIC_PRESETS.len() => {
+                let next = height::CLASSIC_PRESETS[r - 3].0;
                 self.set_height_value(g, slot, next, false);
                 say(g, &format!("{who} height: {:.2}x", next));
             }
             r if r == diag_row => {
-                menu.push(self.height_debug_page(g));
+                self.dump_physics_state(g, slot);
                 return;
             }
             _ => return,
@@ -7499,114 +7456,25 @@ impl Wardrobe {
         }
     }
 
-    fn height_debug_page(&self, g: &Game<'_>) -> Page {
-        let slot = self.slider_slot(g);
+    fn dump_physics_state(&self, g: &Game<'_>, slot: usize) {
         let who = if slot == 0 { "Jason" } else { "Lucia" };
-        let xpbd_lbl = if height::debug_cloth_xpbd_on() { "ON" } else { "OFF" };
-        let hair_col_lbl = if height::debug_hair_colliders_on() {
-            "ON"
-        } else {
-            "OFF (No Collide)"
-        };
-        let hh_lbl = hair_hit::debug_mode_label(hair_hit::debug_mode());
-        let colset_z_lbl = if height::debug_col_set_zshift_on() { "ON" } else { "OFF" };
-        let rows = alloc::vec![
-            Row::action("Dump Cloth & Hair State")
-                .detail("Log")
-                .description(format!(
-                    "Writes live {who} phClothSim, ColSet, hair_hit, smhGroomInstance, and GroomDispatch state to viper_appearance_menu.log."
-                )),
-            Row::action("Debug: Cloth XPBD Scaling")
-                .detail(xpbd_lbl)
-                .description("Live A/B toggle for phClothSim::Step canonical 1/s XPBD scaling. Toggle ON vs OFF while watching the shirt at < 1.0x or > 1.0x."),
-            Row::action("Debug: Hair Body Colliders")
-                .detail(hair_col_lbl)
-                .description("Live A/B toggle for GPU strand-hair body collision (GroomDispatch flag38 + groom+0xAB). If hair puff vanishes when OFF, body colliders are causing it."),
-            Row::action("Debug: Hair Hit Mode")
-                .detail(hh_lbl)
-                .description("Cycles hair_hit BoundScaleLoop override: Auto (r8) vs Force Scale vs Off."),
-            Row::action("Debug: ColSet Z-Shift")
-                .detail(colset_z_lbl)
-                .description("Live A/B toggle for ColSet::Update composite collider Z-shift."),
-        ];
-        page(HEIGHT_DEBUG, &format!("Physics Diagnostics: {who}"), rows)
-    }
-
-    fn height_debug_event(&mut self, g: &Game<'_>, menu: &mut Menu, row: usize) {
-        let slot = self.slider_slot(g);
-        let who = if slot == 0 { "Jason" } else { "Lucia" };
-        match row {
-            0 => {
-                let ped_addr = self
-                    .subject(g)
+        let ped_addr = self
+            .subject(g)
+            .ok()
+            .filter(|p| p.is_alive())
+            .map(|p| p.entity().address())
+            .or_else(|| {
+                g.player()
                     .ok()
                     .filter(|p| p.is_alive())
                     .map(|p| p.entity().address())
-                    .or_else(|| {
-                        g.player()
-                            .ok()
-                            .filter(|p| p.is_alive())
-                            .map(|p| p.entity().address())
-                    })
-                    .unwrap_or(0);
-                height::dump_physics_diagnostics(slot, ped_addr);
-                say(
-                    g,
-                    &format!("Dumped {who} cloth & hair physics state to viper_appearance_menu.log"),
-                );
-            }
-            1 => {
-                let next = !height::debug_cloth_xpbd_on();
-                height::set_debug_cloth_xpbd_on(next);
-                say(
-                    g,
-                    if next {
-                        "Debug: Cloth XPBD Scaling -> ON"
-                    } else {
-                        "Debug: Cloth XPBD Scaling -> OFF"
-                    },
-                );
-            }
-            2 => {
-                let next = !height::debug_hair_colliders_on();
-                height::set_debug_hair_colliders_on(next);
-                say(
-                    g,
-                    if next {
-                        "Debug: Hair Body Colliders -> ON"
-                    } else {
-                        "Debug: Hair Body Colliders -> OFF (No Collide)"
-                    },
-                );
-            }
-            3 => {
-                let next = (hair_hit::debug_mode() + 1) % 3;
-                hair_hit::set_debug_mode(next);
-                say(
-                    g,
-                    &format!("Debug: Hair Hit Mode -> {}", hair_hit::debug_mode_label(next)),
-                );
-            }
-            4 => {
-                let next = !height::debug_col_set_zshift_on();
-                height::set_debug_col_set_zshift_on(next);
-                say(
-                    g,
-                    if next {
-                        "Debug: ColSet Z-Shift -> ON"
-                    } else {
-                        "Debug: ColSet Z-Shift -> OFF"
-                    },
-                );
-            }
-            _ => return,
-        }
-        let updated = self.height_debug_page(g);
-        if let Some(p) = menu.page_mut() {
-            if p.id == HEIGHT_DEBUG {
-                p.set_rows(updated.rows);
-            }
-        }
+            })
+            .unwrap_or(0);
+        height::dump_physics_diagnostics(slot, ped_addr);
+        say(
+            g,
+            &format!("Dumped {who} cloth & hair physics state to viper_appearance_menu.log"),
+        );
     }
 
     fn set_height_value(&mut self, g: &Game<'_>, slot: usize, next: f32, debounced: bool) {
@@ -9947,7 +9815,6 @@ impl MenuHandler for Wardrobe {
                 let _ = self.step_studio_slider(g, menu, SLIDER_CAT, row, 1.0, false);
             }
             Event::Selected { page: HEIGHT_EDIT, row } => self.height_edit_event(g, menu, row),
-            Event::Selected { page: HEIGHT_DEBUG, row } => self.height_debug_event(g, menu, row),
             Event::Selected { page: HEAD_SCALE_EDIT, row } => self.head_scale_edit_event(g, menu, row),
             Event::Selected { page: JIGGLE_EDIT, row } => self.jiggle_edit_event(g, menu, row),
             Event::Selected { page: ALIGN_EDIT, row } => self.align_edit_event(g, menu, row),
@@ -11301,36 +11168,4 @@ FC5DB08D||clothes
         ));
     }
 
-    #[test]
-    fn height_debug_page_routing_and_toggles() {
-        assert!(clothes_page(HEIGHT_DEBUG, Group::All));
-        assert!(!studio_slider_page(HEIGHT_DEBUG));
-
-        assert!(height::debug_cloth_xpbd_on());
-        height::set_debug_cloth_xpbd_on(false);
-        assert!(!height::debug_cloth_xpbd_on());
-        height::set_debug_cloth_xpbd_on(true);
-        assert!(height::debug_cloth_xpbd_on());
-
-        assert!(height::debug_hair_colliders_on());
-        height::set_debug_hair_colliders_on(false);
-        assert!(!height::debug_hair_colliders_on());
-        height::set_debug_hair_colliders_on(true);
-        assert!(height::debug_hair_colliders_on());
-
-        assert!(height::debug_col_set_zshift_on());
-        height::set_debug_col_set_zshift_on(false);
-        assert!(!height::debug_col_set_zshift_on());
-        height::set_debug_col_set_zshift_on(true);
-        assert!(height::debug_col_set_zshift_on());
-
-        assert_eq!(hair_hit::debug_mode(), 0);
-        assert_eq!(hair_hit::debug_mode_label(0), "Auto (r8)");
-        assert_eq!(hair_hit::debug_mode_label(1), "Force Scale");
-        assert_eq!(hair_hit::debug_mode_label(2), "Off");
-        hair_hit::set_debug_mode(2);
-        assert_eq!(hair_hit::debug_mode(), 2);
-        hair_hit::set_debug_mode(99);
-        assert_eq!(hair_hit::debug_mode(), 0);
-    }
 }

@@ -2588,8 +2588,6 @@ pub struct SliderStore {
     pub yield_scale_in_intimacy: bool,
     pub auto_align_intimacy: bool,
     pub auto_reset_align_on_exit: bool,
-    pub hair_rigid_lbs: bool,
-    pub cloth_rigid_lbs: bool,
     pub align_contact_mode: crate::height::AlignContactMode,
     /// Manual alignment step in millimetres (one of `height::ALIGN_STEPS_MM`).
     pub align_step_mm: i32,
@@ -2625,8 +2623,6 @@ impl Default for SliderStore {
             yield_scale_in_intimacy: true,
             auto_align_intimacy: true,
             auto_reset_align_on_exit: true,
-            hair_rigid_lbs: false,
-            cloth_rigid_lbs: false,
             align_contact_mode: crate::height::AlignContactMode::Auto,
             align_step_mm: crate::height::DEFAULT_ALIGN_STEP_MM,
             toml_cbbe: None,
@@ -2686,8 +2682,6 @@ impl SliderStore {
             yield_scale_in_intimacy: toml_yield_scale_in_intimacy.unwrap_or(true),
             auto_align_intimacy: toml_auto_align_intimacy.unwrap_or(true),
             auto_reset_align_on_exit: toml_auto_reset_align.unwrap_or(true),
-            hair_rigid_lbs: false,
-            cloth_rigid_lbs: false,
             align_contact_mode: toml_align_contact_mode.unwrap_or(crate::height::AlignContactMode::Auto),
             align_step_mm: crate::height::DEFAULT_ALIGN_STEP_MM,
             toml_cbbe,
@@ -2911,16 +2905,6 @@ impl SliderStore {
                         });
                     }
                     "auto_reset_align_on_exit" => stored_auto_reset_align = parse_bool(v),
-                    "hair_rigid_lbs" => {
-                        if let Some(b) = parse_bool(v) {
-                            self.hair_rigid_lbs = b;
-                        }
-                    }
-                    "cloth_rigid_lbs" => {
-                        if let Some(b) = parse_bool(v) {
-                            self.cloth_rigid_lbs = b;
-                        }
-                    }
                     "toml_auto_reset_align" => {
                         seen_toml_auto_reset_align = Some(if v.eq_ignore_ascii_case("none") {
                             None
@@ -3260,8 +3244,6 @@ impl SliderStore {
             }
         ));
         out.push_str(&format!("auto_reset_align_on_exit={}\n", self.auto_reset_align_on_exit));
-        out.push_str(&format!("hair_rigid_lbs={}\n", self.hair_rigid_lbs));
-        out.push_str(&format!("cloth_rigid_lbs={}\n", self.cloth_rigid_lbs));
         out.push_str(&format!(
             "toml_auto_reset_align={}\n",
             match self.toml_auto_reset_align {
@@ -3342,8 +3324,6 @@ impl SliderStore {
         SLIDERS_UNCAPPED.store(self.uncapped, Ordering::Release);
         crate::height::set_yield_in_intimacy(self.yield_scale_in_intimacy);
         crate::height::set_auto_align_config(self.auto_align_intimacy, self.align_contact_mode);
-        crate::height::set_hair_rigid_lbs(self.hair_rigid_lbs);
-        crate::height::set_cloth_rigid_lbs(self.cloth_rigid_lbs);
         for slot in 0..2 {
             let lead = &self.leads[slot];
             crate::face_sculpt::publish_slot(slot, &lead.face);

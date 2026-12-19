@@ -136,31 +136,6 @@ pub fn is_head_capsule(rp: f32, rn: f32, length: f32) -> bool {
         || (rp == 0.095 && rn == 0.0775 && length == 0.080)
 }
 
-/// Live A/B debug override for `hair_hit` (`0x04EE_4640` / `0x04EE_49C0`):
-/// - `0`: Auto (default) — residual `target / max(r8.x, r8.z)` so RAGE9's `r8` is never double-scaled.
-/// - `1`: Force Scale — scales `src_bound` directly by `target` regardless of `r8`.
-/// - `2`: Off — pure pass-through (raw RAGE9 `BoundScaleLoop` untouched).
-static DEBUG_MODE: AtomicU32 = AtomicU32::new(0);
-
-#[inline]
-pub fn debug_mode() -> u32 {
-    DEBUG_MODE.load(Ordering::Acquire)
-}
-
-#[inline]
-pub fn set_debug_mode(mode: u32) {
-    DEBUG_MODE.store(mode % 3, Ordering::Release);
-}
-
-#[inline]
-pub fn debug_mode_label(mode: u32) -> &'static str {
-    match mode % 3 {
-        1 => "Force Scale",
-        2 => "Off",
-        _ => "Auto (r8)",
-    }
-}
-
 /// Computes the exact residual multiplier to apply to `src_bound` given GTA VI's incoming
 /// `r8` (`scale_vec = [sx, sy, sz]`) passed to `0x04EE_4640` / `0x04EE_49C0`.
 ///
@@ -455,12 +430,7 @@ mod runtime {
         if !crate::safe_mem::try_read_bytes(cap, out) {
             return;
         }
-        let mode = DEBUG_MODE.load(Ordering::Relaxed);
-        if mode == 2 {
-            return;
-        }
-        let eff_r8 = if mode == 1 { [1.0, 1.0, 1.0] } else { r8_scale };
-        if !scale_bound_in_place_with_r8(out, kind, body_scale, head_scale, worn, eff_r8) {
+        if !scale_bound_in_place_with_r8(out, kind, body_scale, head_scale, worn, r8_scale) {
             return;
         }
         regs.rdx = out_ptr as u64;
@@ -646,10 +616,6 @@ mod runtime {
         TARGETS_ACTIVE.store(any, Ordering::Release);
     }
 
-    pub fn is_active() -> bool {
-        ENABLED.load(Ordering::Acquire)
-    }
-
     pub fn stats() -> (u64, u64, u64) {
         (
             CALLS.load(Ordering::Relaxed),
@@ -678,9 +644,6 @@ mod runtime {
 #[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
 mod runtime {
     pub fn install() {}
-    pub fn is_active() -> bool {
-        false
-    }
     pub fn stats() -> (u64, u64, u64) {
         (0, 0, 0)
     }
@@ -693,10 +656,6 @@ mod runtime {
 
 pub fn install() {
     runtime::install();
-}
-
-pub fn is_active() -> bool {
-    runtime::is_active()
 }
 
 pub fn stats() -> (u64, u64, u64) {

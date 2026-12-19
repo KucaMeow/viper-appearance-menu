@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.1.22-beta.73
+
+- **Fixed: shirts riding up at reduced height; hair collisions are left to the game** (reported by bobinson, with his physics dump, screenshots and A/B tests). The game already scales a ped's cloth and hair with the ped's own size: cloth simulates in the character's unscaled body space and is drawn through the scaled body, and the hair colliders take their size from the same scale. Since beta.65 the mod shrank the cloth simulation a second time on top of that, so a t-shirt ended up a quarter too small for a 0.75x body and pulled up over the belly. Height now goes only through the character's own scale, the way the game sizes every ped, and cloth and hair keep their live physics. Please check whether long hair still puffs out at 0.75x:
+  - The extra cloth shrinking is gone, and so are the hair-collision overrides and the second resizing of the hair colliders' centres. Hair colliders keep the game's own size; the mod only lowers them together with the body when it lowers short characters onto the ground.
+  - Removed the Scaled Hair Mode and Scaled Cloth Mode settings (Live Physics / Rigid LBS) and the Physics Diagnostics test switches. With the double scaling gone there is nothing left for them to switch.
+  - Height scale > Dump Cloth & Hair State stays and now also logs which body matrices carry the scale.
+
 ## v0.1.22-beta.72
 
 - **Finer manual alignment** (requested by bobinson). One step now moves 5 mm instead of 2 cm, and you can pick the step: Scene alignment > Manual step size cycles 1 mm, 5 mm, 1 cm and 2 cm (saved). The step applies to the menu rows and to the align_* hotkeys. On the slider rows, holding Shift or LT still gives a fifth of a step, down to 1 mm. The new align_step hotkey cycles the step size without opening the menu.
