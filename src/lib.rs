@@ -439,7 +439,7 @@ impl SharedMenu {
                 return Ok(());
             }
         }
-        let before = menu.page().map(|p| p.title.clone()).unwrap_or_default();
+        let before: Here = menu.page().map(|p| (p.id, p.title.clone())).unwrap_or((u32::MAX, String::new()));
         let chose = match &event {
             Event::Selected { page, row } => Some((*page, *row)),
             _ => None,
@@ -759,9 +759,11 @@ fn page_view_with_top(p: &Page) -> (usize, screen::View) {
     } else {
         "Enter/A Select | B Back | F1 / L3+R3 Close"
     };
+    // An empty search field still says it is there.
+    let sub = if p.search.as_deref() == Some("") { "Type to search" } else { "" };
     studio_ui::build_view(
         &p.title,
-        "",
+        sub,
         p.search.as_deref().unwrap_or(""),
         &p.rows,
         &[],
@@ -1191,6 +1193,10 @@ struct Wardrobe {
     last_nav: Vec<NavStep>,
     last_nav_title: String,
     last_sel: usize,
+    /// What `body_sliders.txt` holds on disk now (skips identical writes).
+    sliders_save: SaveGate,
+    /// The NPC sections page's own rows, put back when its search is cleared.
+    npc_section_rows: Vec<Row>,
     /// The main page's title (the path is relative to it).
     main_title: String,
     /// Edge-detection state for `X` / `Del` / `R` reset-to-vanilla hotkey on slider rows.
@@ -1370,32 +1376,79 @@ const FACE_SCULPT: u32 = 33;
 const FACE_SCULPT_CAT: u32 = 35;
 const TREE_END: u32 = 120;
 
-/// One step down the menu: on page `page`, row `row` was chosen and opened a page titled `title`.
+/// One step down the menu: on page `page`, row `row` was chosen and opened page `to` titled `title`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct NavStep {
     page: u32,
     row: usize,
+    to: u32,
     title: String,
 }
 
-/// Updates the open path after an event: a choice that opened a new page adds a step, going back
-/// (Back, or a handler stepping back after wearing something) removes steps. Returns the path.
-fn track_nav(nav: &mut Vec<NavStep>, main_title: &str, chose: Option<(u32, usize)>, before: &str, after: &str) {
+/// Where the menu is: page id and title.
+type Here = (u32, String);
+
+/// Updates the open path after an event, from where the menu was (`before`) and is (`after`):
+/// - on the main page: the path is empty;
+/// - back on a page already on the path: cut the path there;
+/// - a choice (`chose`) that opened another page: one step deeper.
+/// Returns `true` when the path went one step deeper (the only time "last page" changes).
+fn track_nav(nav: &mut Vec<NavStep>, chose: Option<(u32, usize)>, before: &Here, after: &Here) -> bool {
     if before == after {
-        return;
+        return false;
     }
-    // Went back to a page already on the path (or to the main page)?
-    if after == main_title {
+    if after.0 == MAIN {
         nav.clear();
-        return;
+        return false;
     }
-    if let Some(k) = nav.iter().rposition(|s| s.title == after) {
+    if let Some(k) = nav.iter().rposition(|s| s.to == after.0 && s.title == after.1) {
         nav.truncate(k + 1);
-        return;
+        return false;
     }
-    if let Some((page, row)) = chose {
-        nav.push(NavStep { page, row, title: String::from(after) });
+    match chose {
+        Some((page, row)) if page == before.0 => {
+            nav.push(NavStep { page, row, to: after.0, title: after.1.clone() });
+            true
+        }
+        _ => false,
     }
+}
+
+/// The favorites key of a model: a main character's base model while that character wears any
+/// model (`lead_slot` from `active_lead_slot`), otherwise the model itself.
+fn fav_key_for(model: Model, lead_slot: Option<usize>) -> u64 {
+    match lead_slot {
+        Some(0) => LEAD_MAN.hash(),
+        Some(1) => LEAD_WOMAN.hash(),
+        _ => model.hash(),
+    }
+}
+
+/// Remembers what a file holds on disk so an unchanged file is never written again.
+#[derive(Default)]
+struct SaveGate {
+    last: Option<u64>,
+}
+
+impl SaveGate {
+    /// `true` (and remembers it) when `text` differs from what was written last.
+    fn should_write(&mut self, text: &str) -> bool {
+        // FNV-1a: enough to tell "same text" apart cheaply.
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for b in text.bytes() {
+            h = (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01B3);
+        }
+        if self.last == Some(h) {
+            return false;
+        }
+        self.last = Some(h);
+        true
+    }
+}
+
+/// Whether the current page shows search results (its search text is not empty).
+fn page_searching(menu: &Menu) -> bool {
+    menu.page().and_then(|p| p.search.as_deref()).is_some_and(|t| !t.trim().is_empty())
 }
 
 /// The last row of every page drawn on the screen: closes the whole menu.
@@ -2555,9 +2608,9 @@ impl Wardrobe {
                 let p = self.favorites_page(g);
                 menu.push(p);
             }
-            Go::Npc => menu.push(self.branch_page(NPC, "NPC")),
-            Go::Clothes => menu.push(self.branch_page(CLOTHES, "Clothes")),
-            Go::Body => menu.push(self.branch_page(BODY_MENU, "Body editor")),
+            Go::Npc => menu.push(self.branch_page(NPC, "NPC").with_search()),
+            Go::Clothes => menu.push(self.branch_page(CLOTHES, "Clothes").with_search()),
+            Go::Body => menu.push(self.branch_page(BODY_MENU, "Body editor").with_search()),
             Go::Settings => menu.push(self.branch_page(SETTINGS, "Settings")),
             Go::Test => self.test_pieces(g)?,
             // Handled by `SharedMenu::event` (it replays the recorded path).
@@ -2653,8 +2706,9 @@ impl Wardrobe {
                 let random = Row::action("Random").description("Become a random one from all the sections below.");
                 let rows = core::iter::once(random)
                     .chain(count.iter().map(|(k, n)| Row::submenu(*k).detail(format!("{n}")).description(about::npcs(k))))
-                    .collect();
-                menu.push(page(NPC_SECTIONS, "NPC", rows));
+                    .collect::<Vec<Row>>();
+                self.npc_section_rows = rows.clone();
+                menu.push(page(NPC_SECTIONS, "NPC", rows).with_search());
             }
             Go::Me if self.offline_slot.is_some() => {
                 if let Some(slot) = self.offline_slot {
@@ -3099,6 +3153,54 @@ impl Wardrobe {
                 }
             }
             None => {}
+        }
+    }
+
+    /// What typing on an area page shows: every piece (Clothes: clothes and accessories; Body
+    /// editor: body parts) or every NPC (NPC: all; an NPC section page: that group) whose name,
+    /// color or ID contains the words; the page's own rows again when the text is cleared.
+    fn area_search_rows(&mut self, g: &Game<'_>, page_id: u32, text: &str) -> Vec<Row> {
+        if text.trim().is_empty() {
+            return match page_id {
+                CLOTHES => self.branch_page(CLOTHES, "Clothes").rows,
+                BODY_MENU => self.branch_page(BODY_MENU, "Body editor").rows,
+                NPC => self.branch_page(NPC, "NPC").rows,
+                _ => self.npc_section_rows.clone(),
+            };
+        }
+        let rows = match page_id {
+            CLOTHES | BODY_MENU => {
+                self.kind = None;
+                self.exact = false;
+                self.group = if page_id == CLOTHES { Group::All } else { Group::Body };
+                self.list_rows(g, text)
+            }
+            _ => {
+                self.list_npcs(g);
+                let group = (page_id == NPC_SECTIONS).then_some(self.npc_group);
+                self.npcs_shown = (0..self.npcs.len())
+                    .filter(|&i| {
+                        let n = &self.npcs[i];
+                        group.is_none_or(|gr| n.2 == gr) && matches(&n.1.to_lowercase(), text)
+                    })
+                    .collect();
+                if self.npcs_shown.is_empty() {
+                    Vec::new()
+                } else {
+                    core::iter::once(Row::action("Random").description("Become a random one of the results."))
+                        .chain(self.npcs_shown.iter().map(|&i| {
+                            let (m, label, ..) = &self.npcs[i];
+                            let (label, name) = label.split_once('|').unwrap_or((label.as_str(), ""));
+                            Row::action(label).description(format!("Become this character. Game name: {}  ID {:016X}", if name.is_empty() { "unknown" } else { name }, m.hash()))
+                        }))
+                        .collect()
+                }
+            }
+        };
+        if rows.is_empty() {
+            alloc::vec![Row::action("No match").description("Nothing here has that in its name, color or ID. Erase letters to see more.")]
+        } else {
+            rows
         }
     }
 
@@ -4691,13 +4793,12 @@ impl Wardrobe {
 
     /// Records where the menu is after an event (see `track_nav`): the path, the last path used and
     /// its highlighted row.
-    fn note_nav(&mut self, menu: &mut Menu, chose: Option<(u32, usize)>, before: &str) {
-        let after = menu.page().map(|p| p.title.clone()).unwrap_or_default();
+    fn note_nav(&mut self, menu: &mut Menu, chose: Option<(u32, usize)>, before: &Here) {
+        let after: Here = menu.page().map(|p| (p.id, p.title.clone())).unwrap_or((u32::MAX, String::new()));
         let mut nav = core::mem::take(&mut self.nav);
-        track_nav(&mut nav, &self.main_title, chose, before, &after);
-        if !nav.is_empty() && nav != self.last_nav {
+        if track_nav(&mut nav, chose, before, &after) {
             self.last_nav = nav.clone();
-            self.last_nav_title = after;
+            self.last_nav_title = after.1.clone();
         }
         self.nav = nav;
         if !self.nav.is_empty() && self.nav == self.last_nav {
@@ -4723,13 +4824,12 @@ impl Wardrobe {
             if let Some(p) = menu.page_mut() {
                 p.select(step.row);
             }
-            let before = menu.page().map(|p| p.title.clone()).unwrap_or_default();
             let _ = self.event(g, menu, Event::Selected { page: step.page, row: step.row });
-            let after = menu.page().map(|p| p.title.clone()).unwrap_or_default();
-            if after == before || self.shop.is_some() {
+            let after: Here = menu.page().map(|p| (p.id, p.title.clone())).unwrap_or((u32::MAX, String::new()));
+            if after.0 != step.to || self.shop.is_some() {
                 break;
             }
-            done.push(NavStep { title: after, ..step });
+            done.push(NavStep { title: after.1, ..step });
         }
         if !done.is_empty() && done.len() == self.last_nav.len() {
             if let Some(p) = menu.page_mut() {
@@ -5689,7 +5789,7 @@ impl Wardrobe {
                 }
             }
         }
-        self.fav_model = self.target_model(g).hash();
+        self.fav_model = self.fav_key(g);
         self.rest_camera(g);
     }
 
@@ -5894,6 +5994,12 @@ impl Wardrobe {
         self.target_model(g).hash()
     }
 
+    /// Whose favorites are shown: Jason's and Lucia's stay theirs while they wear another model
+    /// (NPC > "become this character" redirects the model, which used to show an empty list).
+    fn fav_key(&self, g: &Game<'_>) -> u64 {
+        fav_key_for(self.target_model(g), self.active_lead_slot(self.target_model(g)))
+    }
+
     fn fav_style_idx(&self, p: &Piece) -> usize {
         self.favorites
             .variant(self.fav_model, p.hash)
@@ -5902,7 +6008,7 @@ impl Wardrobe {
     }
 
     fn toggle_favorite(&mut self, g: &Game<'_>, hash: u32, variant: u32) -> Option<favorites::ToggleResult> {
-        let model = if self.fav_model != 0 { self.fav_model } else { self.subject_model(g) };
+        let model = if self.fav_model != 0 { self.fav_model } else { self.fav_key(g) };
         if model == 0 || hash == 0 {
             return None;
         }
@@ -5964,7 +6070,7 @@ impl Wardrobe {
 
     fn favorites_page(&mut self, g: &Game<'_>) -> Page {
         self.read_favorites(g);
-        self.fav_model = self.subject_model(g);
+        self.fav_model = self.fav_key(g);
         self.fav_clear_asked = false;
         let mut by_top: BTreeMap<(bool, &'static str), (usize, bool)> = BTreeMap::new();
         let mut total = 0usize;
@@ -6238,7 +6344,12 @@ impl Wardrobe {
 
     fn write_sliders(&mut self, g: &Game<'_>) {
         self.sliders_dirty_since = None;
-        let _ = g.write_mod_file(sliders::FILE, self.sliders.format_text().as_bytes());
+        let text = self.sliders.format_text();
+        // Never write the same file again (a save request on every frame costs nothing).
+        if !self.sliders_save.should_write(&text) {
+            return;
+        }
+        let _ = g.write_mod_file(sliders::FILE, text.as_bytes());
     }
 
     /// Marks `body_sliders.txt` dirty for a 500 ms debounced disk flush so continuous mouse/stick
@@ -8744,7 +8855,7 @@ impl Wardrobe {
                     menu.close();
                     return;
                 }
-                let before = menu.page().map(|p| p.title.clone()).unwrap_or_default();
+                let before: Here = menu.page().map(|p| (p.id, p.title.clone())).unwrap_or((u32::MAX, String::new()));
                 let _ = self.event(g, menu, Event::Selected { page: page_id, row: row_idx });
                 self.note_nav(menu, Some((page_id, row_idx)), &before);
                 if is_slider_pg {
@@ -10105,7 +10216,7 @@ impl MenuHandler for Wardrobe {
             self.apply_target(g);
         } else {
             self.offline_slot = None;
-            self.fav_model = self.subject_model(g);
+            self.fav_model = self.fav_key(g);
             // Keep active protagonist's last_seen fresh for later offline inspection.
             if let Ok(me) = self.subject(g) {
                 if let Some(slot) = me.model().ok().and_then(|m| self.active_lead_slot(m)) {
@@ -10122,6 +10233,24 @@ impl MenuHandler for Wardrobe {
 
     fn event(&mut self, g: &Game<'_>, menu: &mut Menu, event: Event) -> Result<()> {
         match event {
+            // Typing on Clothes, Body editor, NPC or an NPC section page: results instead of rows.
+            Event::Search { page: at @ (CLOTHES | BODY_MENU | NPC | NPC_SECTIONS), text } => {
+                let rows = self.area_search_rows(g, at, &text);
+                if let Some(p) = menu.page_mut() {
+                    p.set_rows(rows);
+                }
+            }
+            Event::Selected { page: at @ (CLOTHES | BODY_MENU | NPC | NPC_SECTIONS), row } if page_searching(menu) => {
+                if matches!(at, CLOTHES | BODY_MENU) {
+                    self.list_select(g, menu, row)?;
+                } else if row == 0 {
+                    let shown = self.npcs_shown.clone();
+                    self.become_random(g, shown)?;
+                } else if let Some(&i) = self.npcs_shown.get(row - 1) {
+                    let model = self.npcs[i].0;
+                    self.become_npc(g, model, None)?;
+                }
+            }
             Event::Selected { page, row } if branch(page).is_some() => {
                 if let Some(&(go, ..)) = branch(page).and_then(|b| b.get(row)) {
                     self.go(g, menu, go, false)?;
@@ -10386,20 +10515,79 @@ mod tests {
 
     #[test]
     fn nav_path_follows_choices_and_back_and_handler_pops() {
+        // bobinson's steps on beta.87: Settings and back, then NPC > People > Extra, all the way
+        // back to the main page, then "Return to last page": must be Extra, not Settings or People.
+        let main: Here = (MAIN, String::from("Lucia"));
+        let settings: Here = (SETTINGS, String::from("Settings"));
+        let npc: Here = (NPC, String::from("NPC"));
+        let people: Here = (NPC_SECTIONS, String::from("People"));
+        let extra: Here = (NPC_LIST, String::from("Extra"));
         let mut nav = Vec::new();
-        // Main -> Body editor -> Height scale.
-        track_nav(&mut nav, "APPEARANCE", Some((MAIN, 7)), "APPEARANCE", "Body editor");
-        track_nav(&mut nav, "APPEARANCE", Some((BODY_MENU, 3)), "Body editor", "Height scale: Lucia");
-        assert_eq!(nav.len(), 2);
-        assert_eq!(nav[1], NavStep { page: BODY_MENU, row: 3, title: String::from("Height scale: Lucia") });
-        // A change on the same page (title unchanged) adds nothing.
-        track_nav(&mut nav, "APPEARANCE", Some((HEIGHT_EDIT, 4)), "Height scale: Lucia", "Height scale: Lucia");
-        assert_eq!(nav.len(), 2);
-        // Back one page, then a handler stepping back to the main page.
-        track_nav(&mut nav, "APPEARANCE", None, "Height scale: Lucia", "Body editor");
-        assert_eq!(nav.len(), 1);
-        track_nav(&mut nav, "APPEARANCE", Some((BODY_MENU, 0)), "Body editor", "APPEARANCE");
+        let mut last = Vec::new();
+        let mut step = |nav: &mut Vec<NavStep>, last: &mut Vec<NavStep>, chose, b: &Here, a: &Here| {
+            if track_nav(nav, chose, b, a) {
+                *last = nav.clone();
+            }
+        };
+        step(&mut nav, &mut last, Some((MAIN, 11)), &main, &settings);
+        step(&mut nav, &mut last, None, &settings, &main);
         assert!(nav.is_empty());
+        step(&mut nav, &mut last, Some((MAIN, 5)), &main, &npc);
+        step(&mut nav, &mut last, Some((NPC, 1)), &npc, &people);
+        step(&mut nav, &mut last, Some((NPC_SECTIONS, 4)), &people, &extra);
+        // Back, Back, Back.
+        step(&mut nav, &mut last, None, &extra, &people);
+        step(&mut nav, &mut last, None, &people, &npc);
+        step(&mut nav, &mut last, None, &npc, &main);
+        assert!(nav.is_empty());
+        assert_eq!(last.len(), 3, "going back must not shorten the last page");
+        assert_eq!((last[2].to, last[2].title.as_str()), (NPC_LIST, "Extra"));
+        assert_eq!((last[0].page, last[0].row), (MAIN, 5));
+
+        // On the main page, choosing "Target character" renames the main page: still the main page.
+        let renamed: Here = (MAIN, String::from("Jason"));
+        step(&mut nav, &mut last, Some((MAIN, 1)), &main, &renamed);
+        assert!(nav.is_empty());
+        assert_eq!(last.len(), 3);
+        // A change on the same page (same id and title) adds nothing.
+        step(&mut nav, &mut last, Some((MAIN, 2)), &renamed, &renamed);
+        assert!(nav.is_empty());
+    }
+
+    #[test]
+    fn searchable_pages_say_so_and_results_mode_follows_the_text() {
+        let mut m = Menu::new();
+        m.open(page(CLOTHES, "Clothes", vec![Row::submenu("Wearing now"), Row::submenu("All clothing")]).with_search().drawn_by_mod());
+        let v = clothes_view(m.page().unwrap());
+        assert_eq!(v.sub, "Type to search", "an empty search field must still be visible");
+        assert!(!page_searching(&m));
+        // Typing goes into the page's search and reports it.
+        assert_eq!(m.input(Input::Char('j')), Some(Event::Search { page: CLOTHES, text: String::from("j") }));
+        assert!(page_searching(&m));
+        let v = clothes_view(m.page().unwrap());
+        assert_eq!(v.search, "j");
+        assert_eq!(m.input(Input::Erase), Some(Event::Search { page: CLOTHES, text: String::new() }));
+        assert!(!page_searching(&m));
+    }
+
+    #[test]
+    fn unchanged_files_are_not_written_again() {
+        let mut gate = SaveGate::default();
+        assert!(gate.should_write("a=1\n"));
+        for _ in 0..1000 {
+            assert!(!gate.should_write("a=1\n"), "same text every frame: no write");
+        }
+        assert!(gate.should_write("a=2\n"));
+    }
+
+    #[test]
+    fn favorites_stay_with_the_main_character_under_another_model() {
+        let npc = Model::from_hash(0x72A0_6C0B_FD1C_27C8);
+        // Lucia wearing an NPC model (lead redirect) keeps Lucia's favorites.
+        assert_eq!(fav_key_for(npc, Some(1)), LEAD_WOMAN.hash());
+        assert_eq!(fav_key_for(LEAD_MAN, Some(0)), LEAD_MAN.hash());
+        // Anyone else (a ped picked as target) has their own.
+        assert_eq!(fav_key_for(npc, None), npc.hash());
     }
 
     #[test]

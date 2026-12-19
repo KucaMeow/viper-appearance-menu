@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.1.22-beta.89
+
+Fixes for bobinson's beta.87 report:
+
+- **Search is now on the Clothes, Body editor and NPC pages too, and every searchable page says "Type to search" under its title.** Before, only the section pages inside them (and the lists) took typing, and nothing showed that a page could be searched. Typing on Clothes searches all clothes and accessories, on Body editor all body parts, on NPC every person and animal, and on an NPC group page (People, Animals, Other) that group. Choose a result as usual; Backspace until the text is gone brings the page's rows back.
+- **"Return to last page" goes to the right page.** It followed pages by their title, and the NPC page and the NPC group page are both called "NPC", so coming back from Extra matched the wrong one; going back also shortened the remembered path. It now follows pages by what they are, only a step deeper changes the remembered page, and renaming the main page (Target character) is no longer taken for leaving it.
+- **Favorites no longer disappear while you play an NPC.** Favorites are kept per character, and becoming an NPC (NPC > a person) changed Lucia's model, so the list looked for that NPC's favorites (none). Jason's and Lucia's favorites now stay theirs whatever model they wear. (The log's "loaded 146 favorite parts" counts every character's favorites together; Lucia's own list is part of that.)
+- The sliders file is never written again with the same content (a guard against the kind of repeated saving that beta.87 removed).
+
 ## v0.1.22-beta.88
 
 - **Fixed: the game dropping to about 1 fps after opening the menu (and staying there after closing it)** (reported by bobinson on beta.86). The cause was the menu's mouse handling: to follow the mouse it registered itself for the game's raw mouse input. A program can have only one receiver for that, so it took it away from the game runtime's own mouse handling, which logged "another component took the raw mouse input; the dedicated raw-input thread stops, falling back to game window pump" at the exact moment the menu opened. From then on every mouse event went through the game's main loop, and the game ran at about 1 frame per second, also after the menu closed. Since beta.85 every page uses the menu screen, so this now happened on every menu open instead of only on the slider pages.
