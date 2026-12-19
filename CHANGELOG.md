@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.1.22-beta.78
+
+- **Fixed: standing on tip-toe at reduced height** (reported by bobinson: in beta.77 she touched the ground but stood on her toes at rest). beta.77 lowered the character by the chosen height alone and forgot that each character also has her own natural size (Lucia is drawn at 0.942 of the default). So her soles still stopped about 5 cm above the ground, and the game's foot placement stretched her legs and pointed her toes to reach it. The lowering now uses the size she is actually drawn at (natural size x chosen height), which puts her soles flat on the ground the game's character capsule stands on. Tall heights use the same rule and get the same correction. At 1.00x nothing changes.
+
 ## v0.1.22-beta.77
 
 - **Fixed: short characters hovering a few centimetres above the ground** (reported by bobinson, right after confirming beta.74 fixed the hair and shirt). Below 0.90x the mod only lowered the character down to where her soles would be at 0.90x and counted on the game's foot placement to reach the floor for the rest. The game doesn't reach that far, so at 0.75x she stood about 9 cm too high (this was already so before beta.74, the shirt and hair problems just hid it). Now every height lowers or lifts the character by exactly the amount that keeps her soles where they are at her natural size, the same rule tall characters already used. Her feet touch the ground at every height, and the game's foot placement only does its usual work on slopes and stairs.

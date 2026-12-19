@@ -423,21 +423,25 @@ pub fn parse_jiggle_value(s: &str) -> Option<f32> {
 /// ground contact on both Jason and Lucia (eliminates floating feet AND minimal floor clipping).
 pub const Z_SOLE_LOCAL: f32 = -0.925;
 
-/// Computes the local-skeleton Z shift (`dz_local`) that keeps the soles where the game plants
-/// them at the character's natural size: `mult * (Z_SOLE_LOCAL + dz) == Z_SOLE_LOCAL`, i.e.
-/// `dz = Z_SOLE_LOCAL * (1 / mult - 1)`. Negative (lower the root) below 1.00x, positive (lift it)
-/// above. The shift goes into the animation frame, so the game's leg IK sees feet that already
-/// touch the ground and only does its usual slope and stair work; it does not have to reach for
-/// the floor. (Until beta.76 the lowering stopped at the 0.90x sole height and counted on the IK
-/// for the rest, which it does not do, so short characters hovered: about 9 cm at 0.75x.)
+/// Computes the local-skeleton Z shift (`dz_local`) that puts the soles on the ground the ped's
+/// capsule stands on. `Z_SOLE_LOCAL` is that ground's height below the ped origin in WORLD units,
+/// and the body is drawn at the effective scale `natural * mult`, so the soles land on it when
+/// `natural * mult * (Z_SOLE_LOCAL + dz) == Z_SOLE_LOCAL`, i.e. `dz = Z_SOLE_LOCAL * (1 / eff - 1)`.
+/// Negative (lower the root) below the ground-flush size, positive (lift it) above.
+///
+/// beta.77 used `mult` alone and so left the soles at the natural-size height, `(1 - natural) *
+/// 0.925 m` above the ground (5.4 cm for Lucia, natural 0.942); the leg IK then stretched the legs
+/// and pointed the toes to reach it (tip-toe at rest). At 1.00x (`mult` vanilla) nothing is
+/// shifted: that is the game's own pose, which it grounds itself.
 #[inline]
-pub fn foot_ground_local_dz(mult: f32) -> f32 {
+pub fn foot_ground_local_dz(natural: f32, mult: f32) -> f32 {
     let m = clamp(mult);
     if is_vanilla(m) {
-        0.0
-    } else {
-        (Z_SOLE_LOCAL * (1.0 / m - 1.0)).clamp(FRAME_SHIFT_MIN, FRAME_SHIFT_MAX)
+        return 0.0;
     }
+    let nat = if natural.is_finite() && (0.80..=1.20).contains(&natural) { natural } else { 1.0 };
+    let eff = nat * m;
+    (Z_SOLE_LOCAL * (1.0 / eff - 1.0)).clamp(FRAME_SHIFT_MIN, FRAME_SHIFT_MAX)
 }
 
 /// Lock-free per-bone EMA + bounded spring-mass dynamic jiggle tracker across ALL 5 jiggle zones
@@ -1382,7 +1386,7 @@ impl AnchorRig {
 
     #[inline]
     pub fn scaled_world(&self, local: [f32; 3]) -> [f32; 3] {
-        let dz = if self.upright { foot_ground_local_dz(self.mult) } else { 0.0 };
+        let dz = if self.upright { foot_ground_local_dz(self.natural, self.mult) } else { 0.0 };
         self.world_from_local([local[0], local[1], local[2] + dz], self.natural * self.mult)
     }
 
@@ -3545,7 +3549,8 @@ mod runtime {
                 true
             };
             if upright {
-                shift_z += foot_ground_local_dz(from_x100(mult_x100));
+                let natural = cached_natural_scale(slot).unwrap_or(1.0);
+                shift_z += foot_ground_local_dz(natural, from_x100(mult_x100));
             }
         }
         if want_align {
@@ -5766,20 +5771,24 @@ mod tests {
 
     #[test]
     fn foot_ground_offset_plants_feet_at_all_scales() {
-        assert_eq!(foot_ground_local_dz(1.00), 0.0);
-        // Every scale puts the sole exactly where the natural-size sole is (no reliance on IK).
-        for &m in &[0.50f32, 0.60, 0.70, 0.75, 0.80, 0.90, 0.96, 1.05, 1.25, 1.50] {
-            let dz = foot_ground_local_dz(m);
-            let world = m * (Z_SOLE_LOCAL + dz);
-            assert!((world - Z_SOLE_LOCAL).abs() < 1e-4, "{m}x sole at {world}");
-            assert!(frame_shift_in_range(dz), "{m}x shift {dz} must fit the frame");
+        assert_eq!(foot_ground_local_dz(0.942, 1.00), 0.0);
+        // Every scale puts the drawn sole exactly on the capsule ground (Z_SOLE_LOCAL in world units).
+        for &nat in &[1.0f32, 0.942] {
+            for &m in &[0.50f32, 0.60, 0.70, 0.75, 0.80, 0.90, 0.96, 1.05, 1.25, 1.50] {
+                let dz = foot_ground_local_dz(nat, m);
+                let world = nat * m * (Z_SOLE_LOCAL + dz);
+                assert!((world - Z_SOLE_LOCAL).abs() < 1e-4, "{nat} x {m}: sole at {world}");
+                assert!(frame_shift_in_range(dz), "{nat} x {m}: shift {dz} must fit the frame");
+            }
         }
-        // 0.75x lowers the root by about 31 cm in local space (about 9 cm more than before).
-        let dz75 = foot_ground_local_dz(0.75);
-        assert!((dz75 - (-0.3083)).abs() < 1e-3, "{dz75}");
-        // Shorter is lower, taller is higher.
-        assert!(foot_ground_local_dz(0.50) < foot_ground_local_dz(0.75));
-        assert!(foot_ground_local_dz(1.25) > 0.0);
+        // Lucia (natural 0.942) at 0.75x: about 7.7 cm lower in skeleton space than beta.77 (which
+        // used 0.75 alone), i.e. the 5.4 cm her soles sat above the ground.
+        let dz_new = foot_ground_local_dz(0.942, 0.75);
+        let dz_b77 = Z_SOLE_LOCAL * (1.0 / 0.75 - 1.0);
+        let lift_b77_world = 0.942 * 0.75 * ((Z_SOLE_LOCAL + dz_b77) - (Z_SOLE_LOCAL + dz_new));
+        assert!((lift_b77_world - 0.925 * (1.0 - 0.942)).abs() < 1e-3, "{lift_b77_world}");
+        assert!(foot_ground_local_dz(1.0, 0.50) < foot_ground_local_dz(1.0, 0.75));
+        assert!(foot_ground_local_dz(0.942, 1.25) > 0.0);
     }
 
     #[test]
@@ -5813,10 +5822,10 @@ mod tests {
 
     #[test]
     fn groom_bbox_expansion_follows_grounded_head_and_large_head_scale() {
-        // Lucia at 0.60x: foot_ground_local_dz(0.60) = -0.6167 m shifts SKEL_Head from +0.65 -> +0.033 m!
+        // Lucia at 0.60x: foot_ground_local_dz(1.0, 0.60) = -0.6167 m shifts SKEL_Head from +0.65 -> +0.033 m!
         // Vanilla groom bbox was [+0.45..+0.95]; without shifting & unioning live SKEL_Head, eyelashes
         // and hair below +0.45 would clamp flat in mid-air!
-        let dz = foot_ground_local_dz(0.60);
+        let dz = foot_ground_local_dz(1.0, 0.60);
         let head_z = 0.65 + dz; // ~ +0.033 m
         let (mn, mx) = expand_groom_bbox(
             [-0.25, -0.25, 0.45],
@@ -6200,7 +6209,7 @@ mod tests {
         let work = 0x2000_0000usize;
         let hair_out = 0x3000_0000usize;
         let cloth_out = 0x4000_0000usize;
-        let dz = foot_ground_local_dz(0.75);
+        let dz = foot_ground_local_dz(1.0, 0.75);
         assert!(dz < -0.10 && dz > -0.35, "0.75x lowers the root, got {dz}");
         assert!(frame_shift_in_range(dz));
         tr.note_pose_job(owner, map, work);
@@ -6253,7 +6262,7 @@ mod tests {
         let work = 0x2000_0000usize;
         let hair_out = 0x3000_0000usize;
         let cloth_out = 0x4000_0000usize;
-        let dz = foot_ground_local_dz(1.25); // positive lift (~ +0.185 m!)
+        let dz = foot_ground_local_dz(1.0, 1.25); // positive lift (~ +0.185 m!)
         assert!(dz > 0.15 && dz < 0.30);
 
         tr.note_pose_job(owner, map, work);
@@ -6300,7 +6309,7 @@ mod tests {
         // Live height slider change (`dz -> dz_new`) while copying an already-shifted source must
         // immediately update destination to `dz_new` instead of holding stale `dz`!
         let _ = tr.on_pose_update(work, 0.0, dz);
-        let dz_new = foot_ground_local_dz(1.40);
+        let dz_new = foot_ground_local_dz(1.0, 1.40);
         let updated_hair = tr
             .on_copy_job(hair_out, work, 0x180, dz, dz, dz_new)
             .unwrap();
