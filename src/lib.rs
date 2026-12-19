@@ -22,6 +22,7 @@ mod face_sculpt;
 mod fallback_guard;
 mod guard;
 mod hair_hit;
+mod hotcofvie_detect;
 mod height;
 mod holster;
 mod safe_mem;

@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.22-beta.92
+
+- **Hot-CofVIe is now recognised the same way as in the BBC pack v16, on every runtime.** Appearance Menu waits for Hot-CofVIe before hooking the pose update, and follows its log to keep the height at 1.00x during its scenes. The old check only knew a loaded module named exactly `hotcofvie.asi`, so it missed VISE's hot-reload copies (`plugins\.vise-hot\hotcofvie.<n>.<pid>.asi`) and Hot-CofVIe's core copies (`hotcofvie\runtime\core-<n>.dll`), ignored `vise.ini`'s `plugins_dir`, and its "installed in VISE's plugins folder" test looked at a wrong path, so it never matched. Now: a loaded `hotcofvie*` module or core copy, or `hotcofvie.asi` in the plugins folder of a VISE install (the folder of the loaded `vise_core.dll`, or the game's folder or the one above it when it holds `vise_core.dll`). VISE alone is not Hot-CofVIe.
+- The log line `hotcofvie: found (...)` says what was found, once.
+- CharEdit's "installed as a VISE plugin" check had the same wrong path and now looks in the right folder.
+
 ## v0.1.22-beta.91
 
 Fix for bobinson's beta.90 report:

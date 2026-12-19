@@ -1767,49 +1767,6 @@ impl HotCofvieTracker {
     }
 }
 
-/// Strips a trailing `.vise-hot` folder segment (case-insensitive) from a UTF-16 directory path.
-pub fn strip_vise_hot_dir(dir: &[u16]) -> Vec<u16> {
-    let mut end = dir.len();
-    while end > 0 && (dir[end - 1] == b'\\' as u16 || dir[end - 1] == b'/' as u16) {
-        end -= 1;
-    }
-    let trimmed = &dir[..end];
-    let last_sep = trimmed
-        .iter()
-        .rposition(|&c| c == b'\\' as u16 || c == b'/' as u16);
-    let tail = match last_sep {
-        Some(idx) => &trimmed[idx + 1..],
-        None => trimmed,
-    };
-    const VISE_HOT: &[u8] = b".vise-hot";
-    let is_vise_hot = tail.len() == VISE_HOT.len()
-        && tail
-            .iter()
-            .zip(VISE_HOT.iter())
-            .all(|(&w, &b)| w <= 0x7F && (w as u8).to_ascii_lowercase() == b);
-    if is_vise_hot {
-        if let Some(idx) = last_sep {
-            return trimmed[..idx].to_vec();
-        }
-    }
-    trimmed.to_vec()
-}
-
-/// Extracts `plugins_dir = <path>` from `vise.ini` (ignoring `#` / `;` comments and quotes).
-pub fn parse_vise_ini_plugins_dir(ini_text: &str) -> Option<String> {
-    for raw in ini_text.lines() {
-        let line = raw.split(['#', ';']).next().unwrap_or("").trim();
-        let Some((k, v)) = line.split_once('=') else { continue };
-        if k.trim().eq_ignore_ascii_case("plugins_dir") {
-            let val = v.trim().trim_matches('"').trim_matches('\'').trim();
-            if !val.is_empty() {
-                return Some(String::from(val));
-            }
-        }
-    }
-    None
-}
-
 /// Parses `plugins/hotcofvie/hotcofvie.log` forward through the tail to resolve active sex scene,
 /// in-car flag, and post-scene / standalone bed cuddle state cleanly.
 pub fn parse_hotcofvie_log_state(log_text: &str, is_male_slot: bool) -> HotCofvieLogState {
@@ -5143,28 +5100,71 @@ mod runtime {
         None
     }
 
-    pub fn is_hotcofvie_present() -> bool {
-        unsafe {
-            if peb_module_dir("hotcofvie.asi").is_some() {
-                return true;
-            }
-            if let Some(vise_dir) = peb_module_dir("vise_core.dll") {
-                if !vise_dir.is_empty() {
-                    let p = viper_rt::sys::WidePath::join(&[&vise_dir], "plugins\\hotcofvie.asi");
-                    if viper_rt::sys::file_stamp(&p).is_some() {
-                        return true;
-                    }
-                }
-            }
+    /// Full paths of every loaded module, from the PEB's load-order list.
+    unsafe fn peb_module_paths() -> Vec<String> {
+        let mut out = Vec::new();
+        let peb: *const u8;
+        core::arch::asm!(
+            "mov {}, gs:[0x60]",
+            out(reg) peb,
+            options(nostack, pure, readonly)
+        );
+        if peb.is_null() {
+            return out;
         }
-        let exe = viper_rt::sys::exe_dir();
+        let ldr = *(peb.add(0x18) as *const *const u8);
+        if ldr.is_null() {
+            return out;
+        }
+        let head = ldr.add(0x20);
+        let mut cur = *(head as *const *const u8);
+        for _ in 0..4096 {
+            if cur.is_null() || cur == head {
+                break;
+            }
+            let full_len = *(cur.add(0x38) as *const u16) as usize / 2;
+            let full_buf = *(cur.add(0x40) as *const *const u16);
+            if !full_buf.is_null() && full_len > 0 && full_len < 1024 {
+                out.push(String::from_utf16_lossy(core::slice::from_raw_parts(full_buf, full_len)));
+            }
+            cur = *(cur as *const *const u8);
+        }
+        out
+    }
+
+    fn wide_exists(path: &str) -> bool {
+        viper_rt::sys::file_stamp(&viper_rt::sys::WidePath::join(&[], path)).is_some()
+    }
+
+    fn wide_read(path: &str) -> Option<String> {
+        let bytes = viper_rt::sys::read_file(&viper_rt::sys::WidePath::join(&[], path), 64 * 1024)?;
+        Some(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    /// Hot-CofVIe now (see `hotcofvie_detect`): a loaded `hotcofvie*` module or core copy, or
+    /// `hotcofvie.asi` in the plugins folder of a VISE install. VISE alone is not Hot-CofVIe.
+    pub fn detect_hotcofvie() -> Option<crate::hotcofvie_detect::Found> {
+        static LOGGED: AtomicBool = AtomicBool::new(false);
+        let modules = unsafe { peb_module_paths() };
+        let exe = String::from_utf16_lossy(&viper_rt::sys::exe_dir());
+        let mut runners = Vec::new();
         if !exe.is_empty() {
-            let p = viper_rt::sys::WidePath::join(&[&exe], "plugins\\hotcofvie.asi");
-            if viper_rt::sys::file_stamp(&p).is_some() {
-                return true;
+            if let Some(up) = parent_dir_u16(&exe.encode_utf16().collect::<Vec<u16>>()) {
+                runners.push(String::from_utf16_lossy(up));
+            }
+            runners.insert(0, exe);
+        }
+        let found = crate::hotcofvie_detect::detect(&modules, &runners, &wide_exists, &wide_read);
+        if let Some(f) = &found {
+            if !LOGGED.swap(true, Ordering::AcqRel) {
+                viper::log!("hotcofvie: found ({f:?})");
             }
         }
-        false
+        found
+    }
+
+    pub fn is_hotcofvie_present() -> bool {
+        detect_hotcofvie().is_some()
     }
 
     /// CharEdit runs as a VISE plugin (`plugins/charedit.asi`, its data in `plugins/charedit/`).
@@ -5177,7 +5177,7 @@ mod runtime {
             }
             if let Some(vise_dir) = peb_module_dir("vise_core.dll") {
                 if !vise_dir.is_empty() {
-                    let p = viper_rt::sys::WidePath::join(&[&vise_dir], "plugins\\charedit.asi");
+                    let p = viper_rt::sys::WidePath::join(&[&vise_dir], "\\plugins\\charedit.asi");
                     if viper_rt::sys::file_stamp(&p).is_some() {
                         return true;
                     }
@@ -5810,42 +5810,9 @@ mod runtime {
         HC_LOG_PROBE_MS.store(now_ms.max(1), Ordering::Release);
 
         let mut candidates: Vec<viper_rt::sys::WidePath> = Vec::new();
-        if let Some(dir) = unsafe { peb_module_dir("hotcofvie.asi") } {
-            if !dir.is_empty() {
-                let clean = strip_vise_hot_dir(&dir);
-                if !clean.is_empty() {
-                    candidates.push(viper_rt::sys::WidePath::join(&[&clean], "hotcofvie\\hotcofvie.log"));
-                }
-            }
+        if let Some(dir) = detect_hotcofvie().and_then(|f| f.plugins_dir()) {
+            candidates.push(viper_rt::sys::WidePath::join(&[], &format!("{dir}\\hotcofvie\\hotcofvie.log")));
         }
-        if let Some(vdir) = unsafe { peb_module_dir("vise_core.dll") } {
-            if !vdir.is_empty() {
-                let ini_path = viper_rt::sys::WidePath::join(&[&vdir], "vise.ini");
-                if let Some(ini_bytes) = viper_rt::sys::read_file(&ini_path, 64 * 1024) {
-                    if let Ok(ini_txt) = core::str::from_utf8(&ini_bytes) {
-                        if let Some(pdir) = parse_vise_ini_plugins_dir(ini_txt) {
-                            let is_abs = pdir.len() >= 2 && pdir.as_bytes()[1] == b':';
-                            if is_abs {
-                                let w: Vec<u16> = pdir.encode_utf16().collect();
-                                candidates.push(viper_rt::sys::WidePath::join(&[&w], "hotcofvie\\hotcofvie.log"));
-                            } else {
-                                let rel = format!("{}\\hotcofvie\\hotcofvie.log", pdir.trim_end_matches(['\\', '/']));
-                                candidates.push(viper_rt::sys::WidePath::join(&[&vdir], &rel));
-                            }
-                        }
-                    }
-                }
-                candidates.push(viper_rt::sys::WidePath::join(&[&vdir], "plugins\\hotcofvie\\hotcofvie.log"));
-            }
-        }
-        let exe = viper_rt::sys::exe_dir();
-        if !exe.is_empty() {
-            candidates.push(viper_rt::sys::WidePath::join(&[&exe], "plugins\\hotcofvie\\hotcofvie.log"));
-            if let Some(parent) = parent_dir_u16(&exe) {
-                candidates.push(viper_rt::sys::WidePath::join(&[parent], "plugins\\hotcofvie\\hotcofvie.log"));
-            }
-        }
-
         for cand in candidates {
             if viper_rt::sys::file_stamp(&cand).is_some() {
                 *HC_LOG_PATH_CACHE.lock() = Some(cand.clone());
@@ -6620,17 +6587,6 @@ mod tests {
         tr.update_from_tail("[50.0] cuddle: on bed (amb@bed_cuddle)\n", 50_000);
         assert!(tr.cuddle_active);
         assert!(tr.is_active(50_000));
-    }
-
-    #[test]
-    fn vise_hot_strip_and_ini_plugins_dir_parsing() {
-        let hot: Vec<u16> = r"X:\gta6\plugins\.vise-hot".encode_utf16().collect();
-        let stripped = strip_vise_hot_dir(&hot);
-        assert_eq!(String::from_utf16_lossy(&stripped), r"X:\gta6\plugins");
-        let normal: Vec<u16> = r"X:\gta6\plugins".encode_utf16().collect();
-        assert_eq!(String::from_utf16_lossy(&strip_vise_hot_dir(&normal)), r"X:\gta6\plugins");
-        let ini = "# VISE config\nplugins_dir = \"custom_plugins\" ; comment\n";
-        assert_eq!(parse_vise_ini_plugins_dir(ini).as_deref(), Some("custom_plugins"));
     }
 
     #[test]
