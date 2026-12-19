@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.1.22-beta.74
+
+- **Fixed: at reduced height the shirt still sat too high, the hair puffed out and the sleeves flared** (thanks bobinson for the clean 1.00x / 0.75x pair on beta.72). His two dumps show the cloth simulation keeps the same size at both heights, as it should: it lives in the character's unscaled body space and is drawn through her scaled size. What did not match was the height: to put a short character's feet on the ground the mod lowered her body after the game had posed her, so the shirt's simulation and the hair colliders never saw that move. At 0.75x the body sat 13 cm lower than her shirt and her hair colliders. Now the lowering goes into the animation pose itself, the way a crouch or sit animation lowers the body, so the body, the shirt, the hair and the colliders all move together. Tall characters already worked this way.
+- Scene alignment's up/down offset goes the same way; forward/back and left/right still move the body and the hair colliders together.
+
 ## v0.1.22-beta.73
 
 - **Fixed: shirts riding up at reduced height; hair collisions are left to the game** (reported by bobinson, with his physics dump, screenshots and A/B tests). The game already scales a ped's cloth and hair with the ped's own size: cloth simulates in the character's unscaled body space and is drawn through the scaled body, and the hair colliders take their size from the same scale. Since beta.65 the mod shrank the cloth simulation a second time on top of that, so a t-shirt ended up a quarter too small for a 0.75x body and pulled up over the belly. Height now goes only through the character's own scale, the way the game sizes every ped, and cloth and hair keep their live physics. Please check whether long hair still puffs out at 0.75x:

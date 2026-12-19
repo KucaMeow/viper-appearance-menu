@@ -428,7 +428,7 @@ pub const Z_SOLE_LOCAL: f32 = -0.925;
 /// - `[0.90x ..= 1.00x]`: returns `0.0`! GTA VI's native foot IK already plants feet cleanly across
 ///   normal slightly-shorter scales (e.g. Lucia `0.94x..0.98x`, matching Modmee `jiggle.inc:143`)
 ///   without needing any root Z shift that could fight hair/cloth simulation.
-/// - `< 0.90x`: gentle downward `obj[]`-only grounding relative to the `0.90x` native IK reach.
+/// - `< 0.90x`: gentle downward root shift (in the animation frame) relative to the `0.90x` native IK reach.
 /// - `> 1.00x`: exact positive upward lift `Z_SOLE_LOCAL * (1.0 / m - 1.0)` so tall/giant peds
 ///   never sink into the floor.
 #[inline]
@@ -739,6 +739,19 @@ static HOOK_ENABLED: AtomicBool = AtomicBool::new(false);
 ///
 /// Packing `(z_bits << 32) | shift_bits` into a single `AtomicU64` per entry guarantees torn-free
 /// reads/writes across concurrent `PoseUpdate`, `PoseJob`, and `CopyJob` worker threads.
+/// Grounding shifts that go into the animation frame (`crFrame` root Z) and from there into every
+/// copy the game makes of it: body, hair, lashes and cloth. Both lowering (short characters) and
+/// lifting (tall characters) use it, so cloth pins, hair roots and the colliders built from the
+/// pose all move together with the body, the same way they follow an animation that lowers the
+/// root (crouching, sitting).
+pub const FRAME_SHIFT_MIN: f32 = -1.05;
+pub const FRAME_SHIFT_MAX: f32 = 0.55;
+
+#[inline]
+pub fn frame_shift_in_range(z: f32) -> bool {
+    z.is_finite() && z.abs() >= 0.002 && (FRAME_SHIFT_MIN..=FRAME_SHIFT_MAX).contains(&z)
+}
+
 pub struct FrameShiftTracker {
     owner: AtomicUsize,
     map: AtomicUsize,
@@ -915,13 +928,11 @@ impl FrameShiftTracker {
         self.entry_zs[idx].store(packed, Ordering::Release);
     }
 
-    /// Reconciles `PoseAndUpdateFused(skel, frame_data, map)`:
-    /// - Strictly restricted to **positive lifts** (`0.002 ..= 0.50`, matching Modmee
-    ///   `jiggle.inc:804 & 841`)! Feeding negative shifts into GTA VI's persistent `crFrame`
-    ///   buffers caused Role-3 strip (`vt - had`) to add upward `+Z` drift onto hair/cloth state
-    ///   frames when double-buffered work frames rotated or outfits swapped.
-    /// - Returns `(obj_delta_z, Some(new_frame_z))` so `obj[]` NEVER double-shifts when `frame_data`
-    ///   was already shifted, while updating `frame_data` for tall `> 1.00x` lifts.
+    /// Reconciles `PoseAndUpdateFused(skel, frame_data, map)` for a signed grounding shift
+    /// (see [`frame_shift_in_range`]). Every recorded shift, up or down, is stripped again by
+    /// value (`vt - had`) before a new one is applied, so persistent frames never accumulate it.
+    /// - Returns `(obj_delta_z, Some(new_frame_z))` so `obj[]` never double-shifts when `frame_data`
+    ///   was already shifted.
     pub fn on_pose_update(
         &self,
         frame: usize,
@@ -932,10 +943,9 @@ impl FrameShiftTracker {
             return (desired_shift_z, None);
         }
         self.note_work(frame);
-        let pre = self.get_shift(frame, cur_z).max(0.0);
+        let pre = self.get_shift(frame, cur_z);
         let base_z = cur_z - pre;
-        let want_pos = desired_shift_z >= 0.002 && desired_shift_z <= 0.50;
-        if want_pos {
+        if frame_shift_in_range(desired_shift_z) {
             let obj_delta_z = desired_shift_z - pre;
             let new_z = base_z + desired_shift_z;
             self.set_shift(frame, new_z, desired_shift_z);
@@ -943,16 +953,13 @@ impl FrameShiftTracker {
                 .store(new_z.to_bits(), Ordering::Release);
             let write = (new_z - cur_z).abs() > 1e-6;
             (obj_delta_z, write.then_some(new_z))
-        } else if pre > 1e-4 {
-            // Returning from a positive lift to vanilla or `< 1.0x`: strip the old positive lift
-            // cleanly back to `base_z`!
+        } else if pre.abs() > 1e-4 {
+            // Returning to vanilla: strip the old shift cleanly back to `base_z`.
             self.set_shift(frame, base_z, 0.0);
             self.last_written_frame_z
                 .store(f32::NAN.to_bits(), Ordering::Release);
             (desired_shift_z - pre, Some(base_z))
         } else {
-            // Never write negative shifts into `crFrame`; caller applies any `< 0.90x` `obj[]` shift
-            // directly onto rendered `obj[]` without mutating persistent `crFrame` buffers.
             self.last_written_frame_z
                 .store(f32::NAN.to_bits(), Ordering::Release);
             (desired_shift_z, None)
@@ -960,11 +967,9 @@ impl FrameShiftTracker {
     }
 
     /// Handles one `0x048A_DB00` animation frame copy (`from -> to`, size `lim`):
-    /// - Strictly restricted to **positive lifts** (`0.002 ..= 0.50`, `had > 1e-4`, matching Modmee
-    ///   `jiggle.inc:804 & 841`) so `clean = vt - had` can NEVER inject upward `+Z` drift!
-    /// - Role 3 (`state -> work` input): strips any previously recorded positive lift so movement
-    ///   physics NEVER drift!
-    /// - Role 1/2 (output copies to hair/lashes/brows/cloth & stored state): applies positive
+    /// - Role 3 (`state -> work` input): strips any previously recorded shift (either sign) so
+    ///   persistent frames never drift.
+    /// - Role 1/2 (output copies to hair/lashes/brows/cloth & stored state): applies the signed
     ///   `desired_shift_z` once (inheriting without double-shifting if `from` already held it).
     pub fn on_copy_job(
         &self,
@@ -978,7 +983,7 @@ impl FrameShiftTracker {
         if to == 0 || from == 0 || to == from || lim < 16 || !vt.is_finite() || !vf.is_finite() {
             return None;
         }
-        let want_pos = desired_shift_z >= 0.002 && desired_shift_z <= 0.50;
+        let want_shift = frame_shift_in_range(desired_shift_z);
         let same_bits = vt.to_bits() == vf.to_bits();
         let known = self.is_work(to);
         let state = self.state_frame.load(Ordering::Acquire);
@@ -999,7 +1004,7 @@ impl FrameShiftTracker {
         if role == 3 {
             self.note_work(to);
             let had = if same_bits { self.get_shift(from, vf) } else { 0.0 };
-            if had > 1e-4 {
+            if had.abs() > 1e-4 {
                 let clean = vt - had;
                 self.set_shift(to, clean, 0.0);
                 return Some(clean);
@@ -1015,8 +1020,8 @@ impl FrameShiftTracker {
         }
 
         let had = if same_bits { self.get_shift(from, vf) } else { 0.0 };
-        if had > 1e-4 {
-            if want_pos {
+        if had.abs() > 1e-4 {
+            if want_shift {
                 if (desired_shift_z - had).abs() > 1e-4 {
                     let adjusted = (vt - had) + desired_shift_z;
                     self.set_shift(to, adjusted, desired_shift_z);
@@ -1026,12 +1031,12 @@ impl FrameShiftTracker {
                 self.set_shift(to, vt, had);
                 None
             } else {
-                // Returning to vanilla / `< 1.0x` while source still carried a positive lift -> strip cleanly!
+                // Returning to vanilla while the source still carried a shift -> strip cleanly!
                 let clean = vt - had;
                 self.set_shift(to, clean, 0.0);
                 Some(clean)
             }
-        } else if want_pos {
+        } else if want_shift {
             let shifted = vt + desired_shift_z;
             self.set_shift(to, shifted, desired_shift_z);
             Some(shifted)
@@ -1045,16 +1050,10 @@ impl FrameShiftTracker {
 /// Computes the exact missing `phInst`-local `[dx, dy, dz]` collider shift for `ColSet::Update`
 /// (`0x0007_5A70`).
 ///
-/// `ColSet::Update` (`0x140075A70` -> `0x144DB6A30`) places all 33 hair/body collision capsules
-/// using bone positions from `crPose`/`crFrame` multiplied by `effective_scale`. For `< 0.90x`
-/// shrunken characters, `FrameShiftTracker` intentionally leaves `crFrame` unshifted (`0.000 m`)
-/// to prevent persistent `crFrame` upward drift — which otherwise leaves every hair shoulder/chest
-/// capsule floating `+|dz_local * eff|` (`+12..20 cm`) above the character's shoulders (directly
-/// at chin/cheek height!).
-///
-/// Subtracting `crframe_applied_z` guarantees ZERO double-shift on `> 1.00x` tall lifts (where
-/// `crFrame` already carries the positive lift) while dropping `< 0.90x` hair colliders down onto
-/// the exact scaled shoulders, chest, and head!
+/// `ColSet::Update` (`0x140075A70` -> `0x144DB6A30`) places the hair/body collision capsules
+/// from the animation frame, scaled by `effective_scale`. The vertical grounding is already in
+/// that frame (`crframe_ground_z`), so only what the frame does not carry (X/Y alignment, or a
+/// shift the frame could not take) is missing and is returned here, in collider space.
 #[inline]
 pub fn compute_col_set_missing_delta(
     shift_mm: [i32; 3],
@@ -1064,7 +1063,7 @@ pub fn compute_col_set_missing_delta(
     if !effective_scale.is_finite() || !(0.25..=2.50).contains(&effective_scale) {
         return [0.0; 3];
     }
-    let crframe_applied_z = if crframe_ground_z.is_finite() && (0.002..=0.50).contains(&crframe_ground_z) {
+    let crframe_applied_z = if frame_shift_in_range(crframe_ground_z) {
         crframe_ground_z
     } else {
         0.0
@@ -2755,9 +2754,8 @@ mod runtime {
     /// Verified GTA VI 1.0.2.1 `ColSet::Update(col_set, pose_ctx, filter)` (`0x140075A70`):
     /// 19-byte PIC prologue (`push r15..rbx; sub rsp, 0x118`).
     /// Updates all 33 hair/body composite collision capsule transforms `[comp + 0x78]` from `crPose`.
-    /// Post-hook applies the exact missing `< 0.90x` grounding Z offset (`effective_scale * shift_z`)
-    /// so shoulder/chest hair colliders drop off chin/cheek height onto the character's real scaled
-    /// shoulders.
+    /// Post-hook applies the shift the animation frame does not carry (`effective_scale * shift`)
+    /// so the colliders follow X/Y scene alignment like the body.
     const RVA_COL_SET_UPDATE: u32 = 0x0007_5A70;
     const PROLOGUE_COL_SET_UPDATE: &[u8] = &[
         0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC,
@@ -3563,22 +3561,24 @@ mod runtime {
         SLOT_LAST_SHIFT_MM[slot][0].store((shift_x * 1000.0) as i32, Ordering::Release);
         SLOT_LAST_SHIFT_MM[slot][1].store((shift_y * 1000.0) as i32, Ordering::Release);
         SLOT_LAST_SHIFT_MM[slot][2].store((shift_z * 1000.0) as i32, Ordering::Release);
-        // Only publish strictly positive lifts (`>= 2 mm`, `<= 50 cm`, matching Modmee
-        // `jiggle.inc:804 & 841`) into `crFrame` / `CopyJob`! Negative `< 0.90x` shifts stay
-        // strictly on `obj[]` so persistent hair/cloth `crFrame` buffers can NEVER drift upward.
-        let frame_shift_z = if shift_z.is_finite() && shift_z >= 0.002 {
-            shift_z.min(0.50)
+        // The vertical grounding (and manual Z alignment) goes into the animation frame, lowering
+        // or lifting the root like an animation would, so the copies the game makes for cloth,
+        // hair and the colliders carry it too. Only X/Y alignment stays on `obj[]` alone.
+        let frame_shift_z = if frame_shift_in_range(shift_z) {
+            shift_z
+        } else if shift_z.is_finite() && shift_z.abs() >= 0.002 {
+            shift_z.clamp(FRAME_SHIFT_MIN, FRAME_SHIFT_MAX)
         } else {
             0.0
         };
         SLOT_GROUND_Z_BITS[slot].store(frame_shift_z.to_bits(), Ordering::Release);
-        if frame_shift_z >= 0.002 {
+        if frame_shift_z != 0.0 {
             FRAME_SYNC_ACTIVE.store(true, Ordering::Release);
         } else if FRAME_SYNC_ACTIVE.load(Ordering::Acquire) {
             refresh_frame_sync_active();
         }
 
-        // Sync positive lifts (`> 1.00x`) across ALL THREE pose layers simultaneously:
+        // Sync the grounding shift across ALL THREE pose layers simultaneously:
         //   1. `frame_data` root Z (read by eyelashes/brows/face & subsequent `CopyJob`s)
         //   2. `local[root_sl].z` (matches Modmee `jiggle.inc:1035` so any later `crSkeleton::Update`
         //      from GTA VI IK/cloth/hair, `vi_body.dll`, or `face_sculpt` keeps exact grounded Z!)
@@ -3606,7 +3606,7 @@ mod runtime {
                             let last_fz = tr.last_written_frame_z();
                             LAST_WRITTEN_FRAME_Z_BITS[slot]
                                 .store(last_fz.to_bits(), Ordering::Release);
-                            obj_shift_z = if frame_shift_z >= 0.002 {
+                            obj_shift_z = if frame_shift_z != 0.0 {
                                 dz
                             } else {
                                 shift_z + dz
@@ -3620,9 +3620,9 @@ mod runtime {
                         }
                     }
                 }
-            } else if frame_shift_z >= 0.002 {
+            } else if frame_shift_z != 0.0 {
                 // Invoked from `hook_skel_update` (`0x04DA_4DB0`) after `PoseAndUpdateFused`:
-                // if `local[root_sl].z` already holds our written positive lift Z, `orig_skel_update`
+                // if `local[root_sl].z` already holds our written shift Z, `orig_skel_update`
                 // already propagated the exact Z lift into `obj[]` — do NOT double-shift!
                 let last_fz = f32::from_bits(LAST_WRITTEN_FRAME_Z_BITS[slot].load(Ordering::Acquire));
                 if let Some(lz) = local_root_z {
@@ -4191,15 +4191,14 @@ mod runtime {
     }
 
     /// Chained post-hook on `ColSet::Update(col_set, pose_ctx, filter)` (`0x0007_5A70`):
-    /// 1. Drops all 33 hair/body collision capsule transforms `[comp + 0x78]` by the exact missing
-    ///    `< 0.90x` grounding Z offset (`effective_scale * shift_z`) so shoulder/chest capsules never
-    ///    float `+12..20 cm` at chin/cheek height!
+    /// 1. Moves the hair/body collision capsule transforms `[comp + 0x78]` by the part of the
+    ///    skeleton shift that the animation frame does not carry (X/Y scene alignment).
     /// 2. Shifts the composite bound AABB (`[comp + 0x20/+0x30/+0x40]`) by the same delta so
     ///    broadphase hair collision never culls shifted capsules.
     ///
     /// Collider SIZE is left to the game: `ColSet::Update` and the bound loop after it already
     /// multiply every capsule by the ped's own scale lanes (`[pose_ctx + 0x10]` rows' `w + 1`), so
-    /// this hook only moves them by the grounding shift that the skeleton post-pass adds to `obj[]`.
+    /// this hook only moves them by the X/Y shift that the skeleton post-pass adds to `obj[]` alone.
     unsafe extern "win64" fn hook_col_set_update(col_set: usize, pose_ctx: usize, filter: usize) {
         let orig = ORIG_COL_SET_UPDATE.load(Ordering::Acquire);
         if orig == 0 {
@@ -6157,7 +6156,60 @@ mod tests {
     }
 
     #[test]
-    fn frame_shift_tracker_syncs_positive_lifts_and_never_drifts_on_negative_shifts() {
+    fn frame_shift_tracker_lowers_short_characters_in_every_frame_copy_without_drift() {
+        let tr = FrameShiftTracker::new();
+        let owner = 0xAAAA_0000usize;
+        let map = 0xBBBB_0000usize;
+        let state = 0x1000_0000usize;
+        let work = 0x2000_0000usize;
+        let hair_out = 0x3000_0000usize;
+        let cloth_out = 0x4000_0000usize;
+        let dz = foot_ground_local_dz(0.75);
+        assert!(dz < -0.10 && dz > -0.30, "0.75x lowers the root, got {dz}");
+        assert!(frame_shift_in_range(dz));
+        tr.note_pose_job(owner, map, work);
+
+        // Pose: the root goes down by dz in the frame itself, once.
+        let base = 0.012f32;
+        let (obj1, wr1) = tr.on_pose_update(work, base, dz);
+        assert!((obj1 - dz).abs() < 1e-5);
+        let z1 = wr1.expect("a lowering must be written into the frame");
+        assert!((z1 - (base + dz)).abs() < 1e-5);
+        let (obj2, wr2) = tr.on_pose_update(work, z1, dz);
+        assert!(obj2.abs() < 1e-6 && wr2.is_none(), "no double shift on re-pose");
+
+        // state -> work input discovers the state frame; work -> hair/cloth copies inherit the
+        // lowered root without shifting again.
+        assert!(tr.on_copy_job(work, state, 0x400, base, base, dz).is_none());
+        let (_, _) = tr.on_pose_update(work, base, dz);
+        assert!(tr.on_copy_job(hair_out, work, 0x180, z1, z1, dz).is_none());
+        assert!(tr.on_copy_job(cloth_out, work, 0x180, z1, z1, dz).is_none());
+
+        // work -> state stores the lowered frame; the next state -> work input strips it again.
+        let _ = tr.on_copy_job(state, work, 0x400, z1, z1, dz);
+        let clean = tr.on_copy_job(work, state, 0x400, z1, z1, dz).expect("input copy strips the shift");
+        assert!((clean - base).abs() < 1e-5, "persistent frames must not drift: {clean}");
+
+        // 100 frames of pose -> store -> input never move the base.
+        let mut z = clean;
+        for _ in 0..100 {
+            let (_, w) = tr.on_pose_update(work, z, dz);
+            let posed = w.unwrap_or(z);
+            let _ = tr.on_copy_job(state, work, 0x400, posed, posed, dz);
+            z = tr.on_copy_job(work, state, 0x400, posed, posed, dz).unwrap_or(posed);
+            assert!((z - base).abs() < 1e-5, "drifted to {z}");
+        }
+
+        // Back to vanilla: a recorded lowering is stripped.
+        let (_, w) = tr.on_pose_update(work, base, dz);
+        let lowered = w.unwrap_or(base + dz);
+        let (strip_obj, strip_wr) = tr.on_pose_update(work, lowered, 0.0);
+        assert!((strip_obj + dz).abs() < 1e-5);
+        assert!((strip_wr.unwrap() - base).abs() < 1e-5);
+    }
+
+    #[test]
+    fn frame_shift_tracker_syncs_positive_lifts_without_drift() {
         let tr = FrameShiftTracker::new();
         let owner = 0xAAAA_0000usize;
         let map = 0xBBBB_0000usize;
@@ -6169,14 +6221,6 @@ mod tests {
         assert!(dz > 0.15 && dz < 0.30);
 
         tr.note_pose_job(owner, map, work);
-
-        // 0. Regression guard: negative shifts (`< 0.0`, e.g. `-0.039 m` at 0.96x or `-0.20 m`)
-        //    MUST NEVER write to `crFrame` or accumulate upward `+Z` drift on hair/cloth buffers!
-        let (neg_obj_dz, neg_wr) = tr.on_pose_update(work, 0.0, -0.039);
-        assert!((neg_obj_dz - (-0.039)).abs() < 1e-6);
-        assert!(neg_wr.is_none(), "negative shift must never write to crFrame");
-        assert!(tr.on_copy_job(hair_out, work, 0x400, 0.0, 0.0, -0.039).is_none());
-        assert!(!tr.has_recorded_shift(), "negative shift must never leave recorded crFrame state");
 
         // 1. Fresh unshifted work frame posed in PoseAndUpdateFused -> full positive dz applied!
         let (obj_dz1, wr_z1) = tr.on_pose_update(work, 0.0, dz);
@@ -6271,6 +6315,10 @@ mod tests {
         // 2. Tall > 1.00x lift where `crFrame` ALREADY holds `+0.185 m`: ZERO double-shift!
         let d_tall = compute_col_set_missing_delta([0, 0, 185], 0.185, 1.25);
         assert!(d_tall[2].abs() < 1e-5, "must not double-shift positive crFrame lift: {d_tall:?}");
+
+        // 2b. A lowering the animation frame already carries is not added again.
+        let d_low = compute_col_set_missing_delta([0, 0, -184], -0.184, 0.706);
+        assert!(d_low[2].abs() < 1e-5, "frame-carried lowering must not double-shift: {d_low:?}");
 
         // 3. Vanilla 1.00x (`shift=0`): strict zero!
         let d_van = compute_col_set_missing_delta([0, 0, 0], 0.0, 0.942);
