@@ -6,17 +6,27 @@
 //! `u16 map[1140]` in the draw code (`PedDrawData_BuildBoneRemapBuffer`), so it must not be raised.
 //! The game removes duplicate parts only when two parts have the same skeleton-data id or the same
 //! root bone (`SkelParts_CollectDedupe`). CharEdit's 232-bone helper rig is cloned onto three
-//! pieces with different ids and roots, so it is counted three times (868 + 3 x 232 > 1141).
+//! pieces with different ids, so it can be counted three times (868 + 3 x 232 > 1141).
 //!
 //! The guard hooks `AnimSkel_SetParts` (GTA VI 1.0.2.1 `0x1447AF420`), which every path that can
 //! rebuild the player's skeleton goes through (`AnimSkel_MergeParts` from the ped and entity draw
-//! rebuilds, and the direct caller `0x1418C36B0`). When the parts it is given add up to more than
-//! [`MAX_TOTAL_BONES`], it hands the game a shorter list:
-//! 1. parts whose bones (apart from their root) all exist in a part already kept, newest first,
-//!    until the total fits (their bones are still in the skeleton, under the kept part);
-//! 2. if it is still over, the newest parts other than the body's own skeleton (part 0).
-//! Under the limit it changes nothing. Every time it acts it logs each part's ids, root tag and
-//! bone count, and `Height scale > Dump skeleton parts` logs the player's live parts on demand.
+//! rebuilds, and the direct caller `0x1418C36B0`). It only acts when the parts it is given add up
+//! to more than [`MAX_TOTAL_BONES`], i.e. only in a build the game would otherwise stop on. Then it
+//! hands the game a shorter list:
+//! 1. parts that are an EXACT duplicate of an earlier part in the list (same bone count and the same
+//!    bone tags, root included), newest first, only as many as needed. Partial overlaps never count.
+//! 2. if it is still over, the newest parts other than the body's own skeleton (part 0), as a last
+//!    resort so the game does not stop.
+//!
+//! Why an exact duplicate can go without changing what moves (checked in the game code): after the
+//! merge every user of a bone looks it up by tag through `crSkeleton_GetBoneIndexFromTag`
+//! (`0x1400746E0`), which searches the parts in list order and returns the FIRST part that has the
+//! tag (merged index = bones of the parts before it + the index inside that part). The per-mesh
+//! skinning map (`0x14032A510`, built by `PedDrawData_RebuildBoneLists` for every component and
+//! LOD) is made the same way, one tag at a time. So while a duplicate is in the skeleton, the
+//! meshes bound to it (and anything else that asks for those tags, such as soft-body and cloth
+//! bones) already resolve to the earlier copy; the later copy's bones are driven by nobody. The
+//! guard always keeps the earliest copy, so every tag still resolves to the same bones.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -43,16 +53,28 @@ pub struct Part {
     pub bones: u32,
     /// Already installed in the skeleton before this build (older than the new ones).
     pub installed: bool,
-    /// Sorted, unique tags of every bone but the root.
+    /// Tags of every bone, root included, sorted (duplicates kept). Complete only when its length
+    /// equals `bones`; an incomplete list never matches as a duplicate.
     pub tags: Vec<u32>,
+}
+
+impl Part {
+    fn tags_complete(&self) -> bool {
+        self.bones > 0 && self.tags.len() == self.bones as usize
+    }
+
+    /// Same bone count and the same tags, root included.
+    pub fn exact_duplicate_of(&self, other: &Part) -> bool {
+        self.tags_complete() && other.tags_complete() && self.bones == other.bones && self.tags == other.tags
+    }
 }
 
 /// Why a part was left out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reason {
-    /// Its non-root bones all exist in the kept part with this index.
+    /// Exact duplicate of the earlier, kept part with this index (which every tag lookup finds first).
     Duplicate { of: usize },
-    /// Still over the limit after the duplicates went: newest non-base part.
+    /// Still over the limit after the duplicates went: newest non-base part (last resort).
     OverLimit,
 }
 
@@ -74,19 +96,6 @@ pub fn total_bones(parts: &[Part]) -> u32 {
     parts.iter().map(|p| p.bones).sum()
 }
 
-fn is_subset(small: &[u32], big: &[u32]) -> bool {
-    small.iter().all(|t| big.binary_search(t).is_ok())
-}
-
-/// Builds the part list's full tag set (root included) for subset tests.
-fn full_tags(p: &Part) -> Vec<u32> {
-    let mut v = p.tags.clone();
-    if let Err(pos) = v.binary_search(&p.root_tag) {
-        v.insert(pos, p.root_tag);
-    }
-    v
-}
-
 /// Oldest first: the body's own skeleton (index 0), then parts already installed in list order,
 /// then the new ones in list order. The newest part is the last one.
 pub fn age_order(parts: &[Part]) -> Vec<usize> {
@@ -99,6 +108,16 @@ pub fn age_order(parts: &[Part]) -> Vec<usize> {
     order
 }
 
+/// For each part, the earliest part in LIST order that it exactly duplicates (that earlier copy is
+/// the one the game's tag lookup returns). The earliest copy itself maps to `None`.
+pub fn exact_duplicates(parts: &[Part]) -> Vec<Option<usize>> {
+    let mut dup_of: Vec<Option<usize>> = alloc::vec![None; parts.len()];
+    for i in 1..parts.len() {
+        dup_of[i] = (0..i).find(|&k| dup_of[k].is_none() && parts[i].exact_duplicate_of(&parts[k]));
+    }
+    dup_of
+}
+
 /// Decides which parts to leave out so the total fits in `cap`. `None` when it already fits
 /// (the guard then passes the game's list through untouched).
 pub fn plan(parts: &[Part], cap: u32) -> Option<Plan> {
@@ -107,24 +126,11 @@ pub fn plan(parts: &[Part], cap: u32) -> Option<Plan> {
         return None;
     }
     let order = age_order(parts);
-
-    // Pass 1: find duplicates, comparing each part with the older parts kept before it.
-    let mut kept: Vec<(usize, Vec<u32>)> = Vec::new();
-    let mut dup_of: Vec<Option<usize>> = alloc::vec![None; parts.len()];
-    for &i in &order {
-        let p = &parts[i];
-        if i != 0 && p.bones > 0 {
-            let probe: Vec<u32> = if p.tags.is_empty() { alloc::vec![p.root_tag] } else { p.tags.clone() };
-            if let Some((k, _)) = kept.iter().find(|(_, set)| is_subset(&probe, set)) {
-                dup_of[i] = Some(*k);
-                continue;
-            }
-        }
-        kept.push((i, full_tags(p)));
-    }
+    let dup_of = exact_duplicates(parts);
 
     let mut drops = Vec::new();
     let mut total = total_before;
+    // Pass 1: exact duplicates, newest first. The earliest copy always stays.
     for &i in order.iter().rev() {
         if total <= cap {
             break;
@@ -134,7 +140,7 @@ pub fn plan(parts: &[Part], cap: u32) -> Option<Plan> {
             drops.push((i, Reason::Duplicate { of }));
         }
     }
-    // Pass 2: newest non-base parts.
+    // Pass 2 (last resort): newest non-base parts.
     for &i in order.iter().rev() {
         if total <= cap {
             break;
@@ -153,8 +159,16 @@ pub fn describe_parts(parts: &[Part], plan: Option<&Plan>) -> String {
     let mut s = String::new();
     for (i, p) in parts.iter().enumerate() {
         let verdict = match plan.and_then(|pl| pl.drops.iter().find(|&&(d, _)| d == i)) {
-            Some((_, Reason::Duplicate { of })) => alloc::format!("DROPPED (duplicate of part {of})"),
-            Some((_, Reason::OverLimit)) => String::from("DROPPED (newest, over the limit)"),
+            Some((_, Reason::Duplicate { of })) => {
+                let k = &parts[*of];
+                alloc::format!(
+                    "DROPPED: exact duplicate ({} bones, same tags) of kept part {of} (id={:#010x} root_tag={:#06x}), which its meshes already use",
+                    p.bones, k.id, k.root_tag
+                )
+            }
+            Some((_, Reason::OverLimit)) => String::from(
+                "DROPPED (last resort: newest part, not a duplicate; meshes bound only to it lose their bones in this build)",
+            ),
             None => String::from("kept"),
         };
         let _ = writeln!(
@@ -227,13 +241,13 @@ mod runtime {
             root_name = rd::<u32>(bone_arr + BONE_NAME).unwrap_or(0);
             if with_tags {
                 tags.reserve(bones as usize);
-                for b in 1..bones.min(4096) as usize {
-                    if let Some(t) = rd::<u32>(bone_arr + b * BONE_STRIDE + BONE_TAG) {
-                        tags.push(t);
+                for b in 0..bones.min(4096) as usize {
+                    match rd::<u32>(bone_arr + b * BONE_STRIDE + BONE_TAG) {
+                        Some(t) => tags.push(t),
+                        None => break,
                     }
                 }
                 tags.sort_unstable();
-                tags.dedup();
             }
         }
         Some(Part { id, id2, root_tag, root_name, bones, installed, tags })
@@ -342,7 +356,7 @@ mod runtime {
         }
         let repeats = REPEATS.swap(0, Ordering::AcqRel);
         viper::log!(
-            "skeleton guard: {} parts / {} bones would pass the game's limit of {} (it stops at {}); \
+            "skeleton guard: this build would stop the game ({} parts / {} bones, limit {}, the game stops at {}); \
              gave it {kept} parts / {} bones, dropped {} (earlier situation repeated {repeats} more times):\n{}",
             infos.len(),
             plan.total_before,
@@ -453,15 +467,25 @@ mod tests {
     use super::*;
     use alloc::vec;
 
+    /// A part whose bones are `root` plus `tags`.
     fn part(id: u32, root: u32, tags: core::ops::Range<u32>, installed: bool) -> Part {
-        let tags: Vec<u32> = tags.collect();
-        Part { id, id2: id, root_tag: root, root_name: root, bones: tags.len() as u32 + 1, installed, tags }
+        let mut all: Vec<u32> = tags.collect();
+        all.push(root);
+        all.sort_unstable();
+        Part { id, id2: id, root_tag: root, root_name: root, bones: all.len() as u32, installed, tags: all }
     }
 
     #[test]
     fn under_the_limit_changes_nothing() {
         let parts = vec![part(1, 0, 1..868, true), part(2, 900, 1000..1231, false)];
         assert_eq!(total_bones(&parts), 868 + 232);
+        assert_eq!(plan(&parts, MAX_TOTAL_BONES), None);
+    }
+
+    #[test]
+    fn under_the_limit_keeps_even_exact_duplicates() {
+        let parts = vec![part(1, 0, 1..500, true), part(10, 7, 3000..3231, true), part(11, 7, 3000..3231, false)];
+        assert_eq!(total_bones(&parts), 500 + 2 * 232);
         assert_eq!(plan(&parts, MAX_TOTAL_BONES), None);
     }
 
@@ -476,17 +500,17 @@ mod tests {
     }
 
     #[test]
-    fn charedit_rig_cloned_three_times_keeps_one_copy() {
-        // Body (868) + the same 232-bone rig on three pieces with different ids and roots.
+    fn rig_cloned_three_times_keeps_the_first_copy() {
+        // Body (868) + the same 232-bone rig (same root tag) on three pieces with different ids.
         let parts = vec![
             part(1, 0, 1..868, true),
             part(10, 0x7001, 3000..3231, true),
-            part(11, 0x7002, 3000..3231, false),
-            part(12, 0x7003, 3000..3231, false),
+            part(11, 0x7001, 3000..3231, false),
+            part(12, 0x7001, 3000..3231, false),
         ];
         assert_eq!(total_bones(&parts), 868 + 3 * 232);
         let p = plan(&parts, MAX_TOTAL_BONES).unwrap();
-        // Newest copy goes first, then the next newest; the installed copy stays.
+        // Newest copy goes first, then the next; the first copy (which tag lookups find) stays.
         assert_eq!(p.drops, vec![(3, Reason::Duplicate { of: 1 }), (2, Reason::Duplicate { of: 1 })]);
         assert_eq!(p.total_after, 868 + 232);
         assert!(p.keeps(0) && p.keeps(1));
@@ -497,9 +521,9 @@ mod tests {
         // 700 + 3 x 200 = 1300: dropping one copy (1100) is enough.
         let parts = vec![
             part(1, 0, 1..700, true),
-            part(10, 0x7001, 3000..3199, false),
-            part(11, 0x7002, 3000..3199, false),
-            part(12, 0x7003, 3000..3199, false),
+            part(10, 9, 3000..3199, false),
+            part(11, 9, 3000..3199, false),
+            part(12, 9, 3000..3199, false),
         ];
         let p = plan(&parts, MAX_TOTAL_BONES).unwrap();
         assert_eq!(p.drops, vec![(3, Reason::Duplicate { of: 1 })]);
@@ -507,26 +531,48 @@ mod tests {
     }
 
     #[test]
-    fn newer_installed_order_prefers_dropping_new_parts() {
-        // The copy at index 1 is new, the one at index 2 already installed: index 1 is newer.
+    fn keeps_the_earliest_copy_in_list_order_even_if_it_is_new() {
+        // Index 1 is new, index 2 already installed: index 2 is the duplicate of index 1, because
+        // the game's tag lookup returns the earliest part in the list.
         let parts = vec![
             part(1, 0, 1..868, true),
-            part(10, 0x7001, 3000..3231, false),
-            part(11, 0x7002, 3000..3231, true),
-        ];
-        let p = plan(&parts, MAX_TOTAL_BONES).unwrap();
-        assert_eq!(p.drops, vec![(1, Reason::Duplicate { of: 2 })]);
-    }
-
-    #[test]
-    fn subset_of_a_kept_part_counts_as_duplicate() {
-        let parts = vec![
-            part(1, 0, 1..800, true),
-            part(10, 0x7001, 3000..3300, true),
-            part(11, 0x7002, 3100..3200, false), // bones all inside part 1's set
+            part(10, 9, 3000..3231, false),
+            part(11, 9, 3000..3231, true),
         ];
         let p = plan(&parts, MAX_TOTAL_BONES).unwrap();
         assert_eq!(p.drops, vec![(2, Reason::Duplicate { of: 1 })]);
+    }
+
+    #[test]
+    fn partial_overlap_is_never_a_duplicate() {
+        // Subset of a kept part.
+        let subset = vec![
+            part(1, 0, 1..800, true),
+            part(10, 9, 3000..3300, true),
+            part(11, 9, 3100..3200, false),
+        ];
+        assert_eq!(exact_duplicates(&subset), vec![None, None, None]);
+        // Same bones but a different root tag.
+        let other_root = vec![part(1, 0, 1..868, true), part(10, 0x7001, 3000..3231, true), part(11, 0x7002, 3000..3231, false)];
+        assert_eq!(exact_duplicates(&other_root), vec![None, None, None]);
+        // One bone more.
+        let longer = vec![part(1, 0, 1..868, true), part(10, 9, 3000..3231, true), part(11, 9, 3000..3232, false)];
+        assert_eq!(exact_duplicates(&longer), vec![None, None, None]);
+        // Over the limit these go through the last-resort pass instead.
+        let p = plan(&other_root, MAX_TOTAL_BONES).unwrap();
+        assert_eq!(p.drops, vec![(2, Reason::OverLimit)]);
+    }
+
+    #[test]
+    fn incomplete_tag_lists_never_match() {
+        let mut a = part(10, 9, 3000..3231, true);
+        let mut b = part(11, 9, 3000..3231, false);
+        assert!(b.exact_duplicate_of(&a));
+        b.tags.pop();
+        assert!(!b.exact_duplicate_of(&a));
+        a.tags.clear();
+        b = part(11, 9, 3000..3231, false);
+        assert!(!b.exact_duplicate_of(&a));
     }
 
     #[test]
@@ -544,23 +590,25 @@ mod tests {
     }
 
     #[test]
+    fn duplicates_go_before_any_unique_part() {
+        let parts = vec![
+            part(1, 0, 1..800, true),
+            part(10, 9, 3000..3199, true),
+            part(20, 8, 7000..7100, false), // unique and newest
+            part(11, 9, 3000..3199, true),  // exact duplicate of part 1
+        ];
+        let p = plan(&parts, MAX_TOTAL_BONES).unwrap();
+        assert_eq!(p.drops, vec![(3, Reason::Duplicate { of: 1 })]);
+        assert!(p.keeps(2));
+    }
+
+    #[test]
     fn never_drops_the_body_skeleton() {
         let parts = vec![part(1, 0, 1..1300, true), part(2, 9, 2000..2010, false)];
         let p = plan(&parts, MAX_TOTAL_BONES).unwrap();
         assert_eq!(p.drops, vec![(1, Reason::OverLimit)]);
         assert!(p.keeps(0));
         assert!(p.total_after > MAX_TOTAL_BONES);
-    }
-
-    #[test]
-    fn single_bone_parts_compare_by_root() {
-        let mut one = part(20, 42, 0..0, false);
-        one.bones = 1;
-        let parts = vec![part(1, 0, 1..1140, true), one];
-        // Tag 42 is in part 0's set, so the one-bone part is a duplicate of it.
-        let p = plan(&parts, MAX_TOTAL_BONES).unwrap();
-        assert_eq!(p.drops, vec![(1, Reason::Duplicate { of: 0 })]);
-        assert_eq!(p.total_after, 1140);
     }
 
     #[test]
@@ -575,12 +623,13 @@ mod tests {
     }
 
     #[test]
-    fn describe_marks_drops() {
-        let parts = vec![part(1, 0, 1..868, true), part(10, 7, 3000..3300, false), part(11, 8, 3000..3300, false)];
+    fn describe_names_the_covering_part() {
+        let parts = vec![part(1, 0, 1..600, true), part(10, 7, 3000..3300, false), part(11, 7, 3000..3300, false)];
         let p = plan(&parts, MAX_TOTAL_BONES).unwrap();
+        assert_eq!(p.drops, vec![(2, Reason::Duplicate { of: 1 })]);
         let s = describe_parts(&parts, Some(&p));
         assert!(s.contains("part  2"));
-        assert!(s.contains("DROPPED (duplicate of part 1)"));
+        assert!(s.contains("exact duplicate (301 bones, same tags) of kept part 1 (id=0x0000000a root_tag=0x0007)"));
         assert_eq!(s.lines().count(), 3);
     }
 }
