@@ -1214,6 +1214,11 @@ static TRACKED_HEAD_IDX: [AtomicI32; MAX_TRACKED_PEDS] = [
 static TRACKED_PELVIS_IDX: [AtomicI32; MAX_TRACKED_PEDS] = [const { AtomicI32::new(-2) }; MAX_TRACKED_PEDS];
 /// Cached `SKEL_L_Toe0` / `SKEL_R_Toe0` bone indices per tracked ped (`-2` = not looked up yet).
 static TRACKED_TOE_IDX: [[AtomicI32; 2]; MAX_TRACKED_PEDS] = [const { [const { AtomicI32::new(-2) }; 2] }; MAX_TRACKED_PEDS];
+/// Last foot correction per protagonist and foot: foot lift (deg x 100) and toe counter-turn
+/// (deg x 100), plus a key so the log line is written once per height.
+static SLOT_FOOT_LIFT_CDEG: [[AtomicI32; 2]; 2] = [[const { AtomicI32::new(0) }; 2], [const { AtomicI32::new(0) }; 2]];
+static SLOT_TOE_TURN_CDEG: [[AtomicI32; 2]; 2] = [[const { AtomicI32::new(0) }; 2], [const { AtomicI32::new(0) }; 2]];
+static SLOT_FOOT_LOG_KEY: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
 /// Cached `SKEL_L_Foot` / `SKEL_R_Foot` (ankle) bone indices per tracked ped.
 static TRACKED_FOOT_IDX: [[AtomicI32; 2]; MAX_TRACKED_PEDS] = [const { [const { AtomicI32::new(-2) }; 2] }; MAX_TRACKED_PEDS];
 /// Cached jiggle bone indices per tracked slot (`[entry * NUM_JIGGLE_BONES + b]`, `-2` = unresolved, `-1` = absent).
@@ -3057,6 +3062,11 @@ mod runtime {
         if slot >= 2 {
             return;
         }
+        for k in 0..2 {
+            SLOT_FOOT_LIFT_CDEG[slot][k].store(0, Ordering::Relaxed);
+            SLOT_TOE_TURN_CDEG[slot][k].store(0, Ordering::Relaxed);
+        }
+        SLOT_FOOT_LOG_KEY[slot].store(0, Ordering::Relaxed);
         SLOT_GROUND_Z_BITS[slot].store(0, Ordering::Release);
         for ax in 0..3 {
             SLOT_LAST_SHIFT_MM[slot][ax].store(0, Ordering::Release);
@@ -3760,7 +3770,12 @@ mod runtime {
         // Undo the game's foot reach (see `toe_lift`): with the body grounded, rotate each foot
         // about its ankle until its toe is back at the height a flat foot has above this
         // character's ground, then carry the toes and everything else below the foot along.
-        if ground_dz != 0.0 {
+        if ground_dz == 0.0 {
+            for k in 0..2 {
+                SLOT_FOOT_LIFT_CDEG[slot][k].store(0, Ordering::Relaxed);
+                SLOT_TOE_TURN_CDEG[slot][k].store(0, Ordering::Relaxed);
+            }
+        } else {
             let ground_local = GROUND_LOCAL + ground_dz;
             let target_toe = ground_local + TOE_CLEAR_LOCAL;
             for k in 0..2usize {
@@ -3797,6 +3812,7 @@ mod runtime {
                 let Some((axis, angle)) = toe_lift(ankle, toe, target_toe) else {
                     continue;
                 };
+                SLOT_FOOT_LIFT_CDEG[slot][k].store((angle * 5729.578) as i32, Ordering::Relaxed);
                 // Object-space rotation about the ankle -> the foot's local rotation:
                 // local' = inv(parent_obj) * delta * parent_obj * local.
                 let (sn, cs) = (sin_approx(angle * 0.5), sin_approx(angle * 0.5 + 1.570_796_3));
@@ -3848,6 +3864,23 @@ mod runtime {
                     let tpq = quat_norm(rd::<[f32; 4]>(obj_base + tpsl * 0x30).unwrap_or([0.0, 0.0, 0.0, 1.0]));
                     let tl = quat_norm(quat_mul([-tpq[0], -tpq[1], -tpq[2], tpq[3]], old_toe_q));
                     if tl.iter().all(|c| c.is_finite()) {
+                        // How far the toe's local rotation changed (deg), for the log.
+                        let old_tl = quat_norm(rd::<[f32; 4]>(pose_buf + tsl * 0x30).unwrap_or([0.0, 0.0, 0.0, 1.0]));
+                        let dot = (old_tl[0] * tl[0] + old_tl[1] * tl[1] + old_tl[2] * tl[2] + old_tl[3] * tl[3]).abs().min(1.0);
+                        let turn = 2.0 * libm_atan2(sqrt_f32((1.0 - dot * dot).max(0.0)), dot);
+                        SLOT_TOE_TURN_CDEG[slot][k].store((turn * 5729.578) as i32, Ordering::Relaxed);
+                        let key = (mult_x100 as u32) | 0x8000_0000;
+                        if k == 1 && SLOT_FOOT_LOG_KEY[slot].swap(key, Ordering::AcqRel) != key {
+                            let who = if slot == 0 { "Jason" } else { "Lucia" };
+                            viper::log!(
+                                "height: foot correction on {who} at {:.2}x: foot turned back L {:.1} / R {:.1} deg, toes counter-turned L {:.1} / R {:.1} deg",
+                                from_x100(mult_x100),
+                                SLOT_FOOT_LIFT_CDEG[slot][0].load(Ordering::Relaxed) as f32 / 100.0,
+                                SLOT_FOOT_LIFT_CDEG[slot][1].load(Ordering::Relaxed) as f32 / 100.0,
+                                SLOT_TOE_TURN_CDEG[slot][0].load(Ordering::Relaxed) as f32 / 100.0,
+                                SLOT_TOE_TURN_CDEG[slot][1].load(Ordering::Relaxed) as f32 / 100.0,
+                            );
+                        }
                         wr(pose_buf + tsl * 0x30, tl);
                         recompute_obj_from_parent(
                             pose_buf, obj_base, remap_base, total_bones, active_slots,
@@ -4834,6 +4867,13 @@ mod runtime {
                     let obj_base = pose_buf + n * 0x30 + 0x30;
                     let remap_base = pose_buf + n * 0x60 + 0x30;
                     let eff = read_live_scale(ped_addr).map_or(1.0, |(_, z)| z);
+                    viper::log!(
+                        "[PHYSICS DUMP] foot correction (last): foot turned back L {:.1} / R {:.1} deg, toes counter-turned L {:.1} / R {:.1} deg (0 at 1.00x: nothing runs there)",
+                        SLOT_FOOT_LIFT_CDEG[slot][0].load(Ordering::Relaxed) as f32 / 100.0,
+                        SLOT_FOOT_LIFT_CDEG[slot][1].load(Ordering::Relaxed) as f32 / 100.0,
+                        SLOT_TOE_TURN_CDEG[slot][0].load(Ordering::Relaxed) as f32 / 100.0,
+                        SLOT_TOE_TURN_CDEG[slot][1].load(Ordering::Relaxed) as f32 / 100.0,
+                    );
                     // World positions (ped matrix rows x effective scale + origin) and the ground
                     // straight below each bone, so a report shows exactly how far each part of the
                     // foot is above or in the ground, and how steeply the foot is pitched.
