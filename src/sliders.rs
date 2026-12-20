@@ -2714,6 +2714,9 @@ impl SliderStore {
             loaded: false,
         };
         crate::height::set_yield_in_intimacy(store.yield_scale_in_intimacy);
+        crate::bbc_host::set_external_yield_state(store.yield_scale_in_intimacy);
+        crate::bbc_host::set_external_slot_scale(0, store.leads[0].height());
+        crate::bbc_host::set_external_slot_scale(1, store.leads[1].height());
         crate::height::set_auto_align_config(store.auto_align_intimacy, store.align_contact_mode);
         store
     }
@@ -3347,8 +3350,10 @@ impl SliderStore {
         SLIDERS_YIELDING.store(self.cbbe_yielding(), Ordering::Release);
         SLIDERS_UNCAPPED.store(self.uncapped, Ordering::Release);
         crate::height::set_yield_in_intimacy(self.yield_scale_in_intimacy);
+        crate::bbc_host::set_external_yield_state(self.yield_scale_in_intimacy);
         crate::height::set_auto_align_config(self.auto_align_intimacy, self.align_contact_mode);
         for sl in 0..2 {
+            crate::bbc_host::set_external_slot_scale(sl, self.leads[sl].height());
             for ft in 0..2 {
                 if self.toe_rest[sl][ft].is_some() {
                     crate::height::set_toe_rest(sl, ft, self.toe_rest[sl][ft]);

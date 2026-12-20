@@ -5,7 +5,7 @@ use std::path::PathBuf;
 fn main() {
     println!("cargo:rerun-if-env-changed=VIPER_BBC_BUNDLE");
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
-    let default_bundle = manifest_dir.join("bbc_bundle").join("bbc_v20.vbbc");
+    let default_bundle = manifest_dir.join("bbc_bundle").join("am_sfw_v2.vbbc");
     println!("cargo:rerun-if-changed={}", default_bundle.display());
 
     let bundle_path = env::var("VIPER_BBC_BUNDLE")

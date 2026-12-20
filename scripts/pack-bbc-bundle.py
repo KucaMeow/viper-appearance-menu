@@ -29,15 +29,22 @@ MANAGED_DLLS = [
     "lucia_emotes.dll",
 ]
 
+SFW_ONLY_DLLS = [
+    "bbc_sfw.dll",
+    "vi_body.dll",
+    "lucia_emotes.dll",
+]
+
 
 def raw_deflate_best(data: bytes) -> bytes:
     comp = zlib.compressobj(9, zlib.DEFLATED, -15)
     return comp.compress(data) + comp.flush()
 
 
-def collect_entries(staged_dir: pathlib.Path):
+def collect_entries(staged_dir: pathlib.Path, sfw_only: bool = False):
     entries = []
-    for dll_name in MANAGED_DLLS:
+    dll_list = SFW_ONLY_DLLS if sfw_only else MANAGED_DLLS
+    for dll_name in dll_list:
         p = staged_dir / dll_name
         if not p.is_file():
             sys.exit(f"pack-bbc-bundle: missing required DLL: {p}")
@@ -106,13 +113,14 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--staged", required=True, type=pathlib.Path)
     ap.add_argument("--out", required=True, type=pathlib.Path)
+    ap.add_argument("--sfw-only", action="store_true", help="Pack SFW core only (vi_body + lucia_emotes + poses + presets; omits bbc_mods.dll)")
     ap.add_argument(
         "--tag",
-        default="bbc-v20 (bbc_mods v0.7.61+viper20, vi_body v1.4.5-viper7, lucia_emotes v0.1.5-viper)",
+        default="am-sfw-v2 (vi_body v1.4.5-viper8, lucia_emotes v0.1.5-viper)",
     )
     args = ap.parse_args()
 
-    entries = collect_entries(args.staged)
+    entries = collect_entries(args.staged, sfw_only=args.sfw_only)
     blob = build_vbbc(args.tag, entries)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_bytes(blob)

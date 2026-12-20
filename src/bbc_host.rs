@@ -1,48 +1,145 @@
-//! Native BBC Mods Plugin Host (`mods\bbc\*.dll`) + Embedded BBC Pack v20 Sync — zero `xinput1_4.dll` proxy required!
+//! Native SFW Plugin Host (`mods\bbc\*.dll`) + Embedded SFW Studio Bundle Sync — zero `xinput1_4.dll` proxy required!
 //!
-//! Embeds the compressed BBC Pack v20 bundle (`bbc_mods.dll`, `vi_body.dll`, `lucia_emotes.dll`,
+//! Embeds the compressed SFW Appearance Studio bundle (`bbc_sfw.dll`, `vi_body.dll`, `lucia_emotes.dll`,
 //! Lucia Emotes solo `.panim` poses, and VI Body Studio starter presets) directly inside
 //! `viper_appearance_menu.dll` (`src/bbc_bundle.rs`), keeps `<mods\bbc>` automatically synced via
 //! exact length + CRC32 verification (zero writes & zero decompression on steady-state launches),
-//! and initializes each plugin via `bbc_mod_init(title_base, title_tls_index)` before Appearance
-//! Menu hooks install.
+//! and initializes each plugin via `bbc_mod_init(title_base, title_tls_index)`.
+//!
+//! If an optional companion add-on has already loaded `bbc_mods.dll`, Appearance Menu skips
+//! `bbc_sfw.dll` automatically and attaches `vi_body.dll` + `lucia_emotes.dll` cleanly onto it.
 //!
 //! Strict VIper PE compliance:
 //! - `#![no_std]` + `alloc` only.
 //! - ZERO static imports (`imports=0`, `ep=0`, `tls=False`, `VIPER_LINK` exported):
 //!   all Win32 APIs are resolved dynamically from `kernel32.dll` via `viper_rt::win32::resolve_proc`.
-//! - Safe coexistence with `xinput1_4.dll` / VODKA loaders: checks `GetModuleHandleW(dll_name)`
-//!   before extracting or calling `LoadLibraryW` so already-loaded BBC DLLs are skipped cleanly
+//! - Safe coexistence with external loaders: checks `GetModuleHandleW(dll_name)`
+//!   before extracting or calling `LoadLibraryW` so already-loaded DLLs are skipped cleanly
 //!   with zero double-init.
 //! - Developer/user override escape hatch: drop an empty `bbc_override.txt` (or `.bbc_override`)
 //!   inside `mods\bbc\` or set `bbc_bundled = false` in `viper_appearance_menu.toml` to load
-//!   custom external BBC DLLs untouched.
+//!   custom external DLLs untouched.
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 static RAN: AtomicBool = AtomicBool::new(false);
 static VI_BODY_EXT_MENU_STATE: AtomicBool = AtomicBool::new(false);
+static EXT_YIELD_INTIMACY_STATE: AtomicBool = AtomicBool::new(true);
+static EXT_ALIGN_YIELDING: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+static EXT_SLOT_SCALE_X1000: [AtomicU32; 2] = [AtomicU32::new(1000), AtomicU32::new(1000)];
 static FN_VI_BODY_SET_EXT_MENU_OPEN: AtomicUsize = AtomicUsize::new(0);
 static FN_VI_BODY_NOTIFY_EXT_EDIT: AtomicUsize = AtomicUsize::new(0);
 static FN_BBC_MODS_SET_EXT_MENU_OPEN: AtomicUsize = AtomicUsize::new(0);
 
-/// Deterministic priority rank for known BBC plugin filenames (lower runs first).
+/// Returns `true` once `bbc_host::install` has executed.
+pub fn has_ran() -> bool {
+    RAN.load(Ordering::Acquire)
+}
+
+/// Returns `true` when Appearance Menu is open or previewing an item.
+pub fn menu_or_preview_open() -> bool {
+    VI_BODY_EXT_MENU_STATE.load(Ordering::Acquire)
+}
+
+/// Returns `true` when the `"Reset scale during intimacy"` toggle is ON.
+pub fn yield_in_intimacy_enabled() -> bool {
+    EXT_YIELD_INTIMACY_STATE.load(Ordering::Acquire)
+}
+
+/// Returns `true` when a companion add-on is actively requesting scale yield for `slot`.
+pub fn external_yield_active(slot: usize) -> bool {
+    slot < 2
+        && EXT_YIELD_INTIMACY_STATE.load(Ordering::Acquire)
+        && EXT_ALIGN_YIELDING[slot].load(Ordering::Acquire)
+}
+
+/// Publishes the current desired body scale multiplier for `slot` (`0` = Jason, `1` = Lucia).
+pub fn set_external_slot_scale(slot: usize, scale: f32) {
+    if slot >= 2 {
+        return;
+    }
+    let clamped = scale.clamp(0.50, 2.00);
+    let x1000 = (clamped * 1000.0 + 0.5) as u32;
+    EXT_SLOT_SCALE_X1000[slot].store(x1000, Ordering::Release);
+}
+
+/// Reads the current desired body scale multiplier for `slot`.
+pub fn external_slot_scale(slot: usize) -> f32 {
+    if slot >= 2 {
+        return 1.0;
+    }
+    EXT_SLOT_SCALE_X1000[slot].load(Ordering::Acquire) as f32 * 0.001
+}
+
+/// C-ABI state export read by companion add-ons:
+/// - bit 0 (`0x1`): Appearance Menu is currently open or previewing an item
+/// - bit 1 (`0x2`): `"Reset scale during intimacy"` toggle is ON
+#[unsafe(no_mangle)]
+pub extern "C" fn am_get_external_state() -> u32 {
+    let mut bits = 0u32;
+    if VI_BODY_EXT_MENU_STATE.load(Ordering::Acquire) {
+        bits |= 1;
+    }
+    if EXT_YIELD_INTIMACY_STATE.load(Ordering::Acquire) {
+        bits |= 2;
+    }
+    bits
+}
+
+/// C-ABI export returning the desired body scale multiplier (`0.50..=2.00`) for `slot`.
+#[unsafe(no_mangle)]
+pub extern "C" fn am_get_slot_scale(slot: u32) -> f32 {
+    external_slot_scale(slot as usize)
+}
+
+/// C-ABI coordination export allowing a companion add-on to push live manual + auto alignment
+/// offsets (in mm) and intimacy yield/car-scene flags directly into Appearance Menu's height
+/// pipeline in one atomic pass (zero double-hooks on `0x04DA_5740`).
 ///
-/// Order matters:
-/// 1. `bbc_mods.dll` MUST load first so the BBC SDK, VISF, undress/wardrobe, and built-in
-///    Character Swap (Lucia / Mandy / Vicki) initialize cleanly.
-/// 2. `vi_body.dll` loads second, registering against `bbc_sdk_*` and chaining cleanly.
-/// 3. `lucia_emotes.dll` loads third, chaining cleanly on top of undress/wheel/tab hooks.
-/// 4. `salon_plus.dll` loads fourth, chaining cleanly on top of BBC SDK / Wardrobe.
-/// 5. `mandy_overhaul.dll` loads fifth ONLY when `bbc_mods.dll` is NOT present (standalone
-///    `mandy_overhaul.dll` is incompatible with `bbc_mods.dll`'s built-in Character Swap and
-///    permanently locks Lucia to Mandy if loaded first!).
-/// 6. Any other `*.dll` loads after in lexicographical order.
+/// `flags`:
+/// - bit 0 (`0x1`): `yielding` (temporarily yield custom scale to `1.00x`)
+/// - bit 1 (`0x2`): `in_car_scene` (disable foot-grounding Z shift during seated car scenes)
+#[unsafe(no_mangle)]
+pub extern "C" fn am_set_external_align(
+    slot: u32,
+    mx: i32,
+    my: i32,
+    mz: i32,
+    ax: i32,
+    ay: i32,
+    az: i32,
+    flags: u32,
+) {
+    let sl = slot as usize;
+    if sl >= 2 {
+        return;
+    }
+    crate::height::set_align_axis_mm(sl, 0, mx);
+    crate::height::set_align_axis_mm(sl, 1, my);
+    crate::height::set_align_axis_mm(sl, 2, mz);
+    crate::height::set_auto_align_mm(sl, [ax, ay, az]);
+    let req_yield = (flags & 1) != 0;
+    EXT_ALIGN_YIELDING[sl].store(req_yield, Ordering::Release);
+    let want_yield = req_yield && EXT_YIELD_INTIMACY_STATE.load(Ordering::Acquire);
+    crate::height::set_slot_yielding(sl, want_yield);
+    crate::height::set_external_in_car(sl, (flags & 2) != 0);
+}
+
+pub fn set_external_yield_state(yield_on: bool) {
+    EXT_YIELD_INTIMACY_STATE.store(yield_on, Ordering::Release);
+    if !yield_on {
+        EXT_ALIGN_YIELDING[0].store(false, Ordering::Release);
+        EXT_ALIGN_YIELDING[1].store(false, Ordering::Release);
+        crate::height::set_slot_yielding(0, false);
+        crate::height::set_slot_yielding(1, false);
+    }
+}
+
 fn plugin_priority(name_lower: &str) -> u8 {
     match name_lower {
-        "bbc_mods.dll" => 0,
+        "bbc_sfw.dll" => 0,
         "vi_body.dll" => 1,
         "lucia_emotes.dll" => 2,
         "salon_plus.dll" => 3,
@@ -52,14 +149,14 @@ fn plugin_priority(name_lower: &str) -> u8 {
 }
 
 /// Deduplicates `(name_lower, full_path)` entries by lowercase filename (preserving first-found
-/// directory priority), filters out conflicting standalone plugins (`salon_plus.dll`, whose
-/// `retain=1` snaps hair back every 150 ms and fights Appearance Menu hair changes; plus
-/// standalone `mandy_overhaul.dll` whenever `bbc_mods.dll` is present), and sorts them into
-/// deterministic BBC init order:
-/// 1. `bbc_mods.dll`
-/// 2. `vi_body.dll`
-/// 3. `lucia_emotes.dll`
-/// 4. `mandy_overhaul.dll` (only when `bbc_mods.dll` is absent)
+/// directory priority), filters out conflicting or companion-owned plugins (`bbc_mods.dll` is
+/// owned exclusively by the companion add-on; `salon_plus.dll` fights AM hair; standalone
+/// `mandy_overhaul.dll` is skipped whenever `bbc_sfw.dll` is present), and sorts into deterministic
+/// SFW init order:
+/// 1. `bbc_sfw.dll` (SFW Character Swap Lucia/Mandy/Vicki + Mod Settings SDK; skipped if companion `bbc_mods.dll` is already loaded!)
+/// 2. `vi_body.dll` (Body Studio + VICBBE)
+/// 3. `lucia_emotes.dll` (Lucia Emotes)
+/// 4. `mandy_overhaul.dll` (only when `bbc_sfw.dll` is absent)
 /// 5. Any other `*.dll` sorted lexicographically by lowercase filename.
 pub fn order_plugin_candidates(paths: Vec<(String, String)>) -> Vec<(String, String)> {
     let mut deduped: Vec<(String, String)> = Vec::new();
@@ -71,9 +168,9 @@ pub fn order_plugin_candidates(paths: Vec<(String, String)>) -> Vec<(String, Str
             deduped.push((name_lower, full_path));
         }
     }
-    deduped.retain(|(n, _)| n != "salon_plus.dll");
-    let has_bbc_mods = deduped.iter().any(|(n, _)| n == "bbc_mods.dll");
-    if has_bbc_mods {
+    deduped.retain(|(n, _)| n != "salon_plus.dll" && n != "bbc_mods.dll");
+    let has_bbc_sfw = deduped.iter().any(|(n, _)| n == "bbc_sfw.dll");
+    if has_bbc_sfw {
         deduped.retain(|(n, _)| n != "mandy_overhaul.dll");
     }
     deduped.sort_by(|(a, _), (b, _)| {
@@ -809,21 +906,32 @@ mod runtime {
         }
         let saw_salon_plus = raw_candidates.iter().any(|(n, _)| n == "salon_plus.dll");
         let saw_mandy = raw_candidates.iter().any(|(n, _)| n == "mandy_overhaul.dll");
-        let saw_bbc = raw_candidates.iter().any(|(n, _)| n == "bbc_mods.dll");
-        let bbc_already_loaded = {
+        let saw_sfw = raw_candidates.iter().any(|(n, _)| n == "bbc_sfw.dll");
+        let companion_bbc_handle = {
             let w = to_wide_nul("bbc_mods.dll");
-            !unsafe { (k32.get_module_handle_w)(w.as_ptr()) }.is_null()
+            unsafe { (k32.get_module_handle_w)(w.as_ptr()) }
         };
+        let bbc_already_loaded = !companion_bbc_handle.is_null();
+        if bbc_already_loaded {
+            // Bind companion menu-gate export so opening Appearance Menu suppresses companion prompts!
+            unsafe { bind_bbc_mods_exports(&k32, companion_bbc_handle) };
+        }
         let mut candidates = order_plugin_candidates(raw_candidates);
+        if bbc_already_loaded {
+            candidates.retain(|(n, _)| n != "bbc_sfw.dll");
+            viper::log!(
+                "bbc_host: companion runtime already loaded — skipping standalone bbc_sfw.dll and attaching Body Studio + Lucia Emotes cleanly"
+            );
+        }
         if saw_salon_plus {
             viper::log!(
                 "bbc_host: skipping salon_plus.dll (Appearance Menu + vi_body.dll already handle hair unlock & persistence; salon_plus retain=1 reverts Appearance Menu hair)"
             );
         }
-        if saw_mandy && (saw_bbc || bbc_already_loaded) {
+        if saw_mandy && (saw_sfw || bbc_already_loaded) {
             candidates.retain(|(n, _)| n != "mandy_overhaul.dll");
             viper::log!(
-                "bbc_host: skipping standalone mandy_overhaul.dll (bbc_mods.dll already provides Character Swap for Lucia/Mandy/Vicki)"
+                "bbc_host: skipping standalone mandy_overhaul.dll (Character Swap for Lucia/Mandy/Vicki is already active)"
             );
         }
         if candidates.is_empty() {
@@ -887,6 +995,45 @@ mod runtime {
             crate::sliders::reprobe_external_body_mod();
         }
     }
+
+    /// Returns `true` when the optional companion mod (`viper_spicy_manager.dll`) is installed in
+    /// the active `mods\` directory AND `bbc_mods.dll` has not yet been loaded into this process.
+    /// In that case Appearance Menu defers `bbc_host::install` until the companion finishes
+    /// loading `bbc_mods.dll` moments later during `viper_early_init` (and notifies `am_on_companion_ready`).
+    pub fn should_defer_for_companion() -> bool {
+        let Some(k32) = (unsafe { resolve_k32() }) else {
+            return false;
+        };
+        // If `bbc_mods.dll` is ALREADY loaded, no deferral is needed — we can skip `bbc_sfw.dll` immediately!
+        let w_bbc = to_wide_nul("bbc_mods.dll");
+        if !unsafe { (k32.get_module_handle_w)(w_bbc.as_ptr()) }.is_null() {
+            return false;
+        }
+        let check_dir = |base: &str| -> bool {
+            let p1 = crate::bbc_bundle::join_win_path(base, "viper_spicy_manager.dll");
+            if file_exists(&k32, &p1) {
+                return true;
+            }
+            let p2 = crate::bbc_bundle::join_win_path(base, "mods\\viper_spicy_manager.dll");
+            file_exists(&k32, &p2)
+        };
+        if let Some(vm) = win32::env_var("VIPER_MODS_DIR") {
+            if check_dir(&vm) {
+                return true;
+            }
+        }
+        if let Some(ed) = exe_dir(&k32) {
+            if check_dir(&ed) {
+                return true;
+            }
+        }
+        if let Some(cwd) = current_dir(&k32) {
+            if check_dir(&cwd) {
+                return true;
+            }
+        }
+        false
+    }
 }
 
 #[cfg(not(all(not(test), target_os = "windows", target_arch = "x86_64")))]
@@ -894,6 +1041,15 @@ mod runtime {
     pub fn load_plugins(_bbc_bundled: bool) {}
     pub fn set_vi_body_external_menu_open(_open: bool) {}
     pub fn notify_vi_body_external_appearance_edit(_delay_ms: u32) {}
+    pub fn should_defer_for_companion() -> bool {
+        false
+    }
+}
+
+/// Returns `true` when Appearance Menu should wait for the companion add-on's `register()` to
+/// finish loading `bbc_mods.dll` before attaching `vi_body.dll` + `lucia_emotes.dll`.
+pub fn should_defer_for_companion() -> bool {
+    runtime::should_defer_for_companion()
 }
 
 /// Pauses `vi_body [persist]` and `acc_guard` while Appearance Menu is open or previewing.
@@ -927,13 +1083,14 @@ mod tests {
     use alloc::vec;
 
     #[test]
-    fn orders_bbc_plugins_deterministically_and_skips_mandy_when_bbc_mods_present() {
+    fn orders_sfw_plugins_deterministically_and_skips_companion_and_mandy() {
         let raw = vec![
             (String::from("zebra_mod.dll"), String::from(r"C:\a\zebra_mod.dll")),
             (String::from("salon_plus.dll"), String::from(r"C:\a\salon_plus.dll")),
             (String::from("lucia_emotes.dll"), String::from(r"C:\a\lucia_emotes.dll")),
             (String::from("mandy_overhaul.dll"), String::from(r"C:\a\mandy_overhaul.dll")),
             (String::from("vi_body.dll"), String::from(r"C:\a\vi_body.dll")),
+            (String::from("bbc_sfw.dll"), String::from(r"C:\a\bbc_sfw.dll")),
             (String::from("bbc_mods.dll"), String::from(r"C:\a\bbc_mods.dll")),
             (String::from("alpha_mod.dll"), String::from(r"C:\a\alpha_mod.dll")),
             // Duplicate from a lower-priority directory must be ignored
@@ -945,15 +1102,28 @@ mod tests {
         assert_eq!(
             names,
             vec![
-                "bbc_mods.dll",
+                "bbc_sfw.dll",
                 "vi_body.dll",
                 "lucia_emotes.dll",
                 "alpha_mod.dll",
                 "zebra_mod.dll",
             ]
         );
-        // First path won for vi_body.dll (index 1 after bbc_mods)
+        // First path won for vi_body.dll (index 1 after bbc_sfw)
         assert_eq!(ordered[1].1, r"C:\a\vi_body.dll");
+    }
+
+    #[test]
+    fn external_state_bits_track_menu_and_yield_cleanly() {
+        set_external_yield_state(true);
+        VI_BODY_EXT_MENU_STATE.store(false, Ordering::Release);
+        assert_eq!(am_get_external_state(), 2);
+        VI_BODY_EXT_MENU_STATE.store(true, Ordering::Release);
+        assert_eq!(am_get_external_state(), 3);
+        set_external_yield_state(false);
+        assert_eq!(am_get_external_state(), 1);
+        VI_BODY_EXT_MENU_STATE.store(false, Ordering::Release);
+        set_external_yield_state(true);
     }
 
     #[test]

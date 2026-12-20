@@ -356,19 +356,20 @@ mod tests {
     }
 
     #[test]
-    fn embedded_bbc_v20_bundle_integrity_if_present() {
+    fn embedded_sfw_bundle_integrity_if_present() {
         if !has_embedded_bundle() {
             return;
         }
         let arch = embedded_bundle().expect("embedded VBBC bundle must parse cleanly");
-        assert!(arch.tag.contains("bbc-v20"), "unexpected tag: {}", arch.tag);
+        assert!(arch.tag.contains("am-sfw-v2"), "unexpected tag: {}", arch.tag);
         let dlls: Vec<&str> = arch
             .entries
             .iter()
             .filter(|e| e.kind == EntryKind::ManagedDll)
             .map(|e| e.rel_path)
             .collect();
-        assert_eq!(dlls, vec!["bbc_mods.dll", "vi_body.dll", "lucia_emotes.dll"]);
+        assert_eq!(dlls, vec!["bbc_sfw.dll", "vi_body.dll", "lucia_emotes.dll"]);
+        assert!(!dlls.contains(&"bbc_mods.dll"), "AM 2.0 SFW bundle must not embed bbc_mods.dll");
         let pose_cnt = arch.entries.iter().filter(|e| e.kind == EntryKind::PoseAsset).count();
         let preset_cnt = arch.entries.iter().filter(|e| e.kind == EntryKind::StarterPreset).count();
         assert_eq!(pose_cnt, 13, "expected 12 .panim + poses.json");

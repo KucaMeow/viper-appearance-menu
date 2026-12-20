@@ -1,5 +1,13 @@
 # Changelog
 
+## v2.0.0-beta.1
+
+Pure SFW mainline split from combined `v0.1.22-beta.95` with 100% UI & feature parity for all appearance, body, character-swap, and physics features:
+
+- **100% SFW Core (`am_sfw_v2.vbbc`)**: Retains integrated **Body Studio** (`vi_body.dll v1.4.5-viper8`), **VICBBE** body sliders & 14 starter presets, **Mandy & Vicki Character Swap** + Wardrobe tab (via SFW `bbc_sfw.dll` with zero intimacy engine), **Lucia Emotes** (`lucia_emotes.dll v0.1.5-viper` + 13 solo poses), **38-Slider Face Sculptor**, **Height Scale (`0.50x–2.00x`)** with live cloth & strand-hair physics, **Independent Head Size Scale (`25%–300%`)**, **Full 5-Zone Jiggle Physics**, **Native Wardrobe tab**, **Favorites**, and the unified glass-panel Studio UI (`Screen.hx` untouched).
+- **Moved to Optional Companion Add-on**: Removed the Intimacy & Scene Alignment menu page, `align_*` hotkeys, and intimacy log/runtime polling from Appearance Menu.
+- **Seamless Companion Cooperation**: Kept the `"Reset scale during intimacy"` toggle (with note `"Requires the companion add-on."`) and added VIper bus exports (`am_on_companion_ready`, `am_get_state`, `am_set_align`) + events (`am:menu_state`, `am:intimacy_yield`) plus automatic `bbc_sfw.dll` deferral when a companion runtime is installed so both mods share one host with zero hook conflicts.
+
 ## v0.1.22-beta.95
 
 Fix for bobinson's beta.94 report:

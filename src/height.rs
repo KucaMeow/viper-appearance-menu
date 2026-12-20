@@ -2103,6 +2103,28 @@ pub fn auto_align_telemetry(slot: usize) -> AutoAlignTelemetry {
     }
 }
 
+static EXTERNAL_IN_CAR: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+
+pub fn set_auto_align_mm(slot: usize, mm: [i32; 3]) {
+    if slot >= 2 {
+        return;
+    }
+    for ax in 0..3 {
+        let clamped = mm[ax].clamp(-AUTO_ALIGN_MAX_MM, AUTO_ALIGN_MAX_MM);
+        SLOT_AUTO_ALIGN_MM[slot][ax].store(clamped, Ordering::Release);
+    }
+}
+
+pub fn set_external_in_car(slot: usize, in_car: bool) {
+    if slot < 2 {
+        EXTERNAL_IN_CAR[slot].store(in_car, Ordering::Release);
+    }
+}
+
+pub fn external_in_car(slot: usize) -> bool {
+    slot < 2 && EXTERNAL_IN_CAR[slot].load(Ordering::Acquire)
+}
+
 pub fn get_auto_align_mm(slot: usize) -> [i32; 3] {
     if slot >= 2 {
         return [0; 3];
@@ -5132,39 +5154,25 @@ mod runtime {
         out
     }
 
-    fn wide_exists(path: &str) -> bool {
-        viper_rt::sys::file_stamp(&viper_rt::sys::WidePath::join(&[], path)).is_some()
-    }
-
-    fn wide_read(path: &str) -> Option<String> {
-        let bytes = viper_rt::sys::read_file(&viper_rt::sys::WidePath::join(&[], path), 64 * 1024)?;
-        Some(String::from_utf8_lossy(&bytes).into_owned())
-    }
-
-    /// Hot-CofVIe now (see `hotcofvie_detect`): a loaded `hotcofvie*` module or core copy, or
-    /// `hotcofvie.asi` in the plugins folder of a VISE install. VISE alone is not Hot-CofVIe.
-    pub fn detect_hotcofvie() -> Option<crate::hotcofvie_detect::Found> {
-        static LOGGED: AtomicBool = AtomicBool::new(false);
-        let modules = unsafe { peb_module_paths() };
-        let exe = String::from_utf16_lossy(&viper_rt::sys::exe_dir());
-        let mut runners = Vec::new();
+    /// Generic SFW check for VISE script extender (`vise_core.dll` loaded or present beside the
+    /// game executable) so `PoseAndUpdateFused` (`0x04DA_5740`) defers cleanly when VISE `.asi`
+    /// plugins are installed and chains right after them.
+    pub fn is_vise_present() -> bool {
+        if unsafe { peb_module_dir("vise_core.dll").is_some() } {
+            return true;
+        }
+        let exe = viper_rt::sys::exe_dir();
         if !exe.is_empty() {
-            if let Some(up) = parent_dir_u16(&exe.encode_utf16().collect::<Vec<u16>>()) {
-                runners.push(String::from_utf16_lossy(up));
+            if viper_rt::sys::file_stamp(&viper_rt::sys::WidePath::join(&[&exe], "vise_core.dll")).is_some() {
+                return true;
             }
-            runners.insert(0, exe);
-        }
-        let found = crate::hotcofvie_detect::detect(&modules, &runners, &wide_exists, &wide_read);
-        if let Some(f) = &found {
-            if !LOGGED.swap(true, Ordering::AcqRel) {
-                viper::log!("hotcofvie: found ({f:?})");
+            if let Some(up) = parent_dir_u16(&exe) {
+                if viper_rt::sys::file_stamp(&viper_rt::sys::WidePath::join(&[up], "vise_core.dll")).is_some() {
+                    return true;
+                }
             }
         }
-        found
-    }
-
-    pub fn is_hotcofvie_present() -> bool {
-        detect_hotcofvie().is_some()
+        false
     }
 
     /// CharEdit runs as a VISE plugin (`plugins/charedit.asi`, its data in `plugins/charedit/`).
@@ -5238,7 +5246,7 @@ mod runtime {
                 };
                 if first_byte == 0xE9 {
                     viper::log!(
-                        "height: chained PoseAndUpdateFused cleanly after VISE/Hot-CofVIe ({:?})",
+                        "height: chained PoseAndUpdateFused cleanly after external VISE plugin ({:?})",
                         res
                     );
                 } else {
@@ -5275,13 +5283,13 @@ mod runtime {
             let is_vanilla = base != 0
                 && (RVA_CR_SKELETON_POSE_UPDATE as usize) < size
                 && unsafe { *((base + RVA_CR_SKELETON_POSE_UPDATE as usize) as *const u8) } != 0xE9;
-            is_vanilla && is_hotcofvie_present()
+            is_vanilla && is_vise_present()
         };
         let m_pose: Result<&'static str, String> = if defer_pose {
             POSE_DEFER_START_MS.store(viper_rt::sys::now_ms(), Ordering::Release);
             POSE_HOOK_DEFERRED.store(true, Ordering::Release);
             viper::log!(
-                "height: deferring PoseAndUpdateFused (0x04DA5740) so VISE/Hot-CofVIe can register its strict 19-byte hook first"
+                "height: deferring PoseAndUpdateFused (0x04DA5740) so VISE plugins can register their strict 19-byte hook first"
             );
             Ok("deferred-for-vise")
         } else {
@@ -5796,41 +5804,8 @@ mod runtime {
         Some(String::from_utf8_lossy(&bytes).into_owned())
     }
 
-    fn resolve_hotcofvie_log_path(now_ms: u64) -> Option<viper_rt::sys::WidePath> {
-        {
-            let guard = HC_LOG_PATH_CACHE.lock();
-            if let Some(p) = guard.as_ref() {
-                return Some(p.clone());
-            }
-        }
-        let last_probe = HC_LOG_PROBE_MS.load(Ordering::Acquire);
-        if last_probe != 0 && now_ms.saturating_sub(last_probe) < 30_000 {
-            return None;
-        }
-        HC_LOG_PROBE_MS.store(now_ms.max(1), Ordering::Release);
-
-        let mut candidates: Vec<viper_rt::sys::WidePath> = Vec::new();
-        if let Some(dir) = detect_hotcofvie().and_then(|f| f.plugins_dir()) {
-            candidates.push(viper_rt::sys::WidePath::join(&[], &format!("{dir}\\hotcofvie\\hotcofvie.log")));
-        }
-        for cand in candidates {
-            if viper_rt::sys::file_stamp(&cand).is_some() {
-                *HC_LOG_PATH_CACHE.lock() = Some(cand.clone());
-                return Some(cand);
-            }
-        }
+    pub fn poll_hotcofvie_log_text(_now_ms: u64, _last_stamp: &mut (u64, u64)) -> Option<String> {
         None
-    }
-
-    pub fn poll_hotcofvie_log_text(now_ms: u64, last_stamp: &mut (u64, u64)) -> Option<String> {
-        let path = resolve_hotcofvie_log_path(now_ms)?;
-        let stamp = viper_rt::sys::file_stamp(&path)?;
-        if stamp == *last_stamp {
-            return None;
-        }
-        *last_stamp = stamp;
-        let bytes = read_file_tail(&path, 16_384)?;
-        Some(String::from_utf8_lossy(&bytes).into_owned())
     }
 }
 
@@ -5899,15 +5874,7 @@ mod runtime {
         None
     }
 
-    pub fn is_hotcofvie_present() -> bool {
-        false
-    }
-
     pub fn tick_deferred_pose_hook(_now_ms: u64) {}
-
-    pub fn poll_hotcofvie_log_text(_now_ms: u64, _last_stamp: &mut (u64, u64)) -> Option<String> {
-        None
-    }
 
     pub fn is_charedit_present() -> bool {
         false
@@ -6022,11 +5989,6 @@ pub fn poll_bbc_log_text(last_stamp: &mut (u64, u64)) -> Option<String> {
     runtime::poll_bbc_log_text(last_stamp)
 }
 
-#[allow(dead_code)]
-pub fn is_hotcofvie_present() -> bool {
-    runtime::is_hotcofvie_present()
-}
-
 pub fn is_charedit_present() -> bool {
     runtime::is_charedit_present()
 }
@@ -6042,10 +6004,6 @@ pub fn skeleton_total_bones(ped_addr: usize) -> Option<i32> {
 
 pub fn tick_deferred_pose_hook(now_ms: u64) {
     runtime::tick_deferred_pose_hook(now_ms);
-}
-
-pub fn poll_hotcofvie_log_text(now_ms: u64, last_stamp: &mut (u64, u64)) -> Option<String> {
-    runtime::poll_hotcofvie_log_text(now_ms, last_stamp)
 }
 
 #[allow(dead_code)]
