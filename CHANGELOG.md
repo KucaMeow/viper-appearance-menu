@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.0.0-beta.3
+
+- **Updated embedded SFW bundle (`am-sfw-v3`) with `lucia_emotes.dll v0.1.6-viper`**:
+  - Queries `bbc_mods_is_scene_active()` dynamically (when Spicy Manager's intimacy runtime is active) so pressing `LB`/`RB` during an intimacy scene can no longer accidentally enter the 4th `EMOTES` wheel tab or trigger a looping native dance mid-scene.
+  - Selecting `Stop Emote` on the Emotes wheel now ALWAYS unfreezes and force-clears ped tasks (`CLEAR_PED_TASKS_IMMEDIATELY`) even if no active emote was tracked, guaranteeing recovery from any stuck looping dance.
+- **Deferred `fallback_guard::install_detector()` (`0x0277_8520`) into `install_post_bbc()`**: Restores 100% fresh entry bytes for `bbc_mods.dll`'s Character Swap hook (`S_APPLY_OUTFIT`) before Appearance Menu's observer chains cleanly on top.
+
 ## v2.0.0-beta.2
 
 Fix for `bobinson`'s Step 5 split test report (scale fighting in intimacy + guaranteed per-mod log file):

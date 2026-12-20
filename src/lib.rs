@@ -159,12 +159,13 @@ fn register(m: &mut Mod) {
             return;
         }
         bbc_host::install(load_bbc_plugins, bbc_bundled);
+        fallback_guard::install_detector();
         sliders::install(cbbe_compat_mode);
         wardrobe_native::install(native_wardrobe_on);
         height::install();
         skel_guard::install();
         hair_hit::install();
-        viper::log!("appearance_menu: post-BBC hooks installed (bbc -> sliders -> wardrobe_native -> height -> skel_guard -> hair_hit)");
+        viper::log!("appearance_menu: post-BBC hooks installed (bbc -> fallback_guard -> sliders -> wardrobe_native -> height -> skel_guard -> hair_hit)");
     };
     if !defer_for_companion {
         install_post_bbc();
@@ -211,7 +212,6 @@ fn register(m: &mut Mod) {
         },
     );
     camera::install();
-    fallback_guard::install_detector();
     studio_mouse::install();
     let wardrobe = Wardrobe {
         mine_only: m.setting_bool("only_my_character").unwrap_or(true),
