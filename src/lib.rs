@@ -184,13 +184,21 @@ fn register(m: &mut Mod) {
     // Companion state & alignment exports (works identically in statically patched and hot-reloaded builds).
     m.export(
         "am_get_state",
-        "Returns (menu_open, yield_scale_in_intimacy, jason_scale, lucia_scale).",
+        "Returns (menu_open, yield_scale_in_intimacy, jason_scale, lucia_scale, j_shift_x/y/z_mm, l_shift_x/y/z_mm).",
         |_g, _args| {
+            let sh0 = height::last_shift_mm(0);
+            let sh1 = height::last_shift_mm(1);
             Ok(Args::new()
                 .with(bbc_host::menu_or_preview_open())
                 .with(bbc_host::yield_in_intimacy_enabled())
                 .with(f64::from(bbc_host::external_slot_scale(0)))
-                .with(f64::from(bbc_host::external_slot_scale(1))))
+                .with(f64::from(bbc_host::external_slot_scale(1)))
+                .with(i64::from(sh0[0]))
+                .with(i64::from(sh0[1]))
+                .with(i64::from(sh0[2]))
+                .with(i64::from(sh1[0]))
+                .with(i64::from(sh1[1]))
+                .with(i64::from(sh1[2])))
         },
     );
     m.export(

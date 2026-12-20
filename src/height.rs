@@ -2363,6 +2363,20 @@ pub fn reset_align(slot: usize) {
     }
 }
 
+/// Returns the last local-space shift `(x, y, z)` in millimetres applied to `slot`'s skeleton
+/// (foot grounding Z + manual/auto scene alignment), so a companion add-on reading live bone
+/// positions can recover exact unshifted vanilla-space coordinates.
+pub fn last_shift_mm(slot: usize) -> [i32; 3] {
+    if slot >= 2 {
+        return [0; 3];
+    }
+    [
+        SLOT_LAST_SHIFT_MM[slot][0].load(Ordering::Acquire),
+        SLOT_LAST_SHIFT_MM[slot][1].load(Ordering::Acquire),
+        SLOT_LAST_SHIFT_MM[slot][2].load(Ordering::Acquire),
+    ]
+}
+
 /// Returns `true` if `slot` has any non-zero manual scene/intimacy alignment offset.
 pub fn has_align_offset(slot: usize) -> bool {
     let a = get_align_mm(slot);

@@ -1,5 +1,9 @@
 # Changelog
 
+## v2.0.0-beta.4
+
+- **Extended `am_get_state` VIper Bus export with live skeleton shift telemetry (`height::last_shift_mm`)**: Appends Jason/Lucia local-space skeleton shifts (foot grounding Z + active alignment in mm) at indices `4..10` (100% backward-compatible), giving companion auto-alignment exact unshifted vanilla-space bone coordinates matching `beta.95`.
+
 ## v2.0.0-beta.3
 
 - **Updated embedded SFW bundle (`am-sfw-v3`) with `lucia_emotes.dll v0.1.6-viper`**:
