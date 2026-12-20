@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.1.22-beta.94
+
+Fix for bobinson's beta.93 report + `vi-body.log` spam cleanup:
+
+- **Hairstyles and hair colors changed or previewed in Appearance Menu no longer get reverted by `vi_body [persist]`.** Added clean C-ABI coordination between Appearance Menu and bundled `vi_body.dll` (`v1.4.5-viper8`):
+  - While Appearance Menu is open or previewing (`vi_body_set_external_menu_open(true)`), `vi_body`'s background grooming persistence and accessory guard pause so live hairstyle, hair color, makeup, piercing, and accessory previews never snap back.
+  - When Appearance Menu commits an outfit, hairstyle, hair color, grooming, piercing, or tattoo change (`vi_body_notify_external_appearance_edit`), `vi_body` adopts the settled look into `grooming_state.json` and `PERSISTENT_BODY_MODS` right after close/settle so it sticks across outfit switches and reloads while Body Studio's own wardrobe edits continue to work identically.
+- **Eliminated `vi_body [acc_guard]` log spam (17 MB -> tiny).** Rate-limited blocked auto-remove log lines in `accessory_guard.rs` to once per 30 s per `(op, from_rva, slot)` key with exact suppressed hit count (`(+N suppressed)`).
+
 ## v0.1.22-beta.93
 
 - **Merged BBC Pack v20 directly into Appearance Menu (`src/bbc_bundle.rs` + `src/bbc_host.rs`).** Appearance Menu now embeds the compressed `VBBC` v1 bundle (`bbc_mods.dll v0.7.61+viper20`, `vi_body.dll v1.4.5-viper7`, `lucia_emotes.dll v0.1.5-viper`, 12 solo Lucia Emotes `.panim` poses + `poses.json`, and 14 VI Body Studio starter presets) inside `viper_appearance_menu.dll` while remaining strictly `#![no_std]` with zero static imports and well under the 8 MB PE cap.

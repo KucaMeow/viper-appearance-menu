@@ -47,7 +47,7 @@ dependencies = [
 
 [[package]]
 name = "viper_appearance_menu"
-version = "0.1.22-beta.93"
+version = "0.1.22-beta.94"
 dependencies = [
  "miniz_oxide",
  "viper",

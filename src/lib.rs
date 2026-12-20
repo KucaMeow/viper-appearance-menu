@@ -354,6 +354,7 @@ impl MenuHandler for SharedMenu {
         perf::report_until(u64::MAX);
         let mut w = self.0.borrow_mut();
         w.menu_open = true;
+        w.sync_vi_body_external_edit_gate();
         w.opened_on_phone = height::is_cellphone_active();
         if w.opened_on_phone {
             viper::log!(
@@ -421,6 +422,7 @@ impl MenuHandler for SharedMenu {
         w.camera.off(g);
         w.free_other(g);
         w.offline_slot = None;
+        w.sync_vi_body_external_edit_gate();
     }
 }
 
@@ -4065,9 +4067,15 @@ impl Wardrobe {
         let _ = self.ensure_anchor_on_target(g, who, old, &mut items);
         self.forget_next(g);
         self.preview = None;
+        self.sync_vi_body_external_edit_gate();
         let preset = preset.filter(|p| !p.is_empty());
         match self.dress(g, Job { who, items, what, preset, silent }) {
-            Ok(()) => true,
+            Ok(()) => {
+                if !silent {
+                    bbc_host::notify_vi_body_external_appearance_edit(300);
+                }
+                true
+            }
             Err(e) => {
                 if !silent {
                     say(g, &format!("Can't do this: {e}"));
@@ -4841,6 +4849,7 @@ impl Wardrobe {
                 if let Some(p) = self.preview.as_mut() {
                     p.base = items;
                 }
+                bbc_host::notify_vi_body_external_appearance_edit(300);
             }
             _ => {}
         }
@@ -4933,10 +4942,18 @@ impl Wardrobe {
         self.end_preview(g, "Wardrobe closed");
     }
 
+    /// Keeps `vi_body.dll`'s background grooming persistence & accessory guard paused while
+    /// Appearance Menu is open or a timed preview is active.
+    #[inline]
+    fn sync_vi_body_external_edit_gate(&self) {
+        bbc_host::set_vi_body_external_menu_open(self.menu_open || self.preview.is_some());
+    }
+
     /// Dresses the player as before the preview.
     fn end_preview(&mut self, g: &Game<'_>, why: &str) {
         self.forget_next(g);
         let Some(p) = self.preview.take() else { return };
+        self.sync_vi_body_external_edit_gate();
         if let Err(e) = self.dress(g, Job { who: p.who, items: p.base, what: why.to_string(), preset: None, silent: false }) {
             say(g, &format!("{why}, but your clothes can't be put back: {e}"));
         }
@@ -5019,6 +5036,8 @@ impl Wardrobe {
                     }
                     let msg = format!("Wearing: {}", self.label(c));
                     say(g, &msg);
+                    self.sync_vi_body_external_edit_gate();
+                    bbc_host::notify_vi_body_external_appearance_edit(300);
                 }
                 menu.input(Input::Back);
             }

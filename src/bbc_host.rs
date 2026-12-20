@@ -20,9 +20,12 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 static RAN: AtomicBool = AtomicBool::new(false);
+static VI_BODY_EXT_MENU_STATE: AtomicBool = AtomicBool::new(false);
+static FN_VI_BODY_SET_EXT_MENU_OPEN: AtomicUsize = AtomicUsize::new(0);
+static FN_VI_BODY_NOTIFY_EXT_EDIT: AtomicUsize = AtomicUsize::new(0);
 
 /// Deterministic priority rank for known BBC plugin filenames (lower runs first).
 ///
@@ -715,6 +718,48 @@ mod runtime {
         );
     }
 
+    unsafe fn bind_vi_body_exports(k32: &Kernel32Api, hmod: *mut c_void) {
+        if hmod.is_null() {
+            return;
+        }
+        let set_fn = (k32.get_proc_address)(hmod, b"vi_body_set_external_menu_open\0".as_ptr());
+        let notify_fn =
+            (k32.get_proc_address)(hmod, b"vi_body_notify_external_appearance_edit\0".as_ptr());
+        if !set_fn.is_null() {
+            FN_VI_BODY_SET_EXT_MENU_OPEN.store(set_fn as usize, Ordering::Release);
+        }
+        if !notify_fn.is_null() {
+            FN_VI_BODY_NOTIFY_EXT_EDIT.store(notify_fn as usize, Ordering::Release);
+        }
+        if !set_fn.is_null() || !notify_fn.is_null() {
+            viper::log!(
+                "bbc_host: bound vi_body appearance-sync exports (menu_gate={}, adopt={})",
+                !set_fn.is_null(),
+                !notify_fn.is_null()
+            );
+        }
+    }
+
+    pub fn set_vi_body_external_menu_open(open: bool) {
+        let prev = VI_BODY_EXT_MENU_STATE.swap(open, Ordering::AcqRel);
+        if prev == open {
+            return;
+        }
+        let fp = FN_VI_BODY_SET_EXT_MENU_OPEN.load(Ordering::Acquire);
+        if fp != 0 {
+            let f: unsafe extern "C" fn(bool) = unsafe { core::mem::transmute(fp) };
+            unsafe { f(open) };
+        }
+    }
+
+    pub fn notify_vi_body_external_appearance_edit(delay_ms: u32) {
+        let fp = FN_VI_BODY_NOTIFY_EXT_EDIT.load(Ordering::Acquire);
+        if fp != 0 {
+            let f: unsafe extern "C" fn(u32) = unsafe { core::mem::transmute(fp) };
+            unsafe { f(delay_ms) };
+        }
+    }
+
     pub fn load_plugins(bbc_bundled: bool) {
         if !viper_rt::link::is_linked() {
             return;
@@ -783,6 +828,9 @@ mod runtime {
             let existing = unsafe { (k32.get_module_handle_w)(wide_name.as_ptr()) };
             if !existing.is_null() {
                 viper::log!("bbc_host: {name_lower} already loaded externally — skipping");
+                if name_lower == "vi_body.dll" {
+                    unsafe { bind_vi_body_exports(&k32, existing) };
+                }
                 continue;
             }
 
@@ -809,6 +857,7 @@ mod runtime {
             loaded_any = true;
 
             if name_lower == "vi_body.dll" {
+                unsafe { bind_vi_body_exports(&k32, hmod) };
                 crate::sliders::reprobe_external_body_mod();
             }
         }
@@ -822,6 +871,19 @@ mod runtime {
 #[cfg(not(all(not(test), target_os = "windows", target_arch = "x86_64")))]
 mod runtime {
     pub fn load_plugins(_bbc_bundled: bool) {}
+    pub fn set_vi_body_external_menu_open(_open: bool) {}
+    pub fn notify_vi_body_external_appearance_edit(_delay_ms: u32) {}
+}
+
+/// Pauses `vi_body [persist]` and `acc_guard` while Appearance Menu is open or previewing.
+pub fn set_vi_body_external_menu_open(open: bool) {
+    runtime::set_vi_body_external_menu_open(open);
+}
+
+/// Tells `vi_body` to adopt Appearance Menu's newly committed hairstyle, hair color, grooming,
+/// piercing, and tattoo edits into `grooming_state.json` once the outfit apply settles.
+pub fn notify_vi_body_external_appearance_edit(delay_ms: u32) {
+    runtime::notify_vi_body_external_appearance_edit(delay_ms);
 }
 
 /// Initializes native BBC plugin loading once per process when `enabled` is `true`.
