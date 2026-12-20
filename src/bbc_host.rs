@@ -996,19 +996,28 @@ mod runtime {
         }
     }
 
-    /// Returns `true` when the optional companion mod (`viper_spicy_manager.dll`) is installed in
-    /// the active `mods\` directory AND `bbc_mods.dll` has not yet been loaded into this process.
-    /// In that case Appearance Menu defers `bbc_host::install` until the companion finishes
-    /// loading `bbc_mods.dll` moments later during `viper_early_init` (and notifies `am_on_companion_ready`).
+    /// Returns `true` when the optional companion mod (`viper_spicy_manager`) is active in this game
+    /// session AND `bbc_mods.dll` has not yet been loaded into this process.
+    /// In that case Appearance Menu defers `bbc_host::install` AND all post-BBC hooks (`sliders`,
+    /// `wardrobe_native`, `height`, `skel_guard`, `hair_hit`) until the companion loads `bbc_mods.dll`
+    /// moments later during `viper_early_init` (and notifies `am_on_companion_ready`).
     pub fn should_defer_for_companion() -> bool {
         let Some(k32) = (unsafe { resolve_k32() }) else {
             return false;
         };
-        // If `bbc_mods.dll` is ALREADY loaded, no deferral is needed — we can skip `bbc_sfw.dll` immediately!
+        // If `bbc_mods.dll` is ALREADY loaded, no deferral is needed — we can skip `bbc_sfw.dll`
+        // and install all post-BBC hooks immediately in the exact right order!
         let w_bbc = to_wide_nul("bbc_mods.dll");
         if !unsafe { (k32.get_module_handle_w)(w_bbc.as_ptr()) }.is_null() {
             return false;
         }
+        // Primary, 100% deterministic check: scan the mapped `.viper` PE section of the game image
+        // for Spicy Manager's embedded sentinel (works regardless of launcher/folder/profile path!).
+        let title_base = viper_rt::link::game_base();
+        if super::detect_companion_in_pe_viper_section(title_base) {
+            return true;
+        }
+        // Secondary filesystem fallback for hot-reload / loose-DLL installs.
         let check_dir = |base: &str| -> bool {
             let p1 = crate::bbc_bundle::join_win_path(base, "viper_spicy_manager.dll");
             if file_exists(&k32, &p1) {
@@ -1019,6 +1028,12 @@ mod runtime {
         };
         if let Some(vm) = win32::env_var("VIPER_MODS_DIR") {
             if check_dir(&vm) {
+                return true;
+            }
+        }
+        if let Some(la) = win32::env_var("LOCALAPPDATA") {
+            let vdir = crate::bbc_bundle::join_win_path(&la, "VIper");
+            if check_dir(&vdir) {
                 return true;
             }
         }
@@ -1044,6 +1059,106 @@ mod runtime {
     pub fn should_defer_for_companion() -> bool {
         false
     }
+}
+
+/// Pure chunked matcher for the 24-byte Spicy Manager companion sentinel (`SENTINEL_A || SENTINEL_B`).
+/// Split into two halves so Appearance Menu's own `.rdata` NEVER contains the contiguous 24-byte
+/// pattern and cannot false-positive on itself when scanning `.viper`!
+const COMPANION_SENTINEL_A: &[u8; 12] = b"VIPER_SPICY_";
+const COMPANION_SENTINEL_B: &[u8; 12] = b"MGR_SENTINEL";
+
+#[inline]
+pub fn slice_contains_companion_sentinel(hay: &[u8]) -> bool {
+    const N: usize = 24;
+    if hay.len() < N {
+        return false;
+    }
+    let first = COMPANION_SENTINEL_A[0];
+    let limit = hay.len() - N;
+    let mut i = 0usize;
+    while i <= limit {
+        if hay[i] == first
+            && &hay[i..i + 12] == COMPANION_SENTINEL_A
+            && &hay[i + 12..i + 24] == COMPANION_SENTINEL_B
+        {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Inspects an in-memory PE32+ image at `title_base` for any `.viper` section containing the
+/// Spicy Manager companion sentinel. Works regardless of launcher/folder/runtime layout because
+/// `viper-patch` maps ONLY enabled mods for this exact session into `.viper`.
+pub fn detect_companion_in_pe_viper_section(title_base: usize) -> bool {
+    if title_base < 0x1_0000 {
+        return false;
+    }
+    let Some(mz) = crate::safe_mem::try_read::<u16>(title_base) else {
+        return false;
+    };
+    if mz != 0x5A4D {
+        return false;
+    }
+    let Some(e_lfanew) = crate::safe_mem::try_read::<u32>(title_base + 0x3C).map(|v| v as usize) else {
+        return false;
+    };
+    if !(0x40..=0x4000).contains(&e_lfanew) {
+        return false;
+    }
+    let Some(nt) = title_base.checked_add(e_lfanew) else {
+        return false;
+    };
+    if crate::safe_mem::try_read::<u32>(nt) != Some(0x0000_4550) {
+        return false;
+    }
+    let Some(num_sections) = crate::safe_mem::try_read::<u16>(nt + 0x06) else {
+        return false;
+    };
+    let Some(opt_size) = crate::safe_mem::try_read::<u16>(nt + 0x14) else {
+        return false;
+    };
+    let sec_table = nt + 0x18 + opt_size as usize;
+    let n_sec = (num_sections as usize).min(64);
+    let mut buf = [0u8; 4096 + 32];
+    for s in 0..n_sec {
+        let sh = sec_table + s * 0x28;
+        let Some(name) = crate::safe_mem::try_read::<[u8; 8]>(sh) else {
+            continue;
+        };
+        if !name.starts_with(b".viper") {
+            continue;
+        }
+        let Some(vsize) = crate::safe_mem::try_read::<u32>(sh + 0x08).map(|v| v as usize) else {
+            continue;
+        };
+        let Some(va) = crate::safe_mem::try_read::<u32>(sh + 0x0C).map(|v| v as usize) else {
+            continue;
+        };
+        let Some(sec_start) = title_base.checked_add(va) else {
+            continue;
+        };
+        let scan_len = vsize.min(64 * 1024 * 1024);
+        let mut off = 0usize;
+        let mut prev_tail = 0usize;
+        while off < scan_len {
+            let chunk = (scan_len - off).min(4096);
+            if crate::safe_mem::try_read_bytes(sec_start + off, &mut buf[prev_tail..prev_tail + chunk]) {
+                let valid = prev_tail + chunk;
+                if slice_contains_companion_sentinel(&buf[..valid]) {
+                    return true;
+                }
+                let keep = valid.min(31);
+                buf.copy_within(valid - keep..valid, 0);
+                prev_tail = keep;
+            } else {
+                prev_tail = 0;
+            }
+            off += chunk;
+        }
+    }
+    false
 }
 
 /// Returns `true` when Appearance Menu should wait for the companion add-on's `register()` to
@@ -1234,5 +1349,37 @@ mod tests {
             unsafe { resolve_title_tls_index_with_rva(base, fallback_rva) },
             (0, "GAME_TLS_INDEX")
         );
+    }
+
+    #[test]
+    fn detects_companion_sentinel_across_chunk_boundary_in_viper_section() {
+        let mut img = vec![0u8; 0x3000];
+        let base = img.as_ptr() as usize;
+        img[0..2].copy_from_slice(&0x5A4Du16.to_le_bytes());
+        img[0x3C..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+        img[0x80..0x84].copy_from_slice(&0x0000_4550u32.to_le_bytes());
+        // NumberOfSections = 2, SizeOfOptionalHeader = 0xF0
+        img[0x80 + 6..0x80 + 8].copy_from_slice(&2u16.to_le_bytes());
+        img[0x80 + 20..0x80 + 22].copy_from_slice(&0x00F0u16.to_le_bytes());
+        let sec = 0x80 + 0x18 + 0xF0;
+        // Section 0: ".text\0\0\0" at RVA 0x400, size 0x400 (sentinel placed here must be ignored!)
+        img[sec..sec + 8].copy_from_slice(b".text\0\0\0");
+        img[sec + 8..sec + 12].copy_from_slice(&0x400u32.to_le_bytes());
+        img[sec + 12..sec + 16].copy_from_slice(&0x400u32.to_le_bytes());
+        // Section 1: ".viper\0\0" at RVA 0x1000, size 0x1800
+        let sec1 = sec + 0x28;
+        img[sec1..sec1 + 8].copy_from_slice(b".viper\0\0");
+        img[sec1 + 8..sec1 + 12].copy_from_slice(&0x1800u32.to_le_bytes());
+        img[sec1 + 12..sec1 + 16].copy_from_slice(&0x1000u32.to_le_bytes());
+
+        // Absent in .viper (even if present in .text) -> false!
+        img[0x500..0x50C].copy_from_slice(COMPANION_SENTINEL_A);
+        img[0x50C..0x518].copy_from_slice(COMPANION_SENTINEL_B);
+        assert!(!detect_companion_in_pe_viper_section(base));
+
+        // Present in .viper straddling the 4096-byte chunk boundary (0x1000 + 4090 = 0x1FFA) -> true!
+        img[0x1FFA..0x1FFA + 12].copy_from_slice(COMPANION_SENTINEL_A);
+        img[0x1FFA + 12..0x1FFA + 24].copy_from_slice(COMPANION_SENTINEL_B);
+        assert!(detect_companion_in_pe_viper_section(base));
     }
 }

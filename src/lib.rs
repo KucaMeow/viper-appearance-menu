@@ -65,23 +65,47 @@ use profile::{PresetMode, ProfileStore, TargetCharacter};
 #[cfg(not(test))]
 viper::register!(register);
 
+static POST_BBC_HOOKS_INSTALLED: AtomicBool = AtomicBool::new(false);
+
+fn ensure_mod_log_file() {
+    #[cfg(all(not(test), target_os = "windows", target_arch = "x86_64"))]
+    {
+        if !viper_rt::log::has_file() {
+            let dir = viper_rt::sys::exe_dir();
+            if !dir.is_empty() {
+                let mods_dir = viper_rt::sys::WidePath::join(&[&dir], "mods");
+                let _ = viper_rt::sys::create_dir(&mods_dir);
+                let log_path = viper_rt::sys::WidePath::join(&[&dir], "mods\\viper_appearance_menu.log");
+                viper_rt::log::init(Some(&log_path));
+            }
+        }
+    }
+    viper::log!(
+        "appearance_menu v{}: startup (log={}, file={})",
+        env!("CARGO_PKG_VERSION"),
+        viper::log_file_name(),
+        viper_rt::log::has_file()
+    );
+}
+
 fn register(m: &mut Mod) {
+    ensure_mod_log_file();
     // Arm our zero-syscall leaf-asm VEH memory guard FIRST so every pointer walk in face_mesh,
-    // face_sculpt, hair_hit, and fallback_guard runs with zero ReadProcessMemory/VirtualQuery cost.
+    // face_sculpt, hair_hit, bbc_host, and fallback_guard runs with zero ReadProcessMemory/VirtualQuery cost.
     safe_mem::install();
     // Native SFW Studio plugin host (`mods\bbc\*.dll`): embeds `bbc_sfw.dll` (SFW Character Swap
     // for Lucia/Mandy/Vicki + Wardrobe tab), `vi_body.dll` (Body Studio / VICBBE), and
-    // `lucia_emotes.dll`. When an optional companion add-on is present, defer plugin attachment
-    // until the companion finishes loading its runtime during `viper_early_init` (via
-    // `am_on_companion_ready`) so both share one host cleanly with zero hook collisions!
+    // `lucia_emotes.dll`. When an optional companion add-on is patched into `.viper`, defer BOTH
+    // plugin attachment AND all post-BBC hooks (`sliders`, `wardrobe_native`, `height`, `skel_guard`,
+    // `hair_hit`) until the companion loads `bbc_mods.dll` moments later during `viper_early_init`
+    // (and signals `am_on_companion_ready`), guaranteeing the exact `bbc_mods -> AM::height -> companion`
+    // hook chain order with zero scale-fighting!
     let load_bbc_plugins = m.setting_bool("load_bbc_plugins").unwrap_or(true);
     let bbc_bundled = m.setting_bool("bbc_bundled").unwrap_or(true);
     let defer_for_companion = load_bbc_plugins && bbc_host::should_defer_for_companion();
-    if !defer_for_companion {
-        bbc_host::install(load_bbc_plugins, bbc_bundled);
-    } else {
+    if defer_for_companion {
         viper::log!(
-            "bbc_host: companion add-on detected in mods\\ — deferring SFW plugin load until companion signals ready"
+            "bbc_host: companion add-on detected in .viper — deferring SFW plugin load & post-BBC hooks until companion signals ready"
         );
     }
     // Before any save is loaded: saves may name custom pieces (leaves `+0x65FB0` pristine if 0 custom pieces!).
@@ -129,19 +153,30 @@ fn register(m: &mut Mod) {
         [jiggle_jason_toml, jiggle_lucia_toml],
     );
     let cbbe_compat_mode = sliders_store.cbbe_compat;
-    if !defer_for_companion {
+    let native_wardrobe_on = sliders_store.native_wardrobe;
+    let install_post_bbc = move || {
+        if POST_BBC_HOOKS_INSTALLED.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        bbc_host::install(load_bbc_plugins, bbc_bundled);
         sliders::install(cbbe_compat_mode);
+        wardrobe_native::install(native_wardrobe_on);
+        height::install();
+        skel_guard::install();
+        hair_hit::install();
+        viper::log!("appearance_menu: post-BBC hooks installed (bbc -> sliders -> wardrobe_native -> height -> skel_guard -> hair_hit)");
+    };
+    if !defer_for_companion {
+        install_post_bbc();
     }
     // Companion handshake export: invoked synchronously by an optional companion add-on right
-    // after it loads `bbc_mods.dll` during `viper_early_init`.
+    // after it loads `bbc_mods.dll` during `viper_early_init`, ensuring AM's `height` & `wardrobe_native`
+    // hooks ALWAYS chain AFTER `bbc_mods.dll` (`anchor_ped_matrix` never overwrites custom scale!).
     m.export(
         "am_on_companion_ready",
-        "Attach SFW Studio plugins after companion runtime initializes.",
+        "Attach SFW Studio plugins and post-BBC hooks after companion runtime initializes.",
         move |_g, _args| {
-            if !bbc_host::has_ran() {
-                bbc_host::install(load_bbc_plugins, bbc_bundled);
-                sliders::install(cbbe_compat_mode);
-            }
+            install_post_bbc();
             Ok(Args::new().with(true))
         },
     );
@@ -175,10 +210,6 @@ fn register(m: &mut Mod) {
             Ok(Args::new())
         },
     );
-    wardrobe_native::install(sliders_store.native_wardrobe);
-    height::install();
-    skel_guard::install();
-    hair_hit::install();
     camera::install();
     fallback_guard::install_detector();
     studio_mouse::install();
@@ -264,11 +295,11 @@ fn register(m: &mut Mod) {
     }
     let w_pin = wardrobe.clone();
     m.on_start(move |g| {
-        // Safety fallback: if a companion DLL existed on disk but was not loaded into this session,
-        // ensure SFW plugins & body sliders still initialize cleanly.
-        if !bbc_host::has_ran() {
-            bbc_host::install(load_bbc_plugins, bbc_bundled);
-            sliders::install(cbbe_compat_mode);
+        // Safety fallback: if a companion was detected but never signalled `am_on_companion_ready`,
+        // ensure SFW plugins and all post-BBC hooks still initialize cleanly.
+        if !POST_BBC_HOOKS_INSTALLED.load(Ordering::Acquire) {
+            viper::log!("appearance_menu: companion handshake did not fire before on_start — running post-BBC hooks fallback");
+            install_post_bbc();
         }
         if let Ok(mut w) = w_pin.try_borrow_mut() {
             w.read_presets(g);

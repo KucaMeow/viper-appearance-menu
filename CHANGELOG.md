@@ -1,5 +1,14 @@
 # Changelog
 
+## v2.0.0-beta.2
+
+Fix for `bobinson`'s Step 5 split test report (scale fighting in intimacy + guaranteed per-mod log file):
+
+- **Fixed inverted hook chain when running alongside Spicy Manager**:
+  - Replaced loose-DLL filesystem guessing with a deterministic in-memory `.viper` PE section sentinel check (plus `%LOCALAPPDATA%\VIper\mods` fallback), so Appearance Menu reliably detects Spicy Manager in any launcher/runtime layout without ever false-matching itself.
+  - Moved `wardrobe_native::install`, `height::install`, `skel_guard::install`, and `hair_hit::install` into the deferred `am_on_companion_ready` handshake alongside `bbc_host::install` and `sliders::install`. This restores the exact `beta.95` hook order (`bbc_mods.dll` -> `vi_body`/`lucia_emotes` -> `AM::height` -> `Spicy::soft_skel`), preventing `bbc_mods`'s `anchor_ped_matrix` from resetting custom scale to `1.00x` during intimacy when `"Reset scale during intimacy"` is OFF and eliminating duplicate `bbc_sfw.dll` load collisions.
+- **Guaranteed `mods\viper_appearance_menu.log` initialization**: Ensures a live log file is opened at startup even if `viper.toml` had `log_file = false`, and logs the exact startup banner and log path.
+
 ## v2.0.0-beta.1
 
 Pure SFW mainline split from combined `v0.1.22-beta.95` with 100% UI & feature parity for all appearance, body, character-swap, and physics features:
