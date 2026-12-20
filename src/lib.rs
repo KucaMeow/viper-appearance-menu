@@ -3491,8 +3491,10 @@ impl Wardrobe {
         let id = self.next_id;
         let items = base.iter().copied().filter(|i| i.hash != item.hash).collect();
         self.preview = Some(Preview { who, base, list: Vec::new(), pos: 0, id });
+        self.sync_vi_body_external_edit_gate();
         if let Err(e) = self.dress(g, Job { who, items, what: "Hidden for a moment".into(), preset: None, silent: false }) {
             self.preview = None;
+            self.sync_vi_body_external_edit_gate();
             return Err(e);
         }
         let this = self.this.clone();
@@ -4258,6 +4260,7 @@ impl Wardrobe {
         }
         self.remember(who, &base);
         self.preview = Some(Preview { who, base, list, pos, id: 0 });
+        self.sync_vi_body_external_edit_gate();
         if self.show_preview(g) {
             menu.push(page(PREVIEW, "", Vec::new()));
             self.preview_page(g, menu);
@@ -4680,6 +4683,7 @@ impl Wardrobe {
         let shown: Vec<usize> = (0..list.len()).collect();
         let rows = shown.iter().map(|_| Row::action("")).collect();
         self.preview = Some(Preview { who, base, list, pos, id: 0 });
+        self.sync_vi_body_external_edit_gate();
         self.shop = Some(Shop { title: title.to_uppercase(), sub, shown, at: pos, search: String::new(), place, names });
         if !self.show_preview(g) {
             self.shop = None;

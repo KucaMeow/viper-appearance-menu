@@ -26,6 +26,7 @@ static RAN: AtomicBool = AtomicBool::new(false);
 static VI_BODY_EXT_MENU_STATE: AtomicBool = AtomicBool::new(false);
 static FN_VI_BODY_SET_EXT_MENU_OPEN: AtomicUsize = AtomicUsize::new(0);
 static FN_VI_BODY_NOTIFY_EXT_EDIT: AtomicUsize = AtomicUsize::new(0);
+static FN_BBC_MODS_SET_EXT_MENU_OPEN: AtomicUsize = AtomicUsize::new(0);
 
 /// Deterministic priority rank for known BBC plugin filenames (lower runs first).
 ///
@@ -740,6 +741,17 @@ mod runtime {
         }
     }
 
+    unsafe fn bind_bbc_mods_exports(k32: &Kernel32Api, hmod: *mut c_void) {
+        if hmod.is_null() {
+            return;
+        }
+        let set_fn = (k32.get_proc_address)(hmod, b"bbc_mods_set_external_menu_open\0".as_ptr());
+        if !set_fn.is_null() {
+            FN_BBC_MODS_SET_EXT_MENU_OPEN.store(set_fn as usize, Ordering::Release);
+            viper::log!("bbc_host: bound bbc_mods VISF menu-gate export (bbc_mods_set_external_menu_open)");
+        }
+    }
+
     pub fn set_vi_body_external_menu_open(open: bool) {
         let prev = VI_BODY_EXT_MENU_STATE.swap(open, Ordering::AcqRel);
         if prev == open {
@@ -748,6 +760,11 @@ mod runtime {
         let fp = FN_VI_BODY_SET_EXT_MENU_OPEN.load(Ordering::Acquire);
         if fp != 0 {
             let f: unsafe extern "C" fn(bool) = unsafe { core::mem::transmute(fp) };
+            unsafe { f(open) };
+        }
+        let bbc_fp = FN_BBC_MODS_SET_EXT_MENU_OPEN.load(Ordering::Acquire);
+        if bbc_fp != 0 {
+            let f: unsafe extern "C" fn(bool) = unsafe { core::mem::transmute(bbc_fp) };
             unsafe { f(open) };
         }
     }
@@ -828,7 +845,9 @@ mod runtime {
             let existing = unsafe { (k32.get_module_handle_w)(wide_name.as_ptr()) };
             if !existing.is_null() {
                 viper::log!("bbc_host: {name_lower} already loaded externally — skipping");
-                if name_lower == "vi_body.dll" {
+                if name_lower == "bbc_mods.dll" {
+                    unsafe { bind_bbc_mods_exports(&k32, existing) };
+                } else if name_lower == "vi_body.dll" {
                     unsafe { bind_vi_body_exports(&k32, existing) };
                 }
                 continue;
@@ -856,7 +875,9 @@ mod runtime {
             }
             loaded_any = true;
 
-            if name_lower == "vi_body.dll" {
+            if name_lower == "bbc_mods.dll" {
+                unsafe { bind_bbc_mods_exports(&k32, hmod) };
+            } else if name_lower == "vi_body.dll" {
                 unsafe { bind_vi_body_exports(&k32, hmod) };
                 crate::sliders::reprobe_external_body_mod();
             }

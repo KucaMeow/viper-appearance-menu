@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.22-beta.95
+
+Fix for bobinson's beta.94 report:
+
+- **VISF prompts & interaction triggers are now suppressed while Appearance Menu is open or previewing.** Pressing Triangle/Y (e.g. to favorite a piece) or other controller/keyboard keys inside Appearance Menu while standing near Jason, Lucia, Mandy, escorts, strip-club poles, or furniture no longer passes through to VISF intimacy prompts or opens the intimacy interaction dialog:
+  - Added `bbc_mods_set_external_menu_open(open: bool)` C-ABI export in bundled `bbc_mods.dll` (`v0.7.61+viper21`), wired dynamically via `GetProcAddress` in `bbc_host.rs` (zero static imports).
+  - Immediately hides all VISF native `CUiPrompt` slots, blocks all VISF prompt triggers, modals, and non-scene hotkeys while Appearance Menu is open or previewing, and holds a 400 ms close grace window so releasing Triangle/Y/Circle on close never leaks through. Active scenes are never disrupted.
+
 ## v0.1.22-beta.94
 
 Fix for bobinson's beta.93 report + `vi-body.log` spam cleanup:
