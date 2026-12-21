@@ -1,5 +1,13 @@
 # Changelog
 
+## v2.0.1
+
+- **Fixed apartment/safehouse Wardrobe `SHOP_MENU` pool overflow crash (`0x80000003` at `game+0x690555`)**: Lowered embedded `vi_body` (`v1.5.0-viper12`) Wardrobe Studio catalog pool caps (`MAX_POOL = 64`, `PER_TAB_BUDGET = 12`) while keeping 100% of Body Studio rows visible.
+- **Fixed Appearance Menu / Body Studio head & body-part revert**: Embedded `vi_body` now yields conflicting character-mix channels cleanly whenever Appearance Menu applies a preset or manual body-part change (`!external_editing` gating + `yield_conflicting_channels_to_external_edit`).
+- **Fixed shaved body/genital hair reappearing**: Separated `coexist::rig_hold_active()` from `PresetMode::Off` so shaved-hair persistence stays active at `req_add`, removed the active-player-only gate on Lucia's pubic hair (`0x1058_A252`), and added Jason's genital hair (`0x7697_8833`) guard.
+- **Fixed Clothes Wheel (`UNDRESS`) flashing / disappearing pieces**: Hooked `live_preview::submit` (`RVA_REQ_SUBMIT`) + latched `naked_by_mod` in `vi_body` so mod-initiated strips never falsely arm the native safehouse shower restore guard (while keeping real native showers working 100%).
+- **Fixed motel-exit fallback outfit when naked**: Armed `fallback_guard` directly from GTA VI's live clothing catalog (`catalog::count() > 0`) even before Appearance Menu's UI is opened, kept naked-to-fallback recovery active in `PresetMode::Off` and when other mods chain onto `S_APPLY_OUTFIT`, and strictly excluded single-slot Clothes Wheel put-backs via multi-category outerwear checks.
+
 ## v2.0.0-beta.4
 
 - **Extended `am_get_state` VIper Bus export with live skeleton shift telemetry (`height::last_shift_mm`)**: Appends Jason/Lucia local-space skeleton shifts (foot grounding Z + active alignment in mm) at indices `4..10` (100% backward-compatible), giving companion auto-alignment exact unshifted vanilla-space bone coordinates matching `beta.95`.
