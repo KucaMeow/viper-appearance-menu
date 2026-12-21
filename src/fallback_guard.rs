@@ -248,6 +248,11 @@ impl FallbackWatchdog {
         self.leads.get(slot).is_some_and(|s| s.tripped)
     }
 
+    /// Returns whether `slot` has recorded at least one valid outfit baseline.
+    pub fn has_baseline(&self, slot: usize) -> bool {
+        self.leads.get(slot).is_some_and(|s| s.last_valid.is_some())
+    }
+
     /// Evaluates the live ped snapshot on the fast `250 ms` reactive watchdog tick.
     ///
     /// - `ext_gen`: current `external_apply_gen()` from the chained `0x0277_8520` observer.
@@ -1047,5 +1052,75 @@ mod tests {
             None
         );
         assert!(wd.is_tripped(1));
+    }
+
+    #[test]
+    fn watchdog_catches_motel_exit_fallback_via_kinds_find_without_loaded_pieces() {
+        // Simulates `self.pieces.is_empty() == true` (Appearance Menu UI never opened), where
+        // `is_identity_hash` classifies pieces in O(1) via `kinds::find(kind_hash)` directly.
+        const HEAD_PC: u32 = 0xADB2_06B7;
+        const HAIR_PC: u32 = 0x9B09_8D4E;
+        const BODY_UP_PC: u32 = 0x144E_6EE3;
+        const BODY_LO_PC: u32 = 0x9A20_772D;
+        const HOOP_A: u32 = 0x4F4A_1246;
+        const FB_TOP: u32 = 0x78EB_0121;
+        const FB_PANTS: u32 = 0x5D85_91E7;
+        const FB_SHOES: u32 = 0xDC09_F658;
+
+        let kind_via_live_catalog = |h: u32| -> Option<u32> {
+            match h {
+                HEAD_PC => Some(0xF87B_A513),    // Body parts / Head
+                HAIR_PC => Some(0xEA24_B45E),    // Hair / Head hair / Hairstyle
+                BODY_UP_PC => Some(0x378A_D10C), // Body parts / Upper body
+                BODY_LO_PC => Some(0x96ED_AE5C), // Body parts / Lower body
+                HOOP_A => Some(0x1B2A_E76C),     // piercings (empty place)
+                FB_TOP => Some(0xB717_4333),     // tshirts (empty place)
+                FB_PANTS => Some(0x1D4C_528A),   // pants (empty place)
+                FB_SHOES => Some(0xD7C6_BADD),   // shoes (empty place)
+                _ => None,
+            }
+        };
+        let is_id_via_kinds = |h: u32| -> bool {
+            let Some(k) = kind_via_live_catalog(h) else { return false };
+            crate::kinds::find(k).is_some_and(|(_, place)| !place.is_empty())
+        };
+
+        let mut wd = FallbackWatchdog::default();
+        let naked = vec![
+            it(HEAD_PC),
+            it(HAIR_PC),
+            it(BODY_UP_PC),
+            it(BODY_LO_PC),
+            it(HOOP_A),
+        ];
+        assert!(!wd.has_baseline(1));
+        wd.record_valid_outfit(1, 0xABCD, &naked, true, kind_via_live_catalog, is_id_via_kinds);
+        assert!(wd.has_baseline(1));
+
+        let motel_fallback = vec![
+            it(HEAD_PC),
+            it(HAIR_PC),
+            it(BODY_UP_PC),
+            it(BODY_LO_PC),
+            it(HOOP_A),
+            it(FB_TOP),
+            it(FB_PANTS),
+            it(FB_SHOES),
+        ];
+        let act = wd.evaluate(
+            1,
+            0xABCD,
+            &motel_fallback,
+            true,
+            1,
+            false,
+            true,
+            true,
+            12_000,
+            false,
+            kind_via_live_catalog,
+            is_id_via_kinds,
+        );
+        assert_eq!(act, Some(FallbackAction::RestoreLastValid(naked)));
     }
 }
