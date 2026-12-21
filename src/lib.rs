@@ -5369,10 +5369,10 @@ impl Wardrobe {
         )
     }
 
-    /// Syncs the `RVA_REQ_ADD` shave guard (`0x1058_A252` `ITEM_FR1_PUBIC_HAIR`) with Lucia's
-    /// persisted `body_hair.txt` state and `persist_body_hair` setting.
+    /// Syncs the `RVA_REQ_ADD` shave guards (`0x1058_A252` Lucia pubic hair and `0x7697_8833`
+    /// Jason genital hair) with persisted `body_hair.txt` state and `persist_body_hair` setting.
     pub(crate) fn sync_shave_block(&self) {
-        let shaved = self.sliders.persist_body_hair
+        let shaved_lucia = self.sliders.persist_body_hair
             && [LEAD_WOMAN.hash(), self.lead_model_for(1).hash()]
                 .into_iter()
                 .any(|m| {
@@ -5380,7 +5380,17 @@ impl Wardrobe {
                         map.get(&body_hair::KIND_BODY_HAIR) == Some(&body_hair::HairSlot::Removed)
                     })
                 });
-        wardrobe_native::set_shave_block_fr1_pubic(shaved);
+        let shaved_jason = self.sliders.persist_body_hair
+            && [LEAD_MAN.hash(), self.lead_model_for(0).hash()]
+                .into_iter()
+                .any(|m| {
+                    self.body_hair.get(m).is_some_and(|map| {
+                        map.get(&body_hair::KIND_GENITAL_HAIR) == Some(&body_hair::HairSlot::Removed)
+                            || map.get(&body_hair::KIND_BODY_HAIR) == Some(&body_hair::HairSlot::Removed)
+                    })
+                });
+        wardrobe_native::set_shave_block_fr1_pubic(shaved_lucia);
+        wardrobe_native::set_shave_block_mr1_genital(shaved_jason);
     }
 
     pub(crate) fn read_body_hair(&mut self, g: &Game<'_>) {

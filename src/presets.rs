@@ -1890,6 +1890,7 @@ impl Wardrobe {
             viper::log!("appearance: {}", hold.describe());
         }
         let held = self.coexist.hold().is_some();
+        crate::coexist::set_rig_hold_active(held);
         crate::coexist::set_auto_restores_paused(held || !self.preset_mode.auto_apply());
         if held {
             self.persist_steady = [None, None];
