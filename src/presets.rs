@@ -2143,12 +2143,14 @@ impl Wardrobe {
             return;
         }
 
-        // CharEdit (or another mod's big rig) owns the look, or Preset & persist mode is Off:
-        // never "restore" over the current outfit.
-        if self.coexist.hold().is_some() || !self.preset_mode.auto_apply() {
+        // CharEdit (or another mod's big rig) owns the look: never "restore" over it.
+        if self.coexist.hold().is_some() {
             self.watchdog_last_ext_gen = crate::fallback_guard::external_apply_gen();
             return;
         }
+        // In `PresetMode::Off`, never auto-apply presets or attach an unwanted anchor accessory,
+        // but still catch GTA VI's forced motel-exit `naked -> stock fallback outfit` swap.
+        let naked_fallback_only = !self.preset_mode.auto_apply();
 
         let ext_gen = crate::fallback_guard::external_apply_gen();
         let ext_changed = ext_gen != self.watchdog_last_ext_gen;
@@ -2178,7 +2180,7 @@ impl Wardrobe {
         }
         let Some(current_items) = Self::snapshot_outfit_items(g, &me) else { return };
         let catalog_ready = !self.pieces.is_empty();
-        let keep_anchor = self.sliders.keep_anchor_accessory;
+        let keep_anchor = !naked_fallback_only && self.sliders.keep_anchor_accessory;
         let ext_outfit_mod = crate::fallback_guard::external_outfit_mod_active();
         let mut wd = core::mem::take(&mut self.fallback_watchdog);
         let action = wd.evaluate(
@@ -2189,6 +2191,7 @@ impl Wardrobe {
             ext_gen,
             just_exited,
             ext_outfit_mod,
+            naked_fallback_only,
             now,
             keep_anchor,
             |h| self.piece_kind_of(h),
@@ -2216,9 +2219,11 @@ impl Wardrobe {
                 }
             }
             Some(crate::fallback_guard::FallbackAction::RestoreLastValid(mut saved)) => {
-                let _ = self.ensure_anchor_on_target(g, who, &current_items, &mut saved);
+                if !naked_fallback_only {
+                    let _ = self.ensure_anchor_on_target(g, who, &current_items, &mut saved);
+                }
                 viper::log!(
-                    "fallback_guard: blocked sudden fallback outfit swap on slot={slot} (restoring {} items, ext={ext_changed}, exit={just_exited}, ext_mod={ext_outfit_mod})",
+                    "fallback_guard: blocked sudden fallback outfit swap on slot={slot} (restoring {} items, ext={ext_changed}, exit={just_exited}, ext_mod={ext_outfit_mod}, off_mode={naked_fallback_only})",
                     saved.len(),
                 );
                 let _ = self.change_from_restore_silent(
