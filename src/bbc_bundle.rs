@@ -361,7 +361,7 @@ mod tests {
             return;
         }
         let arch = embedded_bundle().expect("embedded VBBC bundle must parse cleanly");
-        assert!(arch.tag.contains("am-sfw-v5"), "unexpected tag: {}", arch.tag);
+        assert!(arch.tag.contains("am-sfw-v6"), "unexpected tag: {}", arch.tag);
         let dlls: Vec<&str> = arch
             .entries
             .iter()
