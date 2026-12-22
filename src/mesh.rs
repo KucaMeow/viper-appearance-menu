@@ -360,6 +360,9 @@ fn groups(mut parts: Vec<Part>) -> Vec<Vec<Part>> {
     out
 }
 
+/// How many copies had their materials logged (see [`Active::pictures`]).
+static MATERIAL_LOGS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
 /// Index data whose triangles are all nothing.
 fn nothing(ib: &[u8]) -> Vec<u8> {
     let mut out = ib.to_vec();
@@ -459,8 +462,9 @@ impl Active {
             let new = own.unwrap_or(image.object as u64).to_le_bytes().to_vec();
             self.links.push(Link { name_at, at, old: bytes(at, 8).to_vec(), new });
         }
-        // Test: what a copy's material holds in its picture places.
-        if self.copy.is_some() {
+        // Test: what a copy's material holds in its picture places. Logged for the first few copies
+        // only: this runs every time the piece is put on, and per-frame logging cost real FPS.
+        if self.copy.is_some() && MATERIAL_LOGS.fetch_add(1, core::sync::atomic::Ordering::Relaxed) < 3 {
             for (shader, param, word) in parameters(name_at) {
                 if word & 3 != 0 {
                     continue;

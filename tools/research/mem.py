@@ -3,9 +3,15 @@ k=C.WinDLL('kernel32',use_last_error=True); ps=C.WinDLL('psapi')
 k.OpenProcess.restype=W.HANDLE
 def pid():
     o=subprocess.run(['tasklist','/fo','csv','/nh'],capture_output=True).stdout.decode('cp866','replace')
+    cand=[]  # (memkb, pid)
     for l in o.splitlines():
-        m=re.match(r'"(\.victory\.viper[^"]*)","(\d+)"',l)
-        if m: return int(m[2])
+        m=re.match(r'"((?:\.victory\.viper|viper-darner|vodka)[^"]*)","(\d+)","[^"]*","\d+","([^"]*)"',l)
+        if m:
+            kb=int(''.join(ch for ch in m.group(3) if ch.isdigit()) or 0)
+            cand.append((kb,int(m.group(2))))
+    if cand:
+        cand.sort(reverse=True)  # largest memory first = the game, not a helper
+        return cand[0][1]
 P=pid()
 h=k.OpenProcess(0x0410,False,P) if P else None   # QUERY | VM_READ
 def rd(a,n):

@@ -677,6 +677,33 @@ pub fn style_record(hash: u32, variant: u32) -> Option<usize> {
     None
 }
 
+/// TEST (no-repoint proof): retarget every catalogue variant whose model id is `old` to `new`,
+/// in the live in-memory catalogue. Used to point the base mask's item at our own archive's unique
+/// name64 so the engine streams OUR drawable by id (native resolution), with no file-handle repoint.
+/// Returns how many variant records were patched (0 = catalogue not loaded yet / id not present).
+pub fn retarget_model(old: u64, new: u64) -> usize {
+    let mut m = Mem::default();
+    if !SITES.iter().all(|(rva, want)| m.get::<[u8; 7]>(game_addr(*rva)) == Some(*want)) {
+        return 0;
+    }
+    let Some(pieces) = table(&mut m, PIECES, PIECE_SIZE) else { return 0 };
+    let mut patched = 0usize;
+    for (_h, rec) in pieces.iter() {
+        let n = m.get::<i32>(rec + VARIANT_COUNT).unwrap_or(0).clamp(0, 256) as usize;
+        let Some(list) = m.get::<usize>(rec + VARIANTS) else { continue };
+        for k in 0..n {
+            let v = list + k * VARIANT_SIZE;
+            if m.get::<u64>(v + VARIANT_MODEL) == Some(old) {
+                // SAFETY: the slot was just read as committed/readable; same-size (u64) write
+                // into the game's own catalogue variant record.
+                unsafe { ((v + VARIANT_MODEL) as *mut u64).write_unaligned(new) };
+                patched += 1;
+            }
+        }
+    }
+    patched
+}
+
 /// The id of a piece's model in this style: its own, or the one it inherits.
 pub fn model_of(hash: u32, variant: u32) -> Option<u64> {
     let mut m = Mem::default();

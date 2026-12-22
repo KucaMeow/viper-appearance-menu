@@ -44,6 +44,8 @@ pub struct Copy {
     pub id: u64,
     pub original: u64,
     pub parts: [(usize, usize); PARTS],
+    /// Where the model's own slot keeps its file handle (the object -> file table).
+    pub file_at: usize,
 }
 
 impl Copy {
@@ -94,6 +96,30 @@ fn readable(at: usize, len: usize) -> bool {
 fn get<T: core::marker::Copy>(at: usize) -> Option<T> {
     // SAFETY: checked right before.
     readable(at, core::mem::size_of::<T>()).then(|| unsafe { rd(at) })
+}
+
+/// The device lists, to name the archive a file handle `(device << 16) | entry` streams from.
+const DEVLISTS: u32 = 0x098D_4B30;
+fn archive_name(device_number: u32) -> alloc::string::String {
+    use alloc::string::String;
+    let Some(lists) = get::<usize>(game_addr(DEVLISTS)) else { return String::new() };
+    let idx = device_number as i64 - 0x3E8;
+    if !(0..8000).contains(&idx) {
+        return alloc::format!("(list0 dev {device_number:X})");
+    }
+    let Some(l1) = get::<usize>(lists + 0x20) else { return String::new() };
+    let dev: usize = get(l1 + idx as usize * 8).unwrap_or(0);
+    if dev == 0 {
+        return String::new();
+    }
+    let reader: usize = get(dev + 0x38).unwrap_or(0);
+    if reader == 0 || !readable(reader, 96) {
+        return String::new();
+    }
+    // SAFETY: 96 readable bytes; stop at the NUL.
+    let bytes = unsafe { core::slice::from_raw_parts(reader as *const u8, 96) };
+    let end = bytes.iter().position(|&b| b == 0).unwrap_or(0);
+    String::from_utf8_lossy(&bytes[..end]).into_owned()
 }
 
 fn put<T>(at: usize, v: T) {
@@ -220,7 +246,7 @@ impl Store {
 
 /// One model in a new slot under a new id: (new id, the copy's and the original's object pointer
 /// addresses). The registry gets an entry for the new id if the original has one.
-fn copy_one(store: &Store, reg: &Registry, original: u64) -> Result<(u64, usize, usize), &'static str> {
+fn copy_one(store: &Store, reg: &Registry, original: u64) -> Result<(u64, usize, usize, usize), &'static str> {
     let theirs = store.slot_of(original).ok_or("the model isn't in the clothing store")? as usize;
     let files: usize = get(game_addr(FILES)).ok_or("no file table")?;
     let file_bits: usize = get(game_addr(FILE_BITS)).ok_or("no file table")?;
@@ -265,8 +291,63 @@ fn copy_one(store: &Store, reg: &Registry, original: u64) -> Result<(u64, usize,
         put(ctrl, (id & 0x7F) as u8);
         put(reg.head + 4, get::<u32>(reg.head + 4).unwrap_or(0) + 1);
     }
-    viper::log!("copy: model {original:016X} -> {id:016X} in slot {s:X} (file {file:08X}, alias {a:X})");
-    Ok((id, store.objects + s * 8, store.objects + theirs * 8))
+    viper::log!("copy: model {original:016X} -> {id:016X} in slot {s:X} (file {file:08X}, dev {:X} ent {}, archive {}, alias {a:X})", file >> 16, file & 0xFFFF, archive_name(file >> 16));
+    Ok((id, store.objects + s * 8, store.objects + theirs * 8, files + g * 4))
+}
+
+/// (A) Registers a BRAND-NEW model id `name64` into the clothing store + registry, pointing it at OUR
+/// own archive (`file handle = (dev<<16)|ent`), object unloaded (null) so the engine streams it on
+/// demand through that device's packfile (device+0x58). `template` is an existing registered model id
+/// (e.g. the base mask) whose registry metadata we clone as the field schema. Unlike [`copy_one`] this
+/// does NOT clone a loaded object and does NOT touch the template's store slot - it creates OUR id's
+/// own slot -> OUR archive. Idempotent: returns the existing slot if `name64` is already registered.
+pub fn register_at_device(name64: u64, template: u64, dev: u32, ent: u32) -> Result<u32, &'static str> {
+    let store = Store::new().ok_or("the clothing store isn't where it was")?;
+    let reg = Registry::new().ok_or("the model registry isn't where it was")?;
+    if let Some(s) = store.slot_of(name64) {
+        return Ok(s);
+    }
+    // Clone the template's registry metadata as our field schema (needs the template in the registry).
+    let (_, tval) = reg.place(template, false).ok_or("template not in the registry")?;
+    let tv: [u8; SLOT] = get(tval).ok_or("the registry moved")?;
+    let files: usize = get(game_addr(FILES)).ok_or("no file table")?;
+    let file_bits: usize = get(game_addr(FILE_BITS)).ok_or("no file table")?;
+    let handle: u32 = (dev << 16) | (ent & 0xFFFF);
+    let free = store.free_slots(2);
+    let [(s, s_before), (a, a_before)] = free[..] else { return Err("no free slots") };
+    let gs = store.base as usize;
+    let g = gs + s;
+    if !readable(files + g * 4, 4) || !readable(file_bits + g / 32 * 4, 4) {
+        return Err("no file table");
+    }
+    store.unlink(s, s_before);
+    store.unlink(a, if a_before == s { s_before } else { a_before });
+    // Slot s: used, object unloaded (null), file = OUR archive handle.
+    put(store.pool + s * ENTRY, name64);
+    put(store.pool + s * ENTRY + 8, s as u32);
+    put(store.pool + s * ENTRY + 12, END);
+    put(store.objects + s * 8, 0u64);
+    let bit = store.in_use + s / 8;
+    put(bit, get::<u8>(bit).unwrap_or(0) | 1 << (s % 8));
+    put(files + g * 4, handle);
+    let fb = file_bits + g / 32 * 4;
+    put(fb, get::<u32>(fb).unwrap_or(0) | 1 << (g % 32));
+    // Bucket-findable entry: name64 -> slot s.
+    let b = store.buckets + (name64 % store.count as u64) as usize * 4;
+    put(store.pool + a * ENTRY, name64);
+    put(store.pool + a * ENTRY + 8, s as u32);
+    put(store.pool + a * ENTRY + 12, get::<u32>(b).unwrap_or(END));
+    put(b, a as u32);
+    // Registry: our id with the template's metadata, re-keyed to our id.
+    let (ctrl, place) = reg.place(name64, true).ok_or("the registry is full")?;
+    let mut v = tv;
+    v[..8].copy_from_slice(&name64.to_le_bytes());
+    v[8..16].copy_from_slice(&name64.to_le_bytes());
+    put(place, v);
+    put(ctrl, (name64 & 0x7F) as u8);
+    put(reg.head + 4, get::<u32>(reg.head + 4).unwrap_or(0) + 1);
+    viper::log!("register_at_device: id {name64:016X} slot {s:X} (file {handle:08X}, dev {dev:X} ent {ent}, archive {})", archive_name(dev));
+    Ok(s as u32)
 }
 
 /// Makes a copy of the model `original`, and of its related models.
@@ -275,7 +356,7 @@ pub fn make(original: u64) -> Result<Copy, &'static str> {
     let reg = Registry::new().ok_or("the model registry isn't where it was")?;
     let (_, value) = reg.place(original, false).ok_or("the model isn't in the registry")?;
     let v: [u8; SLOT] = get(value).ok_or("the registry moved")?;
-    let (id, mine, theirs) = copy_one(&store, &reg, original)?;
+    let (id, mine, theirs, file_at) = copy_one(&store, &reg, original)?;
     let mut parts = [(0, 0); PARTS];
     parts[0] = (mine, theirs);
     // The related models (16 and 24 bytes into the entry) get copies too, and the new entry names them.
@@ -286,14 +367,14 @@ pub fn make(original: u64) -> Result<Copy, &'static str> {
             continue;
         }
         match copy_one(&store, &reg, related) {
-            Ok((rid, m, t)) => {
+            Ok((rid, m, t, _)) => {
                 put(place + off, rid);
                 parts[k + 1] = (m, t);
             }
             Err(e) => viper::log!("copy: related model {related:016X}: {e}"),
         }
     }
-    Ok(Copy { id, original, parts })
+    Ok(Copy { id, original, parts, file_at })
 }
 
 /// The clothing catalogue: a hash table of pieces (`{u32 hash, u32 record, u32 1}` keys in groups
