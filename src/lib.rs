@@ -184,10 +184,11 @@ fn register(m: &mut Mod) {
     // Companion state & alignment exports (works identically in statically patched and hot-reloaded builds).
     m.export(
         "am_get_state",
-        "Returns (menu_open, yield_scale_in_intimacy, jason_scale, lucia_scale, j_shift_x/y/z_mm, l_shift_x/y/z_mm).",
+        "Returns (menu_open, yield_scale_in_intimacy, jason_scale, lucia_scale, j_shift_x/y/z_mm, l_shift_x/y/z_mm, male_genital_length_scale, male_genital_girth_scale, female_genital_equipped).",
         |_g, _args| {
             let sh0 = height::last_shift_mm(0);
             let sh1 = height::last_shift_mm(1);
+            let (male_len, male_girth) = bbc_host::external_male_genital_scales();
             Ok(Args::new()
                 .with(bbc_host::menu_or_preview_open())
                 .with(bbc_host::yield_in_intimacy_enabled())
@@ -198,7 +199,10 @@ fn register(m: &mut Mod) {
                 .with(i64::from(sh0[2]))
                 .with(i64::from(sh1[0]))
                 .with(i64::from(sh1[1]))
-                .with(i64::from(sh1[2])))
+                .with(i64::from(sh1[2]))
+                .with(f64::from(male_len))
+                .with(f64::from(male_girth))
+                .with(bbc_host::external_female_genital_equipped()))
         },
     );
     m.export(
@@ -7281,9 +7285,40 @@ impl Wardrobe {
             self.last_bus_menu_open = open_now;
             let _ = g.emit("am:menu_state", Args::new().with(open_now));
         }
+        let mut changed_peds = [0usize; 8];
+        let changed_n = fallback_guard::drain_wardrobe_changed(&mut changed_peds);
+        for &ped_addr in &changed_peds[..changed_n] {
+            let _ = g.emit("am:wardrobe_changed", Args::new().with(ped_addr as i64));
+        }
+        if changed_n > 0 {
+            if let Ok(me) = g.player() {
+                if me.is_alive() && me.model().ok() == Some(LEAD_WOMAN) {
+                    if let Ok(o) = Outfit::of(g, &me) {
+                        let items = o.items(g);
+                        o.release(g);
+                        let has_gen = items.iter().any(|it| {
+                            it.hash == 0x5BA5_864B
+                                || self
+                                    .by_hash
+                                    .get(&it.hash)
+                                    .map_or(false, |&i| {
+                                        let k = self.pieces[i].kind;
+                                        k == "bodygenitals" || k == "bodygenitals2"
+                                    })
+                        });
+                        bbc_host::set_external_female_genital_equipped(has_gen);
+                    }
+                }
+            }
+        }
         if !self.sliders.loaded {
             return;
         }
+        let (male_len, male_girth) = self.sliders.vi_body_base_json[0]
+            .as_deref()
+            .map(sliders::extract_penis_scales_from_json)
+            .unwrap_or((1.0, 1.0));
+        bbc_host::set_external_male_genital_scales(male_len, male_girth);
         if height::take_toe_rest_dirty() {
             let mut changed = false;
             for sl in 0..2 {

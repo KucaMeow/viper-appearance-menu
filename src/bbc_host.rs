@@ -29,6 +29,9 @@ static VI_BODY_EXT_MENU_STATE: AtomicBool = AtomicBool::new(false);
 static EXT_YIELD_INTIMACY_STATE: AtomicBool = AtomicBool::new(true);
 static EXT_ALIGN_YIELDING: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
 static EXT_SLOT_SCALE_X1000: [AtomicU32; 2] = [AtomicU32::new(1000), AtomicU32::new(1000)];
+static EXT_MALE_GENITAL_LEN_X1000: AtomicU32 = AtomicU32::new(1000);
+static EXT_MALE_GENITAL_GIRTH_X1000: AtomicU32 = AtomicU32::new(1000);
+static EXT_FEMALE_GENITAL_EQUIPPED: AtomicBool = AtomicBool::new(false);
 static FN_VI_BODY_SET_EXT_MENU_OPEN: AtomicUsize = AtomicUsize::new(0);
 static FN_VI_BODY_NOTIFY_EXT_EDIT: AtomicUsize = AtomicUsize::new(0);
 static FN_BBC_MODS_SET_EXT_MENU_OPEN: AtomicUsize = AtomicUsize::new(0);
@@ -71,6 +74,33 @@ pub fn external_slot_scale(slot: usize) -> f32 {
         return 1.0;
     }
     EXT_SLOT_SCALE_X1000[slot].load(Ordering::Acquire) as f32 * 0.001
+}
+
+/// Publishes Jason's active male genital length & girth scale multipliers (`0.40..=2.50`, `1.0` = vanilla)
+/// for read-only consumption by companion add-ons via `am_get_state`.
+pub fn set_external_male_genital_scales(length: f32, girth: f32) {
+    let l = if length.is_finite() { length.clamp(0.40, 2.50) } else { 1.0 };
+    let g = if girth.is_finite() { girth.clamp(0.40, 2.50) } else { 1.0 };
+    EXT_MALE_GENITAL_LEN_X1000.store((l * 1000.0 + 0.5) as u32, Ordering::Release);
+    EXT_MALE_GENITAL_GIRTH_X1000.store((g * 1000.0 + 0.5) as u32, Ordering::Release);
+}
+
+/// Reads Jason's active male genital `(length_scale, girth_scale)` multipliers.
+pub fn external_male_genital_scales() -> (f32, f32) {
+    (
+        EXT_MALE_GENITAL_LEN_X1000.load(Ordering::Acquire) as f32 * 0.001,
+        EXT_MALE_GENITAL_GIRTH_X1000.load(Ordering::Acquire) as f32 * 0.001,
+    )
+}
+
+/// Publishes whether the female protagonist currently has a `bodygenitals` / `bodygenitals2` piece equipped.
+pub fn set_external_female_genital_equipped(equipped: bool) {
+    EXT_FEMALE_GENITAL_EQUIPPED.store(equipped, Ordering::Release);
+}
+
+/// Reads whether the female protagonist currently has a `bodygenitals` / `bodygenitals2` piece equipped.
+pub fn external_female_genital_equipped() -> bool {
+    EXT_FEMALE_GENITAL_EQUIPPED.load(Ordering::Acquire)
 }
 
 /// C-ABI state export read by companion add-ons:

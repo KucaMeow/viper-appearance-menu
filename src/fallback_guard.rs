@@ -429,6 +429,41 @@ pub fn publish_lead_ped(slot: usize, ped_addr: usize) {
     }
 }
 
+/// Lock-free deduped queue of ped addresses whose drawables were rebuilt via `S_APPLY_OUTFIT`
+/// (`wardrobe_naked`, outfit swaps, Wardrobe, VISF, Hot-CofVIe), drained on the game thread to
+/// emit `am:wardrobe_changed(ped_addr)` on the VIper bus.
+static WARDROBE_CHANGED_PEDS: [AtomicUsize; 8] = [const { AtomicUsize::new(0) }; 8];
+
+/// Records a ped address whose drawables were rebuilt (lock-free, deduped, safe from any thread).
+pub fn record_wardrobe_changed(ped: usize) {
+    if ped == 0 {
+        return;
+    }
+    for slot in &WARDROBE_CHANGED_PEDS {
+        if slot.load(Ordering::Acquire) == ped {
+            return;
+        }
+    }
+    for slot in &WARDROBE_CHANGED_PEDS {
+        if slot.compare_exchange(0, ped, Ordering::AcqRel, Ordering::Relaxed).is_ok() {
+            return;
+        }
+    }
+}
+
+/// Drains all pending `am:wardrobe_changed` ped addresses into `out` and returns the count written.
+pub fn drain_wardrobe_changed(out: &mut [usize; 8]) -> usize {
+    let mut n = 0usize;
+    for slot in &WARDROBE_CHANGED_PEDS {
+        let p = slot.swap(0, Ordering::AcqRel);
+        if p != 0 && !out[..n].contains(&p) {
+            out[n] = p;
+            n += 1;
+        }
+    }
+    n
+}
+
 /// Returns the monotonically increasing generation counter bumped whenever an external non-Wardrobe
 /// caller invokes `0x0277_8520` (`S_APPLY_OUTFIT`) on the player ped.
 #[inline]
@@ -484,6 +519,7 @@ mod hook_rt {
             // swap (own apply, Wardrobe, `bbc_mods`, VISF, or Hot-CofVIe) so newly allocated
             // cloth/hair buffers start clean on frame 0 with zero post-swap warmup flicker!
             crate::height::invalidate_for_ped(ped);
+            record_wardrobe_changed(ped);
         }
         let is_tracked_lead = ped != 0
             && (ped == PLAYER_PED_ADDR.load(Ordering::Relaxed)
@@ -1122,5 +1158,22 @@ mod tests {
             is_id_via_kinds,
         );
         assert_eq!(act, Some(FallbackAction::RestoreLastValid(naked)));
+    }
+
+    #[test]
+    fn wardrobe_changed_queue_dedupes_and_drains() {
+        let mut out = [0usize; 8];
+        let _ = drain_wardrobe_changed(&mut out);
+
+        record_wardrobe_changed(0);
+        record_wardrobe_changed(0x1111_0000);
+        record_wardrobe_changed(0x1111_0000);
+        record_wardrobe_changed(0x2222_0000);
+
+        let n = drain_wardrobe_changed(&mut out);
+        assert_eq!(n, 2);
+        assert!(out[..n].contains(&0x1111_0000));
+        assert!(out[..n].contains(&0x2222_0000));
+        assert_eq!(drain_wardrobe_changed(&mut out), 0);
     }
 }

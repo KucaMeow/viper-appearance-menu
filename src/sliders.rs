@@ -1424,6 +1424,83 @@ pub fn parse_cbbe_preset_json(slug: &str, json: &str) -> Option<CbbeDiskPreset> 
     })
 }
 
+/// Extracts `(penis_length, penis_girth)` multipliers from a VICBBE / VI Body Studio preset JSON's
+/// `"bones"` object, defaulting cleanly to `(1.0, 1.0)` when omitted or malformed.
+pub fn extract_penis_scales_from_json(json: &str) -> (f32, f32) {
+    let bytes = json.as_bytes();
+    let mut i = skip_ws(bytes, 0);
+    if i >= bytes.len() || bytes[i] != b'{' {
+        return (1.0, 1.0);
+    }
+    i += 1;
+    let mut len = 1.0f32;
+    let mut girth = 1.0f32;
+    loop {
+        i = skip_ws(bytes, i);
+        if i >= bytes.len() || bytes[i] == b'}' {
+            break;
+        }
+        let Some((key, after_k)) = parse_json_string(bytes, i) else {
+            break;
+        };
+        i = skip_ws(bytes, after_k);
+        if i >= bytes.len() || bytes[i] != b':' {
+            break;
+        }
+        let v_start = skip_ws(bytes, i + 1);
+        if key == "bones" {
+            let mut bi = skip_ws(bytes, v_start);
+            if bi < bytes.len() && bytes[bi] == b'{' {
+                bi += 1;
+                loop {
+                    bi = skip_ws(bytes, bi);
+                    if bi >= bytes.len() || bytes[bi] == b'}' {
+                        break;
+                    }
+                    let Some((bk, after_bk)) = parse_json_string(bytes, bi) else {
+                        break;
+                    };
+                    bi = skip_ws(bytes, after_bk);
+                    if bi >= bytes.len() || bytes[bi] != b':' {
+                        break;
+                    }
+                    let Some((tok, after_bv)) = parse_json_token(bytes, bi + 1) else {
+                        break;
+                    };
+                    if let Ok(v) = tok.parse::<f32>() {
+                        if v.is_finite() {
+                            if bk.eq_ignore_ascii_case("penis_length") {
+                                len = v.clamp(0.40, 2.50);
+                            } else if bk.eq_ignore_ascii_case("penis_girth") {
+                                girth = v.clamp(0.40, 2.50);
+                            }
+                        }
+                    }
+                    bi = skip_ws(bytes, after_bv);
+                    if bi < bytes.len() && bytes[bi] == b',' {
+                        bi += 1;
+                    } else if bi < bytes.len() && bytes[bi] == b'}' {
+                        break;
+                    }
+                }
+            }
+            break;
+        } else {
+            let Some(next) = skip_json_value(bytes, v_start) else {
+                break;
+            };
+            i = next;
+        }
+        i = skip_ws(bytes, i);
+        if i < bytes.len() && bytes[i] == b',' {
+            i += 1;
+        } else if i < bytes.len() && bytes[i] == b'}' {
+            break;
+        }
+    }
+    (len, girth)
+}
+
 /// Serializes a preset in 100% VICBBE `schema_version: 1` JSON format so `vi_body.dll` hot-reloads
 /// it cleanly inside Safehouse Wardrobe `BODY STUDIO`.
 pub fn format_cbbe_preset_json(preset: &CbbeDiskPreset) -> String {
@@ -4256,5 +4333,28 @@ mod tests {
         assert!(assign_out.contains("\"face_presets\""));
         assert!(!assign_out.contains("\"face_characters\""));
         assert!(assign_out.contains("\"lucia\": \"lucia_glam_face\""));
+    }
+
+    #[test]
+    fn extract_penis_scales_from_json_reads_bones_and_clamps() {
+        let j = r#"{
+            "name": "Jason Custom",
+            "morphs": { "gcwaist": 0.1 },
+            "bones": {
+                "penis_length": 1.35,
+                "penis_girth": 1.25,
+                "penis_head": 1.10
+            }
+        }"#;
+        let (l, g) = extract_penis_scales_from_json(j);
+        assert!((l - 1.35).abs() < 1e-4);
+        assert!((g - 1.25).abs() < 1e-4);
+
+        // Missing bones object defaults to (1.0, 1.0)
+        assert_eq!(extract_penis_scales_from_json(r#"{"name":"Plain"}"#), (1.0, 1.0));
+        // Out-of-range values clamp cleanly
+        let (l2, g2) = extract_penis_scales_from_json(r#"{"bones":{"penis_length":9.0,"penis_girth":0.05}}"#);
+        assert!((l2 - 2.50).abs() < 1e-4);
+        assert!((g2 - 0.40).abs() < 1e-4);
     }
 }
