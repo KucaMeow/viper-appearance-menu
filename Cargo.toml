@@ -1,7 +1,7 @@
 [package]
 name = "viper_appearance_menu"
 description = "Appearance Menu: clothes, body parts, NPCs and presets for the active character."
-version = "0.1.22"
+version = "2.0.2-beta.2"
 edition = "2021"
 license = "GPL-3.0-or-later"
 publish = false
@@ -13,6 +13,7 @@ name = "viper_appearance_menu"
 crate-type = ["cdylib"]
 
 [dependencies]
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
 viper = { git = "https://github.com/viper-community/viper", rev = "27f54c2bfbe8e086569435fc6481e9ea4bbe62a0" }
 viper-rt = { git = "https://github.com/viper-community/viper", rev = "27f54c2bfbe8e086569435fc6481e9ea4bbe62a0" }
 

@@ -385,12 +385,16 @@ pub fn take_external_commit() -> bool {
 }
 
 /// When `true` (Lucia's `KIND_BODY_HAIR` is persisted as `Removed`, `persist_body_hair` is On,
-/// and the active player is on Lucia's model), `hook_req_add` (`0x141D8E120`) cleanly skips adding
-/// `ITEM_FR1_PUBIC_HAIR` (`0x1058_A252`), preventing `bbc-mods` (`wardrobe_naked` / `undress` /
-/// `intimacy`), GTA VI's Wardrobe mirror clone builder, and other mods from re-applying pubic hair
-/// onto a shaved Lucia.
+/// When `SHAVE_BLOCK_FR1_PUBIC` or `SHAVE_BLOCK_MR1_GENITAL` is armed (`persist_body_hair = true`
+/// and Lucia/Jason have shaved pubic/genital hair persisted in `body_hair.txt`), `hook_req_add`
+/// (`0x141D8E120`) cleanly skips re-adding `ITEM_FR1_PUBIC_HAIR` (`0x1058_A252`) or
+/// `ITEM_MR1_GENITAL_HAIR` (`0x7697_8833`), preventing `bbc-mods` (`wardrobe_naked` / `undress` /
+/// `intimacy`), GTA VI's Wardrobe mirror clone builder, and other mods from re-applying shaved
+/// genital hair onto either the active player OR the partner NPC during scenes.
 pub const ITEM_FR1_PUBIC_HAIR: u32 = 0x1058_A252;
+pub const ITEM_MR1_GENITAL_HAIR: u32 = 0x7697_8833;
 static SHAVE_BLOCK_FR1_PUBIC: AtomicBool = AtomicBool::new(false);
+static SHAVE_BLOCK_MR1_GENITAL: AtomicBool = AtomicBool::new(false);
 static PLAYER_IS_LUCIA: AtomicBool = AtomicBool::new(true);
 static REQ_ADD_INSTALLED: AtomicBool = AtomicBool::new(false);
 static REQ_ADD_BLOCKED_COUNT: AtomicU32 = AtomicU32::new(0);
@@ -400,21 +404,28 @@ pub fn set_shave_block_fr1_pubic(block: bool) {
     SHAVE_BLOCK_FR1_PUBIC.store(block, Ordering::Release);
 }
 
-/// Tracks whether the active player is currently on Lucia's model so `hook_req_add` never filters
-/// `0x1058_A252` while playing as Jason.
+/// Enables or disables `RVA_REQ_ADD` filtering of Jason's default genital hair (`0x7697_8833`).
+pub fn set_shave_block_mr1_genital(block: bool) {
+    SHAVE_BLOCK_MR1_GENITAL.store(block, Ordering::Release);
+}
+
+/// Tracks whether the active player is currently on Lucia's model.
 pub fn set_player_is_lucia(is_lucia: bool) {
     PLAYER_IS_LUCIA.store(is_lucia, Ordering::Release);
 }
 
 /// Pure helper deciding whether `req_add` should drop `piece_hash`.
+///
+/// Only yields for a real `coexist::Hold` (CharEdit / big rig / bone cap), NOT `PresetMode::Off`,
+/// and never gates `ITEM_FR1_PUBIC_HAIR` / `ITEM_MR1_GENITAL_HAIR` on `PLAYER_IS_LUCIA` so both
+/// protagonists stay shaved whether they are the active player OR the partner NPC in a scene.
 #[inline]
 pub fn should_block_req_add(piece_hash: u32) -> bool {
-    // Keeping the shave is an automatic restore too: it pauses with the others while CharEdit
-    // owns the look or Preset & persist mode is Off, so the mod changes no outfit build then.
-    piece_hash == ITEM_FR1_PUBIC_HAIR
-        && SHAVE_BLOCK_FR1_PUBIC.load(Ordering::Acquire)
-        && PLAYER_IS_LUCIA.load(Ordering::Acquire)
-        && !crate::coexist::auto_restores_paused()
+    if crate::coexist::rig_hold_active() {
+        return false;
+    }
+    (piece_hash == ITEM_FR1_PUBIC_HAIR && SHAVE_BLOCK_FR1_PUBIC.load(Ordering::Acquire))
+        || (piece_hash == ITEM_MR1_GENITAL_HAIR && SHAVE_BLOCK_MR1_GENITAL.load(Ordering::Acquire))
 }
 
 /// Clears transient Safehouse Wardrobe session/navigation state (called on save reloads, character
@@ -704,6 +715,7 @@ fn update_injected_counts(cat_count: usize) {
 pub fn shutdown() {
     ENABLED.store(false, Ordering::Release);
     SHAVE_BLOCK_FR1_PUBIC.store(false, Ordering::Release);
+    SHAVE_BLOCK_MR1_GENITAL.store(false, Ordering::Release);
     reset_session_state();
     COMMIT_PENDING.store(false, Ordering::Release);
     WARDROBE_OPENED_PENDING.store(false, Ordering::Release);
@@ -2100,19 +2112,45 @@ mod tests {
         assert_eq!(poll_command(510), Some(PendingCommand::WardrobeExited));
         assert!(!has_pending());
 
-        // Verify `req_add` shave guard blocks ONLY `ITEM_FR1_PUBIC_HAIR` (`0x1058_A252`) when armed
-        // and playing as Lucia (never while playing as Jason).
+        // Verify `req_add` shave guard:
+        // 1. Stays active even when `PresetMode::Off` sets `auto_restores_paused(true)`, yielding
+        //    ONLY when a real `coexist::rig_hold_active()` (CharEdit/bone cap) is active.
+        // 2. Blocks Lucia's `ITEM_FR1_PUBIC_HAIR` (`0x1058_A252`) both as player AND as partner NPC
+        //    (when `PLAYER_IS_LUCIA == false`, e.g. playing Jason in an intimacy scene with Lucia).
+        // 3. Blocks Jason's `ITEM_MR1_GENITAL_HAIR` (`0x7697_8833`) when Jason is shaved.
+        crate::coexist::set_rig_hold_active(false);
+        crate::coexist::set_auto_restores_paused(true); // simulates PresetMode::Off
         set_player_is_lucia(true);
         set_shave_block_fr1_pubic(false);
+        set_shave_block_mr1_genital(false);
         assert!(!should_block_req_add(ITEM_FR1_PUBIC_HAIR));
+        assert!(!should_block_req_add(ITEM_MR1_GENITAL_HAIR));
+
         set_shave_block_fr1_pubic(true);
         assert!(should_block_req_add(ITEM_FR1_PUBIC_HAIR));
         assert!(!should_block_req_add(0x5BA5_864B)); // genitals never blocked!
         assert!(!should_block_req_add(0xC4A5_0FF5)); // nipples never blocked!
+        assert!(!should_block_req_add(ITEM_MR1_GENITAL_HAIR)); // Jason not shaved yet
+
+        // Playing as Jason (Lucia is partner NPC in scene): Lucia's pubic hair STILL blocked!
         set_player_is_lucia(false);
-        assert!(!should_block_req_add(ITEM_FR1_PUBIC_HAIR)); // Jason never blocked!
+        assert!(should_block_req_add(ITEM_FR1_PUBIC_HAIR));
+
+        // Shave Jason too: Jason's default genital hair (`0x7697_8833`) is also blocked!
+        set_shave_block_mr1_genital(true);
+        assert!(should_block_req_add(ITEM_MR1_GENITAL_HAIR));
+
+        // Real CharEdit/rig hold pauses the shave guard cleanly.
+        crate::coexist::set_rig_hold_active(true);
+        assert!(!should_block_req_add(ITEM_FR1_PUBIC_HAIR));
+        assert!(!should_block_req_add(ITEM_MR1_GENITAL_HAIR));
+
+        // Reset test statics.
+        crate::coexist::set_rig_hold_active(false);
+        crate::coexist::set_auto_restores_paused(false);
         set_player_is_lucia(true);
         set_shave_block_fr1_pubic(false);
+        set_shave_block_mr1_genital(false);
     }
 
     #[test]

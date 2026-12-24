@@ -1,19 +1,65 @@
 # Changelog
 
-## v0.1.22
+## v2.0.1
 
-Stable release of the 0.1.22 betas (beta.1 to beta.92; the code is beta.92's). Thanks to bobinson and everyone who tested the betas.
+- **Fixed apartment/safehouse Wardrobe `SHOP_MENU` pool overflow crash (`0x80000003` at `game+0x690555`)**: Lowered embedded `vi_body` (`v1.5.0-viper12`) Wardrobe Studio catalog pool caps (`MAX_POOL = 64`, `PER_TAB_BUDGET = 12`) while keeping 100% of Body Studio rows visible.
+- **Fixed Appearance Menu / Body Studio head & body-part revert**: Embedded `vi_body` now yields conflicting character-mix channels cleanly whenever Appearance Menu applies a preset or manual body-part change (`!external_editing` gating + `yield_conflicting_channels_to_external_edit`).
+- **Fixed shaved body/genital hair reappearing**: Separated `coexist::rig_hold_active()` from `PresetMode::Off` so shaved-hair persistence stays active at `req_add`, removed the active-player-only gate on Lucia's pubic hair (`0x1058_A252`), and added Jason's genital hair (`0x7697_8833`) guard.
+- **Fixed Clothes Wheel (`UNDRESS`) flashing / disappearing pieces**: Hooked `live_preview::submit` (`RVA_REQ_SUBMIT`) + latched `naked_by_mod` in `vi_body` so mod-initiated strips never falsely arm the native safehouse shower restore guard (while keeping real native showers working 100%).
+- **Fixed motel-exit fallback outfit when naked**: Armed `fallback_guard` directly from GTA VI's live clothing catalog (`catalog::count() > 0`) even before Appearance Menu's UI is opened, kept naked-to-fallback recovery active in `PresetMode::Off` and when other mods chain onto `S_APPLY_OUTFIT`, and strictly excluded single-slot Clothes Wheel put-backs via multi-category outerwear checks.
 
-- **New: Height scale** (0.50x to 2.00x, Restore to Vanilla) without flicker, with feet on the ground at every height (no hovering, sinking or tip-toe), shirts and hair that follow the scale, and its own head size scale.
-- **New: Face sculptor** (live facial bones) and **jiggle physics control** (five zones, 0% to 250%).
-- **New: Scene / intimacy alignment**: automatic alignment plus a manual offset with bindable hotkeys (set in the launcher), and the "Reset scale during intimacy" option.
-- **New: menus**: every page looks like the slider pages, search on every section page (Clothes, Body editor, NPC, hair sections), "Return to last page" and "Close menu", hairstyles and hair colors in sections, Accessories > Ties, Body editor > Remove earrings & piercings, Preset & persist mode "Off".
-- **New: Studio camera** (smooth 60-240 Hz, mouse orbit/pan/zoom, focus lock) and mouse and controller sliders.
-- **New: native safehouse Wardrobe and Phone OS integration**: Clothes opens on the wardrobe screen, worn pieces can be removed both ways, Back returns to the phone.
-- **New: BBC plugins host** (`mods/bbc/`, on by default) and Hot-CofVIe detection that matches the BBC pack v16 on every runtime.
-- **Fixed: Appearance Menu and CharEdit fighting over the same character**, and the game stopping on its skeleton bone limit with CharEdit's helper rig on a full outfit.
-- **Fixed: fps drops** (the 1 fps after opening the menu, traffic and free-roam hitches at non-default heights, face-morph and outfit-swap hitches).
-- **Fixed: favorites** stay with Lucia or Jason while you play an NPC, a model staged for an offline character is kept until they spawn, and stray earrings, orphan hair-color overrides and fallback outfits no longer come back.
+## v2.0.0-beta.4
+
+- **Extended `am_get_state` VIper Bus export with live skeleton shift telemetry (`height::last_shift_mm`)**: Appends Jason/Lucia local-space skeleton shifts (foot grounding Z + active alignment in mm) at indices `4..10` (100% backward-compatible), giving companion auto-alignment exact unshifted vanilla-space bone coordinates matching `beta.95`.
+
+## v2.0.0-beta.3
+
+- **Updated embedded SFW bundle (`am-sfw-v3`) with `lucia_emotes.dll v0.1.6-viper`**:
+  - Queries `bbc_mods_is_scene_active()` dynamically (when Spicy Manager's intimacy runtime is active) so pressing `LB`/`RB` during an intimacy scene can no longer accidentally enter the 4th `EMOTES` wheel tab or trigger a looping native dance mid-scene.
+  - Selecting `Stop Emote` on the Emotes wheel now ALWAYS unfreezes and force-clears ped tasks (`CLEAR_PED_TASKS_IMMEDIATELY`) even if no active emote was tracked, guaranteeing recovery from any stuck looping dance.
+- **Deferred `fallback_guard::install_detector()` (`0x0277_8520`) into `install_post_bbc()`**: Restores 100% fresh entry bytes for `bbc_mods.dll`'s Character Swap hook (`S_APPLY_OUTFIT`) before Appearance Menu's observer chains cleanly on top.
+
+## v2.0.0-beta.2
+
+Fix for `bobinson`'s Step 5 split test report (scale fighting in intimacy + guaranteed per-mod log file):
+
+- **Fixed inverted hook chain when running alongside Spicy Manager**:
+  - Replaced loose-DLL filesystem guessing with a deterministic in-memory `.viper` PE section sentinel check (plus `%LOCALAPPDATA%\VIper\mods` fallback), so Appearance Menu reliably detects Spicy Manager in any launcher/runtime layout without ever false-matching itself.
+  - Moved `wardrobe_native::install`, `height::install`, `skel_guard::install`, and `hair_hit::install` into the deferred `am_on_companion_ready` handshake alongside `bbc_host::install` and `sliders::install`. This restores the exact `beta.95` hook order (`bbc_mods.dll` -> `vi_body`/`lucia_emotes` -> `AM::height` -> `Spicy::soft_skel`), preventing `bbc_mods`'s `anchor_ped_matrix` from resetting custom scale to `1.00x` during intimacy when `"Reset scale during intimacy"` is OFF and eliminating duplicate `bbc_sfw.dll` load collisions.
+- **Guaranteed `mods\viper_appearance_menu.log` initialization**: Ensures a live log file is opened at startup even if `viper.toml` had `log_file = false`, and logs the exact startup banner and log path.
+
+## v2.0.0-beta.1
+
+Pure SFW mainline split from combined `v0.1.22-beta.95` with 100% UI & feature parity for all appearance, body, character-swap, and physics features:
+
+- **100% SFW Core (`am_sfw_v2.vbbc`)**: Retains integrated **Body Studio** (`vi_body.dll v1.4.5-viper8`), **VICBBE** body sliders & 14 starter presets, **Mandy & Vicki Character Swap** + Wardrobe tab (via SFW `bbc_sfw.dll` with zero intimacy engine), **Lucia Emotes** (`lucia_emotes.dll v0.1.5-viper` + 13 solo poses), **38-Slider Face Sculptor**, **Height Scale (`0.50x–2.00x`)** with live cloth & strand-hair physics, **Independent Head Size Scale (`25%–300%`)**, **Full 5-Zone Jiggle Physics**, **Native Wardrobe tab**, **Favorites**, and the unified glass-panel Studio UI (`Screen.hx` untouched).
+- **Moved to Optional Companion Add-on**: Removed the Intimacy & Scene Alignment menu page, `align_*` hotkeys, and intimacy log/runtime polling from Appearance Menu.
+- **Seamless Companion Cooperation**: Kept the `"Reset scale during intimacy"` toggle (with note `"Requires the companion add-on."`) and added VIper bus exports (`am_on_companion_ready`, `am_get_state`, `am_set_align`) + events (`am:menu_state`, `am:intimacy_yield`) plus automatic `bbc_sfw.dll` deferral when a companion runtime is installed so both mods share one host with zero hook conflicts.
+
+## v0.1.22-beta.95
+
+Fix for bobinson's beta.94 report:
+
+- **VISF prompts & interaction triggers are now suppressed while Appearance Menu is open or previewing.** Pressing Triangle/Y (e.g. to favorite a piece) or other controller/keyboard keys inside Appearance Menu while standing near Jason, Lucia, Mandy, escorts, strip-club poles, or furniture no longer passes through to VISF intimacy prompts or opens the intimacy interaction dialog:
+  - Added `bbc_mods_set_external_menu_open(open: bool)` C-ABI export in bundled `bbc_mods.dll` (`v0.7.61+viper21`), wired dynamically via `GetProcAddress` in `bbc_host.rs` (zero static imports).
+  - Immediately hides all VISF native `CUiPrompt` slots, blocks all VISF prompt triggers, modals, and non-scene hotkeys while Appearance Menu is open or previewing, and holds a 400 ms close grace window so releasing Triangle/Y/Circle on close never leaks through. Active scenes are never disrupted.
+
+## v0.1.22-beta.94
+
+Fix for bobinson's beta.93 report + `vi-body.log` spam cleanup:
+
+- **Hairstyles and hair colors changed or previewed in Appearance Menu no longer get reverted by `vi_body [persist]`.** Added clean C-ABI coordination between Appearance Menu and bundled `vi_body.dll` (`v1.4.5-viper8`):
+  - While Appearance Menu is open or previewing (`vi_body_set_external_menu_open(true)`), `vi_body`'s background grooming persistence and accessory guard pause so live hairstyle, hair color, makeup, piercing, and accessory previews never snap back.
+  - When Appearance Menu commits an outfit, hairstyle, hair color, grooming, piercing, or tattoo change (`vi_body_notify_external_appearance_edit`), `vi_body` adopts the settled look into `grooming_state.json` and `PERSISTENT_BODY_MODS` right after close/settle so it sticks across outfit switches and reloads while Body Studio's own wardrobe edits continue to work identically.
+- **Eliminated `vi_body [acc_guard]` log spam (17 MB -> tiny).** Rate-limited blocked auto-remove log lines in `accessory_guard.rs` to once per 30 s per `(op, from_rva, slot)` key with exact suppressed hit count (`(+N suppressed)`).
+
+## v0.1.22-beta.93
+
+- **Merged BBC Pack v20 directly into Appearance Menu (`src/bbc_bundle.rs` + `src/bbc_host.rs`).** Appearance Menu now embeds the compressed `VBBC` v1 bundle (`bbc_mods.dll v0.7.61+viper20`, `vi_body.dll v1.4.5-viper7`, `lucia_emotes.dll v0.1.5-viper`, 12 solo Lucia Emotes `.panim` poses + `poses.json`, and 14 VI Body Studio starter presets) inside `viper_appearance_menu.dll` while remaining strictly `#![no_std]` with zero static imports and well under the 8 MB PE cap.
+- On launch, `bbc_host::install` checks exact byte length + IEEE CRC32 against `mods\bbc\`:
+  - **Steady state**: zero decompressions and zero disk writes when v20 DLLs are already in place.
+  - **Fresh install / upgrade**: automatically creates `mods\bbc\`, atomically syncs mismatched/missing DLLs (`.am_tmp` -> `MoveFileExW`), adds missing Lucia Emotes poses, and seeds starter presets into `mods\body_studio\presets\` only if that folder has 0 `.json` files (never touches custom presets, `assignments.json`, `grooming_state.json`, or `mods\intimacy\packs`).
+  - **Escape hatch**: drop `bbc_override.txt` (or `.bbc_override`) inside `mods\bbc\` or set `bbc_bundled = false` in `viper_appearance_menu.toml` to load external BBC DLLs untouched.
 
 ## v0.1.22-beta.92
 
