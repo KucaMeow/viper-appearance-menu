@@ -25,16 +25,20 @@ pub const FILE: &str = "pieces.txt";
 static TABLES_AT: AtomicUsize = AtomicUsize::new(0);
 static LOOKUP_AT: AtomicUsize = AtomicUsize::new(0);
 static HOOKED: AtomicBool = AtomicBool::new(false);
-const MOST: usize = 256;
+const MOST: usize = 2048;
+/// Places of `INDEX`, a power of two well above `MOST`.
+const PLACES: usize = 8192;
 #[allow(clippy::declare_interior_mutable_const)]
 const ZERO: AtomicU32 = AtomicU32::new(0);
 static HASHES: [AtomicU32; MOST] = [ZERO; MOST];
 static BASES: [AtomicU32; MOST] = [ZERO; MOST];
+/// Where each hash is in the lists, plus one; 0 is a free place. The game asks for pieces all the time.
+static INDEX: [AtomicU32; PLACES] = [ZERO; PLACES];
 static SAID: AtomicU32 = AtomicU32::new(0);
 
 /// How many custom pieces are known: with none, lookups go straight on.
 static COUNT: AtomicU32 = AtomicU32::new(0);
-/// Whether each known piece has been made in this game.
+/// Whether each known piece has been found in the game's tables: then lookups go straight on.
 static MADE: [AtomicU32; MOST] = [ZERO; MOST];
 
 #[unsafe(naked)]
@@ -86,16 +90,35 @@ unsafe extern "system" fn wrapper() {
     );
 }
 
+/// The number of a known piece.
+fn known(hash: u32) -> Option<usize> {
+    let mut at = hash as usize % PLACES;
+    loop {
+        let i = INDEX[at].load(Ordering::Acquire).checked_sub(1)? as usize;
+        if HASHES[i].load(Relaxed) == hash {
+            return Some(i);
+        }
+        at = (at + 1) % PLACES;
+    }
+}
+
 /// The hash to look up: a custom piece's base while the piece isn't made yet.
 extern "system" fn fix(table: usize, hash: u32) -> u32 {
-    let n = (COUNT.load(Relaxed) as usize).min(MOST);
-    let Some(i) = (0..n).find(|&i| HASHES[i].load(Relaxed) == hash) else { return hash };
+    let Some(i) = known(hash) else { return hash };
     if MADE[i].load(Relaxed) != 0 {
         return hash;
     }
     // SAFETY: the address of the game's table pointer, set when the hook was put in.
     let pieces = unsafe { *(TABLES_AT.load(Relaxed) as *const usize) };
     if table != pieces {
+        return hash;
+    }
+    // The game's own lookup: is the piece there?
+    // SAFETY: the original function, on the table it was called for.
+    let find: extern "system" fn(usize, u32) -> usize = unsafe { core::mem::transmute(LOOKUP_AT.load(Relaxed)) };
+    if find(table, hash) != 0 {
+        MADE[i].store(1, Relaxed);
+        viper::log!("guard: custom piece {hash:08X} is in the game now");
         return hash;
     }
     let base = BASES[i].load(Relaxed);
@@ -105,25 +128,38 @@ extern "system" fn fix(table: usize, hash: u32) -> u32 {
     base
 }
 
-/// The piece has been made: lookups find it from now on.
-pub fn made(hash: u32) {
-    let n = (COUNT.load(Relaxed) as usize).min(MOST);
-    if let Some(i) = (0..n).find(|&i| HASHES[i].load(Relaxed) == hash) {
-        MADE[i].store(1, Relaxed);
+/// For a new session: none of the pieces is taken to be there until it is seen again.
+pub fn not_made_yet() {
+    for m in &MADE {
+        m.store(0, Relaxed);
+    }
+}
+
+/// Changes what an already known piece is looked up as while it isn't made.
+pub fn stand_in(hash: u32, base: u32) {
+    if let Some(i) = known(hash) {
+        BASES[i].store(base, Relaxed);
     }
 }
 
 /// Remembers a custom piece and its base, lazily installing the `+0x65FB0` hook on first piece.
 pub fn know(hash: u32, base: u32) {
-    if (0..MOST).any(|i| HASHES[i].load(Relaxed) == hash) {
+    if known(hash).is_some() {
         return;
     }
     let i = COUNT.load(Relaxed) as usize;
     if i < MOST {
         BASES[i].store(base, Relaxed);
         HASHES[i].store(hash, Relaxed);
+        let mut at = hash as usize % PLACES;
+        while INDEX[at].load(Relaxed) != 0 {
+            at = (at + 1) % PLACES;
+        }
+        INDEX[at].store(i as u32 + 1, Ordering::Release);
         COUNT.store(i as u32 + 1, Relaxed);
         ensure_hooked();
+    } else {
+        viper::log!("guard: no room for {hash:08X}: {MOST} custom pieces is the most");
     }
 }
 

@@ -16,10 +16,12 @@ pub enum Probe {
     SkelPostPass = 2,
     /// Live heights tick (game thread, always running).
     HeightTick = 3,
+    /// The timers that always run: holster, animals, watchdog, saving what is worn (game thread).
+    Timers = 4,
 }
 
-pub const PROBES: usize = 4;
-const NAMES: [&str; PROBES] = ["menu event", "menu tick", "skeleton post-pass", "height tick"];
+pub const PROBES: usize = 5;
+const NAMES: [&str; PROBES] = ["menu event", "menu tick", "skeleton post-pass", "height tick", "timers"];
 
 struct Acc {
     calls: AtomicU64,
@@ -33,7 +35,7 @@ impl Acc {
     }
 }
 
-static ACC: [Acc; PROBES] = [Acc::new(), Acc::new(), Acc::new(), Acc::new()];
+static ACC: [Acc; PROBES] = [const { Acc::new() }; PROBES];
 static LAST_REPORT_MS: AtomicU64 = AtomicU64::new(0);
 static REPORT_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
 
@@ -125,11 +127,11 @@ mod tests {
 
     #[test]
     fn summary_reports_only_over_budget_or_when_asked() {
-        let quiet = [(100, 2_000, 50), (100, 1_000, 30), (6_000, 30_000, 40), (100, 500, 20)];
+        let quiet = [(100, 2_000, 50), (100, 1_000, 30), (6_000, 30_000, 40), (100, 500, 20), (0, 0, 0)];
         assert!(summary(&quiet, 5_000, false, 8_000).is_none());
         let line = summary(&quiet, 5_000, true, 8_000).expect("forced");
         assert!(line.contains("skeleton post-pass: 1200/s, 6.0 ms/s"), "{line}");
-        let slow = [(5, 4_000_000, 900_000), (0, 0, 0), (0, 0, 0), (0, 0, 0)];
+        let slow = [(5, 4_000_000, 900_000), (0, 0, 0), (0, 0, 0), (0, 0, 0), (0, 0, 0)];
         let line = summary(&slow, 5_000, false, 8_000).expect("over budget");
         assert!(line.contains("menu event: 1/s, 800.0 ms/s, max 900.00 ms"), "{line}");
     }

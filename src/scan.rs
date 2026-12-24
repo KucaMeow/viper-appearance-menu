@@ -76,7 +76,7 @@ pub type Slot = Rc<RefCell<Option<Scan>>>;
 
 fn say(g: &Game<'_>, msg: &str) {
     viper::log!("scan: {msg}");
-    let _ = g.notify(msg);
+    let _ = g.notify(&crate::lang::tr(msg));
 }
 
 fn write(g: &Game<'_>, name: &str, text: &str) {

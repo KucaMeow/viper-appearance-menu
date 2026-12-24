@@ -1,0 +1,1341 @@
+# Appearance Menu in Korean. English text, a tab, translation. See src/lang.rs.
+Rescan	다시 스캔
+You don't need this to play: the list is built in. Use it only if a game update added new clothes.\n\nWHAT HAPPENS\n- You are moved high into the air and can't be hurt. Traffic is turned off.\n- The game loads the clothes of every NPC, one set after another. This takes about 50 minutes.\n- A progress bar stays on screen. What is found is saved all the time.\n- At the end you are put back where you were.\n\nBEFORE YOU START\n- Save your game and finish any mission.\n- Get out of your vehicle and stand in a quiet place.\n- Don't pause or minimise the game while it runs.\n\nTO STOP\n- Choose this row in the menu again. Next time it goes on from there.	플레이에는 필요 없습니다. 목록은 이미 들어 있습니다. 게임 업데이트로 새 옷이 추가되었을 때만 사용하세요.\n\n진행 과정\n- 캐릭터가 하늘 높이 올라가며 다치지 않습니다. 차량 통행은 꺼집니다.\n- 게임이 모든 NPC의 옷을 한 세트씩 불러옵니다. 약 50분 걸립니다.\n- 진행 막대가 화면에 계속 표시됩니다. 찾은 것은 계속 저장됩니다.\n- 끝나면 원래 있던 곳으로 돌아옵니다.\n\n시작하기 전에\n- 게임을 저장하고 진행 중인 미션을 끝내세요.\n- 차량에서 내려 조용한 곳에 서세요.\n- 진행 중에는 일시 정지하거나 최소화하지 마세요.\n\n멈추려면\n- 이 줄을 다시 선택하세요. 다음에 그 지점부터 이어집니다.
+T-shirts	티셔츠
+Tank tops	탱크톱
+Shirts	셔츠
+Sweatshirts	스웨트셔츠
+Hoodies	후드티
+Bodices	코르셋
+Jackets	재킷
+Gilets	조끼
+Base layer tops	이너 셔츠
+Body armor	방탄조끼
+Torso	몸통
+Arms	팔
+Legs	다리
+Pants	바지
+Shorts	반바지
+Skirts	치마
+Leggings & tights	레깅스와 스타킹
+Dresses	드레스
+Full body	전신
+Costumes	코스튬
+Swimsuits	수영복
+Lingerie	란제리
+Bras	브래지어
+Underwear	속옷
+Socks	양말
+Shoes	신발
+Boots	부츠
+Hats	모자
+Helmets	헬멧
+Bandanas	반다나
+Sunglasses	선글라스
+Glasses	안경
+Goggles	고글
+Masks	마스크
+Face wraps	얼굴 두건
+Headphones	헤드폰
+Gloves	장갑
+Watches	손목시계
+Bracelets	팔찌
+Left bracelets	왼손 팔찌
+Necklaces	목걸이
+Rings	반지
+Piercings	피어싱
+Fingernails	손톱
+Toenails	발톱
+Earlobes	귓불
+Towels	수건
+Grills	그릴즈
+Other	기타
+Unsorted body	분류되지 않은 신체
+Male lead	주인공 (남성)
+Female lead	주인공 (여성)
+Type to search	입력하여 검색
+Left	왼쪽
+Right	오른쪽
+Upper	위
+Lower	아래
+Back	뒤
+Center	가운데
+Knuckles	손가락 마디
+the model	모델
+the model's registry row	모델의 등록 항목
+the textures	텍스처
+the catalogue item	카탈로그 항목
+Save current sliders as CBBE Preset	현재 슬라이더를 CBBE 프리셋으로 저장
+Return to last page	마지막 페이지로 돌아가기
+none yet	아직 없음
+Close menu	메뉴 닫기
+Opens the page you used last again (this session), with the same row highlighted.	이번 실행에서 마지막으로 쓴 페이지를 같은 줄에서 다시 엽니다.
+Target character	대상 캐릭터
+Choose who edits and presets apply to: Current Player, Jason, or Lucia. Live when spawned nearby; staged and auto-applied on spawn/switch when offline.	변경과 프리셋을 적용할 대상을 고릅니다: 현재 플레이어, Jason 또는 Lucia. 가까이 있으면 바로 적용되고, 아니면 대기했다가 나타나거나 캐릭터를 바꿀 때 적용됩니다.
+Current preset	현재 프리셋
+The preset this character wears now, with its folder path.	이 캐릭터가 지금 쓰는 프리셋과 폴더 경로입니다.
+Presets	프리셋
+Regular presets save the WHOLE look under a name: clothes, accessories, hair, makeup, tattoos and body parts, and put it all on again later. Not the same as CBBE presets (Body editor > Body sliders), which only hold body-slider shape values and are shared with VI Body Studio.	일반 프리셋은 옷, 액세서리, 머리, 화장, 문신, 신체 부위까지 모습 전체를 이름을 붙여 저장하고 나중에 그대로 되돌립니다. 체형만 담고 VI Body Studio와 공유하는 CBBE 프리셋(신체 편집기 > 신체 슬라이더)과는 다릅니다.
+Favorites	즐겨찾기
+Your starred clothes, hair, makeup, tattoos and body morphs for this character. Press Tab (KB) or Y/Triangle (controller) while browsing to star any part.	이 캐릭터의 즐겨찾는 옷, 머리, 화장, 문신, 체형입니다. 목록에서 Tab(키보드) 또는 Y/세모(패드)를 눌러 추가하세요.
+Become any person or animal in the game, or go back to your own character.	게임 속 어떤 사람이나 동물로든 변하거나, 자기 캐릭터로 돌아갑니다.
+Clothes	옷
+See what you wear, take it off, and try on any clothes or accessories.	입은 것을 보고 벗거나, 어떤 옷과 액세서리든 입어 봅니다.
+Body editor	신체 편집기
+Change the body itself: head, shape, hair, makeup, skin, tattoos.	몸 자체를 바꿉니다: 머리, 체형, 머리카락, 화장, 피부, 문신.
+Custom models	사용자 모델
+Clothes and body parts from your packs. Needs the mod Custom packs loader. They are listed only here, sorted as the game's own are.	내 팩의 의상과 신체 부위입니다. Custom packs loader 모드가 필요합니다. 여기에만 표시되며 게임의 것과 같은 방식으로 정렬됩니다.
+Put everything back	모두 되돌리기
+Gives this character the clothes and body from before the first change you made here.	여기서 처음 바꾸기 전의 옷과 몸으로 이 캐릭터를 되돌립니다.
+Settings	설정
+How trying on works, what the lists show, and a tool for debugging.	입어 보기 방식, 목록에 표시할 것, 디버그 도구.
+Wearing now	지금 착용 중
+Everything this character wears. Choose a piece to take it off.	이 캐릭터가 착용한 모든 것입니다. 골라서 벗으세요.
+Clothes that fit	맞는 옷
+All clothes and accessories made for a man or a woman, whichever you are now.	지금 캐릭터에 따라 남성용 또는 여성용으로 만든 모든 옷과 액세서리입니다.
+Next outfit of this body	이 몸의 다음 복장
+Puts on the next complete outfit the game has for this character. Choose again for another.	게임이 이 캐릭터용으로 가진 다음 전체 복장을 입힙니다. 다시 고르면 또 다음 것이 나옵니다.
+All clothing	모든 옷
+All clothes in the game by kind. Those made for another body may look wrong.	게임의 모든 옷을 종류별로 보여 줍니다. 다른 몸용 옷은 이상하게 보일 수 있습니다.
+All accessories	모든 액세서리
+Hats, glasses, masks, jewelry, bags and gear, by kind.	모자, 안경, 마스크, 장신구, 가방, 장비를 종류별로 보여 줍니다.
+Ready-made outfits	완성 복장
+Complete outfits from the game. One replaces everything you wear.	게임의 전체 복장입니다. 하나를 고르면 착용한 것이 모두 바뀝니다.
+Search everything	전체 검색
+One long list of all clothes. Type a part of a name, color or ID.	모든 옷을 담은 긴 목록 하나입니다. 이름, 색, ID의 일부를 입력하세요.
+By ID	ID로 찾기
+For people who know the ID of a piece: type it, or browse every piece by ID.	항목의 ID를 아는 사람용입니다. 직접 입력하거나 ID순으로 훑어보세요.
+On this body now	지금 이 몸에 있는 것
+Every part this body is made of. Choose one to swap, restyle, hide or name it.	이 몸을 이루는 모든 부위입니다. 골라서 바꾸거나, 스타일을 바꾸거나, 숨기거나, 이름을 붙이세요.
+Body shape	체형
+All 13 body regions and 539 game morph presets. Camera: Right Stick turns & moves up/down, LT/RT (L2/R2) zooms (KB: Ins/Del, Home/End, Num9/Num3).	신체 구역 13곳과 게임 체형 539개 전체입니다. 카메라: 오른쪽 스틱으로 회전과 상하 이동, LT/RT(L2/R2)로 확대/축소 (키보드: Ins/Del, Home/End, Num9/Num3).
+Body sliders (Beta)	신체 슬라이더 (베타)
+36 real-time continuous native body sliders + CBBE-compatible starter presets. Smooth Left/Right adjustment with zero outfit rebuild; automatically yields if vi_body / CBBE is installed.	실시간 신체 슬라이더 36개와 CBBE 호환 시작 프리셋입니다. 복장을 다시 불러오지 않고 좌우로 부드럽게 조절하며, vi_body / CBBE가 설치되어 있으면 자동으로 양보합니다.
+Height scale	키 배율
+Scale character height cleanly from 0.50x to 2.00x (or restore to exact Vanilla 1.00x) with zero frame flicker — locks CPed::SetMatrix, ApplyScale, and crSkeleton::m_Parent together so body & head stay in lockstep alongside CBBE / bbc-mods.	캐릭터의 키를 0.50x에서 2.00x까지 바꿉니다(1.00x: 게임 기본). 몸과 머리가 깜박임 없이 함께 바뀌며 CBBE, bbc-mods와 함께 작동합니다.
+Head size scale	머리 크기 배율
+Scale head size independently from 25% (Pinhead) to 300% (Donkey Kong Mode), or restore to Vanilla (100%). Scales SKEL_Head and all face/eye/hair descendants cleanly after CBBE / vi_body.	머리만 25%(콩알 머리)에서 300%(동키콩 모드)까지 바꾸거나 원래대로(100%) 되돌립니다. CBBE / vi_body 뒤에 적용되어 얼굴, 눈, 머리카락이 함께 바뀝니다.
+Face sculptor	얼굴 조각기
+38 face sliders: 17 LOD0 head-mesh sliders (jaw, chin, cheeks, nose, lips) + 21 skinned face bones (head shape, eyes, ears, teeth, neck) with cutscene persistence. Works alongside CBBE / vi_body and Head Size Scale!	얼굴 슬라이더 38개: 메시 17개(턱, 턱끝, 볼, 코, 입술)와 뼈 21개(머리 모양, 눈, 귀, 이, 목). 컷신에서도 유지되며 CBBE / vi_body, 머리 크기 배율과 함께 작동합니다.
+Jiggle physics (All 5 Zones)	흔들림 물리 (5구역)
+Tune live dynamic jiggle across ALL 5 body zones (Breasts, Butt/Glutes, Thighs, Belly/Stomach, Male Genitals — 23 verified GTA VI bones) from 0% (Frozen/Off) to 250% (Maximum), with 100% = Vanilla. Uses EMA rest-pose tracking + bounded spring-mass impulse so static CBBE/Wardrobe shapes NEVER stretch.	신체 5구역(가슴, 엉덩이, 허벅지, 배, 남성 성기, 뼈 23개)의 흔들림을 0%(고정)에서 250%(최대)까지 정합니다. 100%: 게임 기본. CBBE와 옷장의 체형은 늘어나지 않습니다.
+Scene	장면
+intimacy alignment	친밀한 장면 정렬
+Auto-align scaled characters cleanly during bbc-mods intimacy (Pelvis / Oral / Hand contact detection) + manual X/Y/Z fine-tune (1 mm, 5 mm, 1 cm or 2 cm steps; ±100 cm, height ±150 cm; plus bindable align_* hotkeys).	bbc-mods의 친밀한 장면에서 크기가 바뀐 캐릭터를 자동으로 맞춥니다(골반 / 입 / 손 접촉). X/Y/Z 수동 미세 조정 가능(간격 1 mm, 5 mm, 1 cm, 2 cm; ±100 cm, 높이 ±150 cm; align_* 키 지정 가능).
+Clear Body Shape morphs (for CBBE)	체형 지우기 (CBBE용)
+Removes any old MetaPed Body Shape morph pieces (e.g. Overall override, Breast/Butt/Hip morphs from prior presets) currently worn on this character and in saved Body Only profiles so CBBE / vi_body presets never flash or fight them. Keeps all clothes, hair, face, tattoos, and piercings.	이전 프리셋에서 남은 게임 체형(예: 전체, 가슴, 엉덩이, 골반)을 이 캐릭터와 신체만 프로필에서 지워 CBBE / vi_body 프리셋이 깜박이지 않게 합니다. 옷, 머리, 얼굴, 문신, 피어싱은 그대로 둡니다.
+Remove earrings & piercings	귀걸이와 피어싱 빼기
+Takes every earring and piercing off this character, and out of its saved Body Only profile and pinned preset so nothing puts them back. For a stuck piece. Put piercings on again from the list afterwards.	이 캐릭터, 신체만 프로필, 고정된 프리셋에서 모든 귀걸이와 피어싱을 빼서 다시 나타나지 않게 합니다. 빠지지 않는 항목이 있을 때 쓰세요. 나중에 목록에서 새로 착용할 수 있습니다.
+Parts that fit	맞는 부위
+Only the kinds of body parts this body has now, and only those made for a man or a woman, whichever you are.	이 몸에 지금 있는 부위 종류만, 그리고 지금 캐릭터에 따라 남성용 또는 여성용만 보여 줍니다.
+All body parts	모든 신체 부위
+Every body part in the game (head, hair, skin, makeup, tattoos, marks). Parts made for another body may look wrong or not show.	게임의 모든 신체 부위(머리, 머리카락, 피부, 화장, 문신, 자국)입니다. 다른 몸용 부위는 이상하게 보이거나 보이지 않을 수 있습니다.
+Shave	면도
+remove genital & body hair	음모와 체모 없애기
+Removes genital & body hair immediately and persists shaved state across clothing edits, native Wardrobe, bbc-mods Naked, saves, and character switches.	음모와 체모를 바로 없애고, 옷을 갈아입거나 게임 옷장, bbc-mods 알몸 모드, 불러오기, 캐릭터 전환 뒤에도 유지합니다.
+Reset saved body & genital hair	저장된 체모 초기화
+Clears this character's auto-persisted body/genital hair overrides (re-applied across startup, save loads, and character switches) so game defaults take over again.	이 캐릭터에 저장된 체모와 음모 정보(시작, 불러오기, 캐릭터 전환 시 적용)를 지웁니다. 게임 기본으로 돌아갑니다.
+Moved from the body	신체에서 옮긴 것
+View and revert any body parts previously moved to Clothes via 'This is clothes' (stored in custom_names.txt), either one by one or all at once.	‘이것은 옷입니다’로 옷에 옮긴 신체 부위(custom_names.txt에 저장)를 보고 하나씩 또는 한 번에 되돌립니다.
+Random	무작위
+Become anyone: a random person, animal or other model.	무작위 사람, 동물 또는 다른 모델로 변합니다.
+People	사람
+All people: story characters, people in the streets, workers, gangs.	모든 사람: 스토리 인물, 거리의 사람들, 직업인, 갱단.
+Animals	동물
+All animals. Not all of them can move well on land.	모든 동물입니다. 땅 위에서 잘 움직이지 못하는 것도 있습니다.
+Models that are neither sorted people nor animals.	분류된 사람이나 동물이 아닌 모델입니다.
+Next outfit	다음 복장
+Puts on the next complete outfit the game has for this character.	게임이 이 캐릭터용으로 가진 다음 전체 복장을 입힙니다.
+Back to my character	내 캐릭터로 돌아가기
+Turns you back into your own character.	자기 캐릭터로 되돌립니다.
+Preview before wearing	입기 전 미리보기
+On: you try things on first, and they go away unless you keep them. Off: a choice is worn at once.	켜짐: 먼저 입어 보고, 유지하지 않으면 사라집니다. 꺼짐: 고른 것을 바로 입습니다.
+Wardrobe screen	옷장 화면
+On: every page of this menu, and choosing pieces, is drawn on the Studio screen (the same look as the slider pages), with a camera on your character. Off: VIper's plain lists.	켜짐: 모든 메뉴 페이지와 항목 선택이 슬라이더 페이지처럼 캐릭터를 비추는 카메라와 함께 Studio 화면에 나옵니다. 꺼짐: 간단한 VIper 목록을 씁니다.
+Camera in the menu	메뉴 카메라
+On: while the menu is open, the camera frames the character. Controller: Right Stick turns & moves up/down, LT/RT (L2/R2) zooms. KB: Ins/Del turn, Home/End zoom, Num9/Num3 or Shift+Home/End up/down.	켜짐: 메뉴가 열려 있는 동안 카메라가 캐릭터를 비춥니다. 패드: 오른쪽 스틱으로 회전과 상하 이동, LT/RT(L2/R2)로 확대/축소. 키보드: Ins/Del 회전, Home/End 확대/축소, Num9/Num3 또는 Shift+Home/End 상하 이동.
+Only this character's clothes	이 캐릭터의 옷만
+On: the lists leave out clothes made for the other main character. Off: they show both.	켜짐: 다른 주인공의 옷을 목록에서 뺍니다. 꺼짐: 둘 다 보여 줍니다.
+Replace the same place	같은 자리의 것 바꾸기
+On: a new hat takes the old hat off. Off: pieces are worn on top of each other and may overlap.	켜짐: 새 모자를 쓰면 이전 모자를 벗습니다. 꺼짐: 겹쳐 입으며 서로 뚫고 나올 수 있습니다.
+Preset & persist mode	프리셋과 유지 모드
+Cycles Full / Clothing Only / Body Only / Off. Full: clothes + body. Clothing Only: clothes/accessories only (keeps hair/skin/body/tattoos). Body Only: persists body parts, morphs & body/genital hair while leaving clothes free for the regular wardrobe. Off: nothing is put back automatically (pinned presets, Body Only profile, body hair, anchor, fallback outfit); Wear still loads the whole preset.	전체 / 옷만 / 신체만 / 꺼짐을 번갈아 고릅니다. 전체: 옷과 몸. 옷만: 옷과 액세서리(머리, 피부, 몸, 문신 유지). 신체만: 부위, 체형, 체모를 유지하고 옷은 일반 옷장에 맡깁니다. 꺼짐: 아무것도 저절로 돌아오지 않습니다(고정된 프리셋, 신체만 프로필, 체모, 앵커, 예비 복장). 입기는 여전히 프리셋 전체를 불러옵니다.
+Keep lower-body details under clothes	옷 아래 하체 세부 유지
+On: stops tights, stockings, underwear, and bottoms from hiding lower-body details (genitals, genital hair, body hair, and female pelvis region 251). Off: game default.	켜짐: 타이츠, 스타킹, 속옷, 바지가 하체 세부(성기, 체모, 여성 골반 251번 구역)를 숨기지 않습니다. 꺼짐: 게임 기본.
+No body culling under tights & socks	스타킹과 양말 아래 몸 숨기지 않기
+On: clears lower-body and toenail hide masks on tights, leggings, socks, underwear, and lingerie so bare legs/skin stay full underneath (may clip on thick opaque leggings/socks). Off: game default.	켜짐: 타이츠, 레깅스, 양말, 속옷, 란제리 아래에서도 다리와 피부가 온전히 남습니다(두꺼운 천을 뚫고 나올 수 있음). 꺼짐: 게임 기본.
+Native Wardrobe integration (Beta)	게임 옷장에 통합 (베타)
+On: adds an 'Appearance Menu' tab inside Jason & Lucia's safehouse Wardrobe with body/genital hair controls, non-conflicting body parts & variants, saved presets, Favorites, and NPC outfits. Chains safely alongside bbc-mods (Body Studio / Mandy & Vicki / Naked).	켜짐: Jason과 Lucia의 은신처 옷장에 ‘Appearance Menu’ 탭을 추가합니다: 체모, 신체 부위, 충돌 없는 변형, 프리셋, 즐겨찾기, NPC 복장. bbc-mods(Body Studio / Mandy & Vicki / 알몸)와 함께 작동합니다.
+CBBE	CBBE
+External Body Mod compat	외부 신체 모드 호환
+Auto: detects vi_body / CBBE / VISF and yields body morphs & base body meshes cleanly with zero hook conflicts. On: always protect external body meshes/morphs. Off: Appearance Menu owns Body Sliders.	자동: vi_body / CBBE / VISF를 감지해 체형과 신체 메시를 충돌 없이 맡깁니다. 켜짐: 항상 외부 신체를 보호합니다. 꺼짐: Appearance Menu가 신체 슬라이더를 다룹니다.
+Removes worn MetaPed Body Shape morph pieces from this character (and saved Body Only profile) so external CBBE / vi_body presets never flash between morphs.	이 캐릭터(및 신체만 프로필)에서 게임 체형을 지워 CBBE / vi_body 프리셋이 깜박이지 않게 합니다.
+Takes every earring and piercing off this character, and out of its saved Body Only profile and pinned preset. For a stuck piece.	이 캐릭터, 신체만 프로필, 고정된 프리셋에서 모든 귀걸이와 피어싱을 뺍니다. 빠지지 않는 항목이 있을 때 쓰세요.
+Keep anchor accessory (anti-reset)	앵커 액세서리 하나 남기기
+On: whenever an outfit or bbc-mods Naked wardrobe option leaves 0 wearable items, keeps 1 tiny unobtrusive accessory (a bracelet, anklet or ring; never an earring or piercing) so GTA VI never forces blue jeans + tank top.	켜짐: 복장이나 bbc-mods 알몸 옵션으로 착용한 것이 하나도 남지 않으면 작고 눈에 띄지 않는 액세서리(팔찌, 발찌, 반지; 귀걸이나 피어싱은 제외)를 남겨 게임이 청바지와 탱크톱을 강제로 입히지 않게 합니다.
+Persist body & genital hair	체모와 음모 유지
+On: automatically keeps your chosen body & genital hair (all 10 kinds, including shaved/removed) across startup, save loads, character switches, wardrobe edits, cutscenes, and bbc-mods Naked — without touching clothes or CBBE meshes.	켜짐: 고른 체모와 음모(면도 포함 10종 모두)를 시작, 불러오기, 캐릭터 전환, 옷장, 컷신, bbc-mods 알몸 모드에서도 유지합니다. 옷과 CBBE는 건드리지 않습니다.
+Reset scale during intimacy	친밀한 장면에서 기본 크기
+On (default): temporarily yields custom Height & Head Scale to 1.00x during bbc-mods / VISF intimacy scenes so props/watches stay aligned, then restores your scale when the scene ends. Off: keep your custom Body & Head Scale even during intimacy scenes.	켜짐(기본): bbc-mods / VISF의 친밀한 장면에서 키와 머리를 1.00x로 되돌려 소품을 맞추고, 끝나면 설정한 크기로 돌아갑니다. 꺼짐: 설정한 크기를 유지합니다.
+Revert moved-from-body pieces	신체에서 옮긴 것 되돌리기
+View and move any 'Moved from the body' pieces (from custom_names.txt) back into the Body editor.	‘신체에서 옮긴 것’(custom_names.txt)에 있는 항목을 보고 신체 편집기로 되돌립니다.
+Debug: rescan NPC clothes	디버그: NPC 옷 다시 스캔
+Not needed to play. Looks for NPC clothes again after a game update. It explains itself and asks first; choose it again to stop.	플레이에는 필요 없습니다. 게임 업데이트 뒤 NPC의 옷을 다시 찾습니다. 모두 설명하고 먼저 물어보며, 다시 고르면 멈춥니다.
+Special	특수
+Unnamed	이름 없음
+Headwear	머리 착용
+Eyewear	눈 착용
+Face wear	얼굴 착용
+Hands	손
+Jewelry	장신구
+Ties	넥타이
+Bags	가방
+Belts	벨트
+Gear	장비
+Extras	추가
+Men	남성
+Women	여성
+Either	공용
+Tops	상의
+Outerwear	겉옷
+Armor	방어구
+Bottoms	하의
+Full outfits	전체 복장
+Footwear	신발류
+Suspenders	멜빵
+Eyes	눈
+Teeth	이
+Nails	손발톱
+Dress	원피스
+Watch	시계
+Patches	패치
+Patch	패치
+Eyelashes	속눈썹
+Hair	머리카락과 털
+Head hair	머리카락
+Hairstyle	헤어스타일
+Color	색
+pony tail	포니테일
+pig tail	양갈래
+Ponytails & pigtails	포니테일과 양갈래
+Braids & twists	땋은 머리와 트위스트
+Locs & dreads	록스와 드레드
+top knot	높은 번
+Buns & updos	번과 올림머리
+Curly & afro	곱슬과 아프로
+Short & buzzed	짧은 머리와 삭발
+Medium & bob	중간 길이와 단발
+Long	긴 머리
+Wavy	웨이브
+Straight	생머리
+Bright colors	튀는 색
+Blonde	금발
+Red & auburn	빨강과 적갈색
+Gray & white	회색과 흰색
+Black & dark	검정과 어두운색
+Brown	갈색
+Body parts	신체 부위
+Makeup	화장
+Skin	피부
+Marks	자국
+Tattoos	문신
+Wounds	상처
+Mannequin	마네킹
+Old body presets	옛 신체 프리셋
+Character presets	캐릭터 프리셋
+Face damage presets	얼굴 부상 프리셋
+Personality presets	성격 프리셋
+Spine stretch presets	척추 늘임 프리셋
+no clothing names are loaded yet	아직 불러온 옷 이름이 없음
+Unnamed {:08X}	이름 없음 {}
+~ Outfit {:08X}	~ 복장 {}
+Tattoo	문신
+Yielded to BBC/VICBBE	BBC/VICBBE에 맡김
+bbc-mods safe	bbc-mods와 안전
+{total} saved	저장됨: {total}
+{n} saved	저장됨: {n}
+1 kind	1종
+{n} kinds	{n}종
+Vanilla	원본
+{n} active	활성: {n}
+Auto ON	자동 켜짐
+0 cm (Auto OFF)	0 cm (자동 꺼짐)
+Bring them back	되돌리기
+Undoes a replacement: this person is who they were before.	바꾸기를 취소합니다. 이 사람이 원래 모습으로 돌아갑니다.
+Replace this person with any person or animal in the game.	이 사람을 게임 속 어떤 사람이나 동물로든 바꿉니다.
+This body	이 몸
+Parts	부위
+Clothing	의류
+Accessories	액세서리
+Outfits	복장
+Everything	전체
+Type an ID...	ID 입력...
+Closes the menu and asks for an ID (8 letters and digits), an ID and a style, or a name from the game's files.	메뉴를 닫고 ID(문자와 숫자 8자리), ID와 스타일, 또는 게임 파일의 이름을 물어봅니다.
+Browse all IDs	모든 ID 훑어보기
+Every piece of clothing and every body part, sorted by ID.	모든 옷과 신체 부위를 ID순으로 보여 줍니다.
+Become a random one from all the sections below.	아래 모든 구역에서 무작위로 고른 사람으로 변합니다.
+Jason	Jason
+Lucia	Lucia
+Cleared custom model redirect for {who_name}	{who_name}의 모델 변경을 지웠습니다
+You are yourself again	원래 자신으로 돌아왔습니다
+Character redirect cleared — switch character or reload save to restore original look	모델 변경을 지웠습니다: 캐릭터를 바꾸거나 저장을 다시 불러오면 원래 모습으로 돌아갑니다
+Model {:016X}|	모델 {}|
+Unnamed: other	이름 없음: 기타
+Become a random one from this list. With a search: from what it found.	이 목록에서 무작위로 고른 사람으로 변합니다. 검색 중이면 찾은 것 중에서 고릅니다.
+Become this character. Game name: {}  ID {:016X}	이 캐릭터로 변합니다. 게임 내 이름: {}  ID {}
+There is nobody else to choose	더 고를 사람이 없습니다
+Staged model for {who_name} (applies on spawn/switch)	{who_name}의 모델 대기 중 (나타나거나 바꿀 때 적용)
+Get out of the vehicle first	먼저 차량에서 내리세요
+Loading the NPC...	NPC 불러오는 중...
+Can't become this NPC: {e}	이 NPC로 변할 수 없습니다: {e}
+Wearing preset: {}	프리셋 적용됨: {}
+You are this NPC now	이제 이 NPC입니다
+This model has no clothing sets	이 모델에는 옷 세트가 없습니다
+The game refused this set	게임이 이 세트를 거부했습니다
+Outfit {} of {n}	복장 {} / {n}
+This outfit didn't load	이 복장을 불러오지 못했습니다
+All	모두
+Everything in this section in one list. Type to search by name, color or ID.	이 구역의 모든 것을 한 목록으로 보여 줍니다. 이름, 색, ID를 입력해 검색하세요.
+No type	종류 없음
+Pieces of this kind whose type the game doesn't say.	게임에 종류가 적혀 있지 않은 항목입니다.
+Nothing here	아무것도 없습니다
+No piece matches. Settings may hide some.	맞는 항목이 없습니다. 설정 때문에 숨겨진 항목이 있을 수 있습니다.
+No match	결과 없음
+Nothing here has that in its name, color or ID. Erase letters to see more.	이름, 색, ID에 그 글자가 든 것이 없습니다. 글자를 지우면 더 많이 보입니다.
+Can't do this: {e}	할 수 없습니다: {e}
+Become a random one of the results.	찾은 결과 중 무작위로 변합니다.
+Part of the body: taking it off removes part of the character.	신체 부위: 빼면 캐릭터의 일부가 사라집니다.
+{} {n} styles	{} 스타일: {n}
+on now {detail}	착용 중 {detail}
+Style {}	스타일 {}
+Remove from Favorites	즐겨찾기에서 빼기
+Add to Favorites	즐겨찾기에 추가
+Star or unstar this part for the current character.	이 부위를 현재 캐릭터의 즐겨찾기에 넣거나 뺍니다.
+{} pieces	항목: {}
+Take it off. ID {:08X} {:08X}	벗습니다. ID {} {}
+{} parts	부위: {}
+Opens the body editor, the same one as in the main menu: hair, skin, shape and the rest.	메인 메뉴와 같은 신체 편집기를 엽니다: 머리카락, 피부, 체형 등.
+{moved_n} kinds	{moved_n}종
+Restore pieces previously moved from Body to Clothes (custom_names.txt) back to their original Body categories.	신체에서 옷으로 옮긴 항목(custom_names.txt)을 원래 분류로 되돌립니다.
+Unknown {:08X}	알 수 없음 {}
+not in the list	목록에 없음
+Show me where it is	어디인지 보기
+Hides this part for a moment, so you see which one it is.	이 부위를 잠깐 숨겨 어느 것인지 보여 줍니다.
+Swap for another	다른 것으로 바꾸기
+{others} of this kind	같은 종류의 다른 것: {others}
+Goes through all parts of the same kind one by one. Undone unless you keep one.	같은 종류의 모든 부위를 하나씩 넘겨 봅니다. 유지하지 않으면 되돌아갑니다.
+Change its style	스타일 바꾸기
+{styles} styles	스타일: {styles}
+Goes through the colors and variants of this same part.	같은 부위의 색과 변형을 넘겨 봅니다.
+Hide it	숨기기
+Takes this part off for good. It can leave a hole in the body. Put everything back undoes it.	이 부위를 완전히 뺍니다. 몸에 구멍이 생길 수 있습니다. ‘모두 되돌리기’로 취소됩니다.
+Star or unstar this body part or morph for the current character.	이 부위나 체형을 현재 캐릭터의 즐겨찾기에 넣거나 뺍니다.
+Set custom name...	직접 이름 붙이기...
+Your own name for this kind of part, used in all lists. Leave it empty to get the usual name back.	이 종류의 부위에 붙일 이름이며 모든 목록에 쓰입니다. 비워 두면 원래 이름으로 돌아갑니다.
+This is clothes	이것은 옷입니다
+If this is really clothing: moves every piece of this kind from the body to the clothes.	실제로는 옷일 때: 이 종류의 모든 항목을 신체에서 옷으로 옮깁니다.
+Hidden for a moment	잠깐 숨겼습니다
+Shown again	다시 보입니다
+Custom name	직접 붙인 이름
+Custom name removed	직접 붙인 이름을 지웠습니다
+Custom name: {name}	직접 붙인 이름: {name}
+Hidden: {}	숨김: {}
+The game's list doesn't have this piece	게임 목록에 이 항목이 없습니다
+There is nothing else to choose	더 고를 것이 없습니다
+Moved to the clothes	옷으로 옮겼습니다
+the clothes didn't load in time	옷을 제때 불러오지 못했습니다
+{what} ({skipped} pieces don't fit)	{what} (맞지 않는 항목: {skipped})
+Body	신체
+Wearing: {}	착용함: {}
+Preview: {}	미리보기: {}
+Preview ended	미리보기 끝
+Clothes and accessories from your packs, in the same sections as the game's own.	사용자 팩의 옷과 액세서리이며 게임 항목과 같은 구역으로 나뉩니다.
+Hair, skin and other body parts from your packs.	사용자 팩의 머리카락, 피부, 기타 신체 부위입니다.
+No packs	팩이 없습니다
+Needs Custom packs loader	Custom packs loader 필요
+Your own models work only with the mod Custom packs loader, which isn't running. Install it too and start the game again.	내 모델은 Custom packs loader 모드가 있어야 작동하는데, 지금 실행되고 있지 않습니다. 이 모드도 설치한 뒤 게임을 다시 시작하세요.
+Put a pack (its .rpf and .ttpf) in mods/viper_custom_packs_loader/packs and start the game again.	팩(.rpf와 .ttpf)을 mods/viper_custom_packs_loader/packs에 넣고 게임을 다시 시작하세요.
+Room for packs	팩 공간
+How many packs with cloth or fur fit into the game: more room, and merging packs into one.	천이나 털이 있는 팩이 게임에 몇 개까지 들어가는지 정합니다: 공간을 늘리거나 팩을 하나로 합치세요.
+Pack: {}	팩: {}
+Custom	사용자
+{n} styles	스타일: {n}
+[Favorited]	[즐겨찾기]
+Enter/A wear  B back  Tab/Y fav  RS turn+height  LT-RT zoom	Enter/A 착용  B 뒤로  Tab/Y 즐겨찾기  오른쪽 스틱 회전+높이  LT-RT 확대
+Closes the menu from any page. Shortcut: the menu key (F1) or hold L3 + R3.	어느 페이지에서든 메뉴를 닫습니다. 단축키: 메뉴 키(F1) 또는 L3 + R3 길게 누르기.
+Wardrobe closed	옷장을 닫았습니다
+{why}, but your clothes can't be put back: {e}	{why}. 옷을 되돌릴 수 없습니다: {e}
+{}. Undone after {} s unless you keep it.	{}. 유지하지 않으면 {}초 뒤 되돌아갑니다.
+Preview	미리보기
+Keep it	유지하기
+{note} Keep it: you wear it from now on.	{note} 유지: 지금부터 착용합니다.
+Next	다음
+{note} Next: tries on the next one in the list.	{note} 다음: 목록의 다음 것을 입어 봅니다.
+Previous	이전
+{note} Previous: tries on the one before.	{note} 이전: 앞의 것을 입어 봅니다.
+Cancel preview	미리보기 취소
+{note} Cancel: you look as before.	{note} 취소: 이전 모습으로 돌아갑니다.
+Next style	다음 스타일
+Another color or variant of the same piece. {}	같은 항목의 다른 색이나 변형입니다. {}
+Ends the preview and asks for your own name for this whole section. Leave it empty to get the usual name back.	미리보기를 끝내고 이 구역 전체에 붙일 이름을 물어봅니다. 비워 두면 원래 이름으로 돌아갑니다.
+The preview has ended	미리보기가 끝났습니다
+Preview cancelled	미리보기를 취소했습니다
+Cleared staged edits for {who_name}	{who_name}의 대기 중인 변경을 지웠습니다
+No staged edits for {who_name}	{who_name}의 대기 중인 변경이 없습니다
+Nothing was changed yet	아직 바뀐 것이 없습니다
+Your clothes are back	옷이 돌아왔습니다
+Keep lower-body details: On ({styles} style, {masks} mask)	하체 세부 유지: 켜짐 (스타일: {styles}, 마스크: {masks})
+Keep lower-body details: Off (game default restored)	하체 세부 유지: 꺼짐 (게임 기본)
+No body culling under tights & socks: On ({styles} style, {masks} mask)	스타킹과 양말 아래 몸 숨기지 않기: 켜짐 (스타일: {styles}, 마스크: {masks})
+No body culling under tights & socks: Off (game default restored)	스타킹과 양말 아래 몸 숨기지 않기: 꺼짐 (게임 기본)
+Cleared saved body & genital hair overrides for this character	이 캐릭터의 저장된 체모를 지웠습니다
+No saved body & genital hair for this character	이 캐릭터에 저장된 체모가 없습니다
+Shaved genital & body hair (persisted)	음모와 체모를 면도했습니다 (저장됨)
+Genital & body hair shaved (persisted)	음모와 체모를 면도했습니다 (저장됨)
+Cleared {removed} Body Shape morph(s) for CBBE	CBBE용으로 지운 체형: {removed}
+Cleared {cleared_profile} saved Body Shape morph(s) for CBBE	CBBE용으로 지운 저장된 체형: {cleared_profile}
+No MetaPed Body Shape morphs worn (already clean for CBBE)	적용된 게임 체형이 없습니다 (CBBE 준비 완료)
+No moved-from-body kinds in custom_names.txt	custom_names.txt에 신체에서 옮긴 종류가 없습니다
+All body parts are already in their original Body categories.	모든 신체 부위가 이미 원래 분류에 있습니다.
+Restore ALL ({n}) back to Body	모두({n}) 신체로 되돌리기
+one click	한 번에
+Clears every '|clothes' override in custom_names.txt and refreshes the catalog so all moved pieces return to Body.	custom_names.txt에서 ‘|clothes’ 항목을 모두 지우고 카탈로그를 새로 고칩니다. 옮긴 항목이 모두 신체로 돌아갑니다.
+Original Body category	원래 신체 분류
+Revert {orig_name}	{orig_name} 되돌리기
+Revert '{custom}' -> {orig_name}	‘{custom}’을(를) {orig_name}(으)로 되돌리기
+Moves this kind back from Clothes ('Extras / Moved from the body') to Body.	이 종류를 옷(‘추가 / 신체에서 옮긴 것’)에서 신체로 되돌립니다.
+Restored {orig} back to Body	{orig}: 신체로 되돌렸습니다
+No moved-from-body kinds to restore	되돌릴 종류가 없습니다
+Restored {count} moved kind(s) back to Body	신체로 되돌린 종류: {count}
+Target: {detail}	대상: {detail}
+Focused ({name})	선택됨 ({name})
+Current Player (Jason)	현재 플레이어 (Jason)
+Current Player (Lucia)	현재 플레이어 (Lucia)
+Current Player	현재 플레이어
+{name} (offline, staged)	{name} (없음, 대기 중)
+{name} (offline)	{name} (없음)
+{name} (companion)	{name} (동행)
+{name} (active)	{name} (활성)
+Staged for {who_name}: {label} (applies on spawn/switch)	{who_name} 대기 중: {label} (나타나거나 바꿀 때 적용)
+Staged removal for {who_name}: {label}	{who_name} 벗기 대기 중: {label}
+Piece {hash:08X}	항목 {hash}
+Added to Favorites: {label}	즐겨찾기에 추가: {label}
+Removed from Favorites: {label}	즐겨찾기에서 뺌: {label}
+Favorites limit reached ({} per character)	즐겨찾기 한도에 도달했습니다 (캐릭터당 {}개)
+All favorites	모든 즐겨찾기
+Every starred part for this character in one list. Select to wear; press Tab (KB) or Y/Triangle (controller) to unstar.	이 캐릭터의 모든 즐겨찾기를 한 목록으로 보여 줍니다. 고르면 착용하고, Tab(키보드) 또는 Y/세모(패드)로 뺍니다.
+No favorites yet	아직 즐겨찾기가 없습니다
+While browsing clothes, body parts or Body shape, press Tab (KB) or Y/Triangle (controller) to star any part, or use 'Star from currently worn' below.	옷, 신체 부위, 체형에서 Tab(키보드) 또는 Y/세모(패드)를 눌러 추가하거나 아래의 ‘착용한 것에서 추가’를 쓰세요.
+Star from currently worn	착용한 것에서 추가
+Toggle favorites on any clothing, hair, tattoo or body shape morph this character wears right now.	이 캐릭터가 지금 가진 옷, 머리카락, 문신, 체형을 즐겨찾기에 넣거나 뺍니다.
+Remove a favorite	즐겨찾기 하나 빼기
+Search your starred parts for this character and choose one to remove it.	이 캐릭터의 즐겨찾기에서 검색해 뺄 것을 고릅니다.
+Clear all favorites	모든 즐겨찾기 지우기
+Removes every favorite for this character (other characters keep theirs). Asks once more.	이 캐릭터의 즐겨찾기를 모두 뺍니다(다른 캐릭터 것은 그대로). 한 번 더 물어봅니다.
+Star worn parts	착용한 부위 추가
+Remove favorite	이 즐겨찾기 빼기
+Clear {n} favorites: press Enter again	즐겨찾기 {n}개 지우기: Enter를 한 번 더 누르세요
+Cleared {cleared} favorite(s) for this character	이 캐릭터에서 지운 즐겨찾기: {cleared}
+Nothing worn	착용한 것 없음
+No pieces reported on this character.	이 캐릭터에서 확인된 항목이 없습니다.
+Toggle favorite. ID {:08X} {:08X}	즐겨찾기 켜기/끄기. ID {} {}
+Piece {:08X}	아이템 {}
+Choose to remove from Favorites. ID {:08X} {:08X}	고르면 즐겨찾기에서 뺍니다. ID {} {}
+No favorites match	맞는 즐겨찾기가 없습니다
+Press Backspace to go back.	Backspace를 누르면 돌아갑니다.
+Type an ID	ID 입력
+The game has no clothing with the ID {}	ID가 {}인 옷이 게임에 없습니다
+Appearance: Jason	외모: Jason
+Appearance: Lucia	외모: Lucia
+Appearance	외모
+{} (Live via vi_body)	{} (vi_body와 실시간 연동)
+{active_n} edited (Live via vi_body)	변경: {active_n} (vi_body와 실시간 연동)
+Live via vi_body	vi_body와 실시간 연동
+{active_n} active	활성: {active_n}
+Vanilla stock	게임 기본
+Starter presets (CBBE-compatible)	시작 프리셋 (CBBE 호환)
+CBBE presets only set the body sliders (the shape of breasts, hips, muscles...): no clothes, hair or face. They are shared with VI Body Studio in the safehouse wardrobe. Regular presets (main menu > Presets) save the whole look instead.	CBBE 프리셋은 신체 슬라이더(가슴, 골반, 근육 등)만 정하며 옷, 머리카락, 얼굴은 담지 않습니다. 은신처 옷장의 VI Body Studio와 공유됩니다. 일반 프리셋(메인 메뉴 > 프리셋)은 모습 전체를 저장합니다.
+CBBE presets only set the body sliders (the shape of breasts, hips, muscles...): no clothes, hair or face. Regular presets (main menu > Presets) save the whole look instead.	CBBE 프리셋은 신체 슬라이더(가슴, 골반, 근육 등)만 정하며 옷, 머리카락, 얼굴은 담지 않습니다. 일반 프리셋(메인 메뉴 > 프리셋)은 모습 전체를 저장합니다.
+Uncapped slider range	슬라이더 확장 범위
+Off: safe standard range (-1.0 to +1.0). On: extended BodySlide range (-1.5 to +2.2).	꺼짐: 안전한 일반 범위(-1.0 ~ +1.0). 켜짐: BodySlide 확장 범위(-1.5 ~ +2.2).
+{modified}/{count} edited	변경: {modified}/{count}
+Reset all sliders to Stock	모든 슬라이더 초기화
+Clears all continuous body slider overrides for this character and restores vanilla stock shape.	이 캐릭터의 신체 슬라이더를 모두 지우고 게임 체형으로 되돌립니다.
+Body sliders: {who}	신체 슬라이더: {who}
+Saves only your body slider values as a CBBE preset (mods\\body_studio\\presets\\, also shown in VI Body Studio). For the whole look (clothes, hair, body parts) use main menu > Presets.	신체 슬라이더만 CBBE 프리셋으로 저장합니다(mods\\body_studio\\presets\\, VI Body Studio에서도 보임). 모습 전체(옷, 머리카락, 몸)는 메인 메뉴 > 프리셋을 쓰세요.
+CBBE Custom	CBBE 사용자
+Active ({tag})	활성 ({tag})
+Active	활성
+Body slider presets ({who})	신체 슬라이더 프리셋 ({who})
+Range {lo:+.1} to {hi:+.1}. D-Pad tap: ±1, hold: scroll, drag bar; LT/Shift fine, RT/Ctrl fast, LB/RB zoom, R-Click/X reset.	{lo} ~ {hi}. 방향 패드: ±1, 길게: 연속, 또는 막대 끌기. LT/Shift 미세, RT/Ctrl 빠르게, LB/RB 확대/축소, 오른쪽 클릭/X 초기화.
+Reset {who}'s body sliders to Stock	{who}의 신체 슬라이더를 초기화했습니다
+Saved CBBE preset: {name} (synced to Wardrobe)	CBBE 프리셋 저장: {name} (옷장과 동기화됨)
+Could not write CBBE preset to mods\\body_studio\\presets\\	mods\\body_studio\\presets\\ 에 CBBE 프리셋을 쓰지 못했습니다
+Synced CBBE preset to Body Studio: {}	CBBE 프리셋을 Body Studio와 동기화: {}
+Saved preset (CBBE compat is yielding — switch to Off to apply via AM)	프리셋을 저장했습니다 (CBBE 호환이 제어를 맡고 있습니다. 여기서 적용하려면 끄세요)
+Applied CBBE preset: {}	CBBE 프리셋 적용: {}
+Saved CBBE preset for {who}: {}	{who}용 CBBE 프리셋 저장: {}
+Synced starter preset to Body Studio: {}	시작 프리셋을 Body Studio와 동기화: {}
+Exported & synced preset to Body Studio: {}	프리셋을 내보내고 Body Studio와 동기화: {}
+Applied body preset: {}	신체 프리셋 적용: {}
+Saved body preset for {who}: {}	{who}용 신체 프리셋 저장: {}
+Body Height Scale for {who}: {val_text} (range 0.50x to 2.00x). Left/Right or drag bar to scrub; Shift/LT fine, Ctrl/RT fast, R-Click/X reset.	{who}의 키: {val_text} (0.50x ~ 2.00x). 좌우 또는 막대 끌기. Shift/LT 미세, Ctrl/RT 빠르게, 오른쪽 클릭/X 초기화.
+Body Height Scale	몸 키
+ON: temporarily yields Height & Head Scale to 1.00x during bbc-mods / Hot-CofVIe intimacy scenes so attached props stay aligned. OFF: keeps your custom Body & Head Scale during intimacy.	켜짐: bbc-mods / Hot-CofVIe의 친밀한 장면에서 키와 머리를 1.00x로 되돌려 소품을 맞춥니다. 꺼짐: 설정한 크기를 유지합니다.
+Restore Height to Vanilla (1.00x)	원래 키로 되돌리기 (1.00x)
+Resets {who}'s height back to exact vanilla natural scale (1.00x) and removes any saved height override.	{who}의 키를 원래대로(1.00x) 되돌리고 저장된 키를 지웁니다.
+Set {who}'s height to {label}.	{who}의 키를 {label}(으)로 정합니다.
+Dump Cloth & Hair State	천과 머리카락 상태 기록
+Log	로그
+Writes {who}'s cloth simulation, hair collider and scale matrix state to viper_appearance_menu.log (for bug reports).	{who}의 천 시뮬레이션, 머리카락 충돌, 크기를 viper_appearance_menu.log에 기록합니다(버그 신고용).
+Dump skeleton parts	골격 부분 기록
+Writes {who}'s skeleton parts (ids, root bone, bone count) and what the skeleton guard did to viper_appearance_menu.log. The game stops at 1141 bones; the guard leaves out duplicate parts before that (for bug reports).	{who}의 골격 부분(ID, 루트 뼈, 뼈 수)과 보호 기능의 동작을 viper_appearance_menu.log에 기록합니다. 게임은 뼈 1141개에서 멈추며, 보호 기능이 그 전에 중복 부분을 뺍니다(버그 신고용).
+Height scale: {who}	키 배율: {who}
+Reset scale during intimacy: ON (yields to 1.00x during intimacy)	친밀한 장면에서 기본 크기: 켜짐 (장면 중 1.00x)
+Reset scale during intimacy: OFF (keeps custom scale during intimacy)	친밀한 장면에서 기본 크기: 꺼짐 (설정한 크기 유지)
+Restored {who}'s height to Vanilla (1.00x)	{who}의 원래 키로 되돌렸습니다 (1.00x)
+{who} height: {:.2}x	{who}의 키: {}x
+Dumped {who} cloth & hair physics state to viper_appearance_menu.log	{who}의 천과 머리카락 상태를 viper_appearance_menu.log에 기록했습니다
+Dumped {who}'s skeleton parts to viper_appearance_menu.log	{who}의 골격 부분을 viper_appearance_menu.log에 기록했습니다
+Head Size Scale for {who}: {val_text} (25% Pinhead to 300% Donkey Kong Mode). Left/Right or drag bar to scrub; Shift/LT fine, Ctrl/RT fast, R-Click/X reset.	{who}의 머리: {val_text} (25% 콩알 머리 ~ 300% 동키콩 모드). 좌우 또는 막대 끌기. Shift/LT 미세, Ctrl/RT 빠르게, 오른쪽 클릭/X 초기화.
+Head Size Scale	머리 크기
+Restore Head Size to Vanilla (100%)	원래 머리로 되돌리기 (100%)
+Resets {who}'s head size back to exact Vanilla (100%) so it scales seamlessly with body height.	{who}의 머리를 원래 크기(100%)로 되돌립니다. 이후 몸의 키를 따라갑니다.
+Set {who}'s head size to {label}.	{who}의 머리를 {label}(으)로 정합니다.
+Head size scale: {who}	머리 크기 배율: {who}
+Restored {who}'s head size to Vanilla (100%)	{who}의 원래 머리로 되돌렸습니다 (100%)
+{who} head size: {}%	{who}의 머리: {}%
+Mirror to All Jiggle Parts	모든 구역에 적용
+ON: Master Jiggle mirrors identically across all 5 zones (Breasts, Butt/Glutes, Thighs, Belly/Stomach, Male Genitals — 23 bones). OFF: tune each part independently below.	켜짐: 전체 슬라이더가 5구역(가슴, 엉덩이, 허벅지, 배, 남성 성기, 뼈 23개) 모두에 적용됩니다. 꺼짐: 아래에서 구역마다 따로 정합니다.
+Master	전체 조절
+Breasts Jiggle	가슴 흔들림
+Master / Breasts jiggle physics for {who} (0% Off to 250% Maximum; 100% = Vanilla). Left/Right or drag bar to scrub; R-Click/X reset.	{who}의 전체 / 가슴 흔들림 (0% 끔 ~ 250% 최대; 100%: 원본). 좌우 또는 막대 끌기. 오른쪽 클릭/X 초기화.
+Butt	엉덩이
+Glutes Jiggle	엉덩이 근육 흔들림
+Butt / Glutes jiggle physics (0%..250%; detaches from Mirror All when edited).	엉덩이 흔들림 (0%..250%; 바꾸면 전체 슬라이더에서 분리됩니다).
+Thighs Jiggle	허벅지 흔들림
+Thighs jiggle physics (0%..250%; detaches from Mirror All when edited).	허벅지 흔들림 (0%..250%; 바꾸면 전체 슬라이더에서 분리됩니다).
+Belly	배
+Stomach Jiggle	복부 흔들림
+Belly / Stomach jiggle physics (0%..250%; detaches from Mirror All when edited).	배 흔들림 (0%..250%; 바꾸면 전체 슬라이더에서 분리됩니다).
+Male Genitals Jiggle	남성 성기 흔들림
+Male Genitals jiggle physics (0%..250%; detaches from Mirror All when edited).	남성 성기 흔들림 (0%..250%; 바꾸면 전체 슬라이더에서 분리됩니다).
+Restore All Jiggle to Vanilla (100%)	모든 흔들림을 원래대로 (100%)
+Resets all 5 jiggle zones on {who} back to Vanilla (100%).	{who}의 5구역을 모두 원래대로(100%) 되돌립니다.
+Set {who}'s master jiggle to {label}.	{who}의 전체 흔들림을 {label}(으)로 정합니다.
+Jiggle physics (All Parts): {who}	흔들림 물리 (모든 구역): {who}
+Jiggle: mirroring Master Jiggle to ALL 5 body parts	흔들림: 전체 슬라이더가 5구역 모두에 적용됩니다
+Jiggle: per-part independent mode active	흔들림: 구역마다 따로 정합니다
+Restored {who}'s jiggle to Vanilla (100%)	{who}의 흔들림을 원래대로 되돌렸습니다 (100%)
+{who} jiggle: {}%	{who}의 흔들림: {}%
+Alignment step: {}	정렬 간격: {}
+{who} alignment: {}	{who}의 정렬: {}
+Reset {who}'s scene alignment to 0 cm	{who}의 정렬을 0 cm로 되돌렸습니다
+{active}/38 active	활성: {active}/38
+Preset	프리셋
+{total} sliders	슬라이더: {total}
+{cnt}/{total} active	활성: {cnt}/{total}
+Face sculptor: {who}	얼굴 조각기: {who}
+{who} face: {}	{who}의 얼굴: {}
+{} (range {}). Left/Right or drag bar to scrub; Shift/LT fine, Ctrl/RT fast, R-Click/X reset.	{} (범위 {}). 좌우 또는 막대 끌기. Shift/LT 미세, Ctrl/RT 빠르게, 오른쪽 클릭/X 초기화.
+Disabled	사용 안 함
+Yielding to 1.00x	1.00x로 맞춤
+Standby	대기
+{:+.1} cm	{} cm
+Auto-align scaled peds in intimacy	크기가 바뀐 캐릭터 자동 정렬
+Status: {auto_status}. Detects live Pelvis<->Pelvis, Oral (Head<->Pelvis), and Hand<->Pelvis contact in vanilla space and smoothly aligns scaled characters (up to +/-{} cm).	상태: {auto_status}. 골반-골반, 입(머리-골반), 손-골반 접촉을 감지해 크기가 바뀐 캐릭터를 부드럽게 맞춥니다(최대 +/-{} cm).
+Auto-align contact mode	정렬 접촉 종류
+Cycles contact anchor detection: Auto (Pelvis / Oral / Hand), Pelvis<->Pelvis, Oral (Mouth<->Pelvis), or Hand<->Pelvis.	감지할 접촉을 바꿉니다: 자동(골반 / 입 / 손), 골반-골반, 입-골반, 손-골반.
+Auto-reset manual alignment on scene end	장면이 끝나면 수동 정렬 초기화
+ON (default): automatically clears manual X/Y/Z alignment back to 0 cm when walking > 1.25 m away after a scene, entering a vehicle, or opening the Wardrobe.	켜짐(기본): 장면 뒤 1.25 m 넘게 떨어지거나 차량에 타거나 옷장을 열면 X/Y/Z 수동 정렬을 0 cm로 되돌립니다.
+Targeting & diagnostic HUD	진단 화면
+Shows a live on-screen readout of active auto-align target, partner distance, bone gap (dx/dy/dz mm), applied auto-align offset vs max limit, and manual offset.	정렬 목표, 상대와의 거리, 뼈 간격(dx/dy/dz, mm), 자동 이동과 한도, 수동 이동을 화면에 표시합니다.
+Height Offset (Z)	높이 이동 (Z)
+Manual vertical offset for {who} (-150 cm to +150 cm), {step_lbl} per step; hold Shift / LT for 1/5 steps. Stacks additively with Auto-align.	{who}의 수동 상하 이동(-150 cm ~ +150 cm), 한 번에 {step_lbl}. Shift / LT를 누르고 있으면 1/5 간격. 자동 정렬에 더해집니다.
+Manual forward/back offset for {who} (-100 cm to +100 cm), {step_lbl} per step; hold Shift / LT for 1/5 steps. Stacks additively with Auto-align.	{who}의 수동 앞뒤 이동(-100 cm ~ +100 cm), 한 번에 {step_lbl}. Shift / LT를 누르고 있으면 1/5 간격. 자동 정렬에 더해집니다.
+Manual left/right offset for {who} (-100 cm to +100 cm), {step_lbl} per step; hold Shift / LT for 1/5 steps. Stacks additively with Auto-align.	{who}의 수동 좌우 이동(-100 cm ~ +100 cm), 한 번에 {step_lbl}. Shift / LT를 누르고 있으면 1/5 간격. 자동 정렬에 더해집니다.
+Reset Manual Alignment to 0 cm	수동 정렬을 0 cm로
+Clears all manual X/Y/Z alignment offsets for {who}.	{who}의 X/Y/Z 수동 이동을 모두 지웁니다.
+Manual step size	수동 간격
+How far one press moves the character, in this menu and with the align_* hotkeys: 1 mm, 5 mm (default), 1 cm or 2 cm. Select to cycle; also bindable as align_step.	이 메뉴와 align_* 키로 한 번 누를 때 캐릭터가 움직이는 거리입니다: 1 mm, 5 mm(기본), 1 cm, 2 cm. 고르면 바뀌며 align_step으로 키를 지정할 수도 있습니다.
+Scene alignment: {who}	장면 정렬: {who}
+Auto-align scaled peds in intimacy: ON	캐릭터 자동 정렬: 켜짐
+Auto-align scaled peds in intimacy: OFF	캐릭터 자동 정렬: 꺼짐
+Auto-align contact mode: {}	정렬 접촉 종류: {}
+Auto-reset alignment on scene end: ON	장면이 끝나면 정렬 초기화: 켜짐
+Auto-reset alignment on scene end: OFF	장면이 끝나면 정렬 초기화: 꺼짐
+Auto-align targeting HUD: ON	정렬 화면: 켜짐
+Auto-align targeting HUD: OFF	정렬 화면: 꺼짐
+Face Sculptor  ›  {who}	얼굴 조각기  ›  {who}
+Body Sliders  ›  {who}	신체 슬라이더  ›  {who}
+Body Scale  ›  {who}	몸 키  ›  {who}
+Head Size  ›  {who}	머리 크기  ›  {who}
+5-Zone Jiggle  ›  {who}	흔들림, 5구역  ›  {who}
+Intimacy & Scene Alignment  ›  {who}	친밀한 장면 정렬  ›  {who}
+Left/Right, D-Pad or Left Stick: ±1 (hold to scroll) | LT Fine / RT Fast | LB/RB Zoom | X Reset | B Back	좌우, 방향 패드 또는 왼쪽 스틱: ±1 (길게: 연속) | LT 미세 / RT 빠르게 | LB/RB 확대 | X 초기화 | B 뒤로
+[Worn]	[착용 중]
+{worn_tag}{} ({} styles)	{worn_tag}{} (스타일: {})
+Remove	벗기
+Strip All Clothing (Naked)	모든 옷 벗기 (알몸)
+Worn Pieces (Remove)	착용한 항목 (벗기)
+Remove All Body & Genital Hair	체모와 음모 모두 없애기
+Body & Genital Hair	체모와 음모
+Reset Scale in Intimacy: ON (click to Keep)	친밀한 장면에서 기본 크기: 켜짐 (고르면 설정한 크기 유지)
+Reset Scale in Intimacy: OFF (Keeping Scale)	친밀한 장면에서 기본 크기: 꺼짐 (크기 유지)
+Height Scale	캐릭터 키
+Face Sculptor	얼굴 조각
+Breast Jiggle Physics	가슴 흔들림 물리
+Facial hair	얼굴 털
+Beard	턱수염
+Head Hair & Colors	머리카락과 색
+Eyebrows	눈썹
+Face	얼굴
+Eyebrows, Lashes & Eyes	눈썹, 속눈썹, 눈
+Makeup & Nails	화장과 손발톱
+Scars	흉터
+Tattoos, Piercings & Marks	문신, 피어싱, 자국
+Tops, Jackets & Bras	상의, 재킷, 브래지어
+Bottoms, Dresses & Shoes	하의, 드레스, 신발
+Saved Presets	저장된 프리셋
+NPC Outfits	NPC 복장
+CBBE: Clear Old Body Shape Morphs	CBBE: 옛 체형 지우기
+Body Hair: Shave	체모: 면도
+Remove All	모두 빼기
+Variant	변형
+Clothing: Cycle Next Worn Variant	옷: 다음 변형
+Restore Original Outfit	원래 복장으로 되돌리기
+Worn Variants & Tools	착용한 변형과 도구
+Wardrobe: {} ({style_nm})	옷장: {} ({style_nm})
+No worn clothing piece has alternate variants	착용한 것 중 다른 변형이 있는 항목이 없습니다
+Wardrobe body/genital hair synced	옷장의 체모를 동기화했습니다
+Preserved Wardrobe Appearance Menu edits	옷장 사용 뒤에도 Appearance Menu의 변경을 유지했습니다
+Preserved body/genital hair after Wardrobe	옷장 사용 뒤에도 체모를 유지했습니다
+Wardrobe: removed {clean_lbl}	옷장: {clean_lbl} 벗음
+Wardrobe: {clean_lbl}{style_suffix}	옷장: {clean_lbl}{style_suffix}
+[Worn] {clean_lbl}	[착용 중] {clean_lbl}
+Wardrobe preview restored	옷장 미리보기를 되돌렸습니다
+Wardrobe: restored {who_name}'s height to Vanilla (1.00x)	옷장: {who_name}의 원래 키로 되돌림 (1.00x)
+Wardrobe: {who_name} height set to {mult:.2}x	옷장: {who_name}의 키를 {mult}x로 정함
+Wardrobe: restored {who_name}'s head size to Vanilla (100%)	옷장: {who_name}의 원래 머리로 되돌림 (100%)
+Wardrobe: {who_name} head size set to {}%	옷장: {who_name}의 머리를 {}%로 정함
+Wardrobe: restored {who_name}'s breast jiggle to Vanilla (100%)	옷장: {who_name}의 가슴 흔들림을 원래대로 되돌림 (100%)
+Wardrobe: {who_name} breast jiggle set to {}%	옷장: {who_name}의 가슴 흔들림을 {}%로 정함
+Wardrobe: {who_name} face set to {}	옷장: {who_name}의 얼굴을 {}(으)로 정함
+Wardrobe: Reset scale during intimacy ON	옷장: 친밀한 장면에서 기본 크기 켜짐
+Wardrobe: Reset scale during intimacy OFF (keeps custom scale)	옷장: 친밀한 장면에서 기본 크기 꺼짐 (설정한 크기 유지)
+Remove:	벗기:
+Wardrobe: removed {clean}	옷장: {clean} 벗음
+Removed	벗음
+Wardrobe: stripped all clothing	옷장: 모든 옷 벗음
+Wardrobe preview: {}	옷장 미리보기: {}
+Wardrobe: {label}	옷장: {label}
+All IDs	모든 ID
+Took off: {label}	벗음: {label}
+{} packs	팩: {}
+Close	닫기
+From the launcher	런처에서 만든 것
+Outfit	복장
+Preset & persist mode: Full (clothes + body + morphs + hair)	프리셋 모드: 전체 (옷 + 몸 + 체형 + 머리카락)
+Preset & persist mode: Clothing Only (keeping hair/skin/body/tattoos)	프리셋 모드: 옷만 (머리, 피부, 몸, 문신 유지)
+Preset & persist mode: Body Only (persisting body/morphs/body hair; clothes free for wardrobe)	프리셋 모드: 신체만 (몸, 체형, 체모 유지; 옷은 옷장에 맡김)
+Preset & persist mode: Off (nothing is put back automatically; Wear loads the whole preset)	프리셋 모드: 꺼짐 (저절로 돌아오지 않음; 입기는 프리셋 전체를 불러옴)
+This preset is gone (moved or deleted outside the menu)	이 프리셋이 없습니다 (메뉴 밖에서 옮기거나 지움)
+Jason + Lucia	Jason + Lucia
+key {}	{} 키
+persist: {pin}	유지: {pin}
+Opens this preset: wear, persist across switches/loads, hotkey, rename, move or delete it.	이 프리셋을 엽니다: 입기, 유지, 단축키, 이름 바꾸기, 옮기기, 지우기.
+Asks for a name, then saves everything: the character, all clothes, and the whole body.	이름을 물어본 뒤 모두 저장합니다: 캐릭터, 모든 옷, 몸 전체.
+Save current look here...	현재 모습을 여기에 저장...
+New folder...	새 폴더...
+Asks for a name, then makes a folder here.	이름을 물어본 뒤 여기에 폴더를 만듭니다.
+Cycles Full / Clothing Only / Body Only / Off. Full: loads & persists everything. Clothing Only: clothes/accessories only (keeps hair/skin/body/tattoos). Body Only: persists body parts, morphs & body/genital hair while leaving clothes free for the regular wardrobe. Off: nothing is put back automatically (pinned presets, Body Only profile, body hair, anchor, fallback outfit); Wear still loads the whole preset.	전체 / 옷만 / 신체만 / 꺼짐을 번갈아 고릅니다. 전체: 모두 불러오고 유지합니다. 옷만: 옷과 액세서리(머리, 피부, 몸, 문신 유지). 신체만: 부위, 체형, 체모를 유지하고 옷은 일반 옷장에 맡깁니다. 꺼짐: 아무것도 저절로 돌아오지 않습니다(고정된 프리셋, 신체만 프로필, 체모, 앵커, 예비 복장). 입기는 여전히 프리셋 전체를 불러옵니다.
+folder, {}	폴더, {}
+A folder of presets.	프리셋이 든 폴더입니다.
+Presets made in the launcher. They change only the clothes.	런처에서 만든 프리셋입니다. 옷만 바꿉니다.
+Rename this folder...	이 폴더 이름 바꾸기...
+Closes the menu and asks for a new name.	메뉴를 닫고 새 이름을 물어봅니다.
+Delete this folder	이 폴더 지우기
+Deletes the folder and every preset in it. Asks once more.	폴더와 그 안의 모든 프리셋을 지웁니다. 한 번 더 물어봅니다.
+No presets here	여기에 프리셋이 없습니다
+Save a look first: open the menu and choose Presets.	먼저 모습을 저장하세요: 메뉴를 열고 프리셋을 고르세요.
+Folders can't go deeper	폴더를 더 깊게 만들 수 없습니다
+This preset can't be read	이 프리셋을 읽을 수 없습니다
+Delete {} presets: press Enter again	프리셋 {}개 지우기: Enter를 한 번 더 누르세요
+Folder deleted: {}	폴더를 지웠습니다: {}
+Preset name	프리셋 이름
+No look recorded for this offline character yet	자리에 없는 이 캐릭터의 모습을 아직 알 수 없습니다
+Preset saved: {}	프리셋을 저장했습니다: {}
+Folder	폴더
+Folder name	폴더 이름
+Puts these clothes on. Made in the launcher; change or delete it there.	이 옷을 입힙니다. 런처에서 만든 것이므로 변경과 삭제도 런처에서 하세요.
+Loads everything: the character, all clothes and the whole body.	모두 불러옵니다: 캐릭터, 모든 옷, 몸 전체.
+Loads everything: the character, all clothes and the whole body. Preset & persist mode is Off, so nothing puts it back automatically later.	모두 불러옵니다: 캐릭터, 모든 옷, 몸 전체. 유지가 꺼져 있어 이후 저절로 돌아오지 않습니다.
+Clothing Only mode: puts on clothes/accessories while keeping current hair, skin, face, body, morphs, and tattoos.	옷만 모드: 옷과 액세서리만 바꾸고 머리카락, 피부, 얼굴, 몸, 체형, 문신은 그대로 둡니다.
+Body Only mode: applies body parts, morphs, and body/genital hair while keeping current wardrobe clothes untouched.	신체만 모드: 옷은 건드리지 않고 부위, 체형, 체모를 적용합니다.
+Wear Preset {}	프리셋 {} 입기
+Wear	입기
+{} pieces, wearing now	항목: {}, 지금 착용 중
+Hotkey	단축키
+Choose to go through the five preset hotkeys. The keys themselves are set in the launcher.	고를 때마다 프리셋 단축키 다섯 개를 차례로 바꿉니다. 실제 키는 런처에서 정합니다.
+Persist for character	캐릭터에 유지
+Auto-reapplies this preset for Jason or Lucia across character switches, save loads, and forced outfit changes.	캐릭터 전환, 불러오기, 강제 복장 변경 뒤 이 프리셋을 Jason 또는 Lucia에게 자동으로 다시 적용합니다.
+Replace with the look now	현재 모습으로 바꾸기
+Keeps the name, but saves how this character looks now in it. The old look is lost.	이름은 그대로 두고 이 캐릭터의 현재 모습을 저장합니다. 이전 모습은 사라집니다.
+Rename...	이름 바꾸기...
+Move to a folder	폴더로 옮기기
+Puts this preset in another folder.	이 프리셋을 다른 폴더에 넣습니다.
+Delete	지우기
+Asks once more. A deleted preset can't be brought back.	한 번 더 물어봅니다. 지운 프리셋은 되돌릴 수 없습니다.
+Preset persistence ({}): {pin} (native redirect active)	프리셋 유지 ({}): {pin} (게임 내 전환 활성)
+Preset persistence ({}): {pin}	프리셋 유지 ({}): {pin}
+No folder	폴더 없음
+Moves the preset here.	프리셋을 여기로 옮깁니다.
+No other folders	다른 폴더가 없습니다
+Make one first: New folder.	먼저 만드세요: 새 폴더.
+Move to	옮길 곳
+Delete: press Enter again	지우기: Enter를 한 번 더 누르세요
+Preset deleted: {}	프리셋을 지웠습니다: {}
+The names are too long	이름이 너무 깁니다
+Preset moved	프리셋을 옮겼습니다
+No preset has hotkey {}	단축키 {}을(를) 가진 프리셋이 없습니다
+Wearing preset (clothing only): {}	프리셋 적용 (옷만): {}
+Wearing preset (body only): {}	프리셋 적용 (신체만): {}
+Staged preset for {who_name}: {} (applies on spawn/switch)	{who_name}의 프리셋 대기 중: {} (나타나거나 바꿀 때 적용)
+Applied staged edits for {who_name}	{who_name}에게 대기 중이던 변경을 적용했습니다
+Restored partner preset: {}	동행의 프리셋을 되돌렸습니다: {}
+Restored preset: {}	프리셋을 되돌렸습니다: {}
+Restored {who_name}'s body profile	{who_name}의 신체 프로필을 되돌렸습니다
+Restored body profile (Body Only)	신체 프로필을 되돌렸습니다 (신체만)
+Restored partner body/genital hair	동행의 체모를 되돌렸습니다
+Restored body/genital hair	체모와 음모를 되돌렸습니다
+Kept partner anti-reset anchor accessory	동행의 앵커 액세서리를 유지했습니다
+Kept anti-reset anchor accessory	앵커 액세서리를 유지했습니다
+The clothing list isn't ready yet. Try again in a moment.	옷 목록이 아직 준비되지 않았습니다. 잠시 뒤 다시 해 보세요.
+Removed {worn} earring/piercing piece(s)	뺀 귀걸이와 피어싱: {worn}
+Removed {from_saved} saved earring/piercing piece(s)	지운 저장된 귀걸이와 피어싱: {from_saved}
+No earrings or piercings to remove	뺄 귀걸이나 피어싱이 없습니다
+Removed stale floating anchor accessory	공중에 떠 있던 옛 앵커 액세서리를 뺐습니다
+Restored outfit after forced fallback	강제 변경 뒤 복장을 되돌렸습니다
+Type a name first	먼저 이름을 입력하세요
+Windows keeps that name for itself	Windows가 쓰는 이름입니다
+The names are too long, or the folders too deep	이름이 너무 길거나 폴더가 너무 깊습니다
+That name is taken	이미 쓰는 이름입니다
+the names are too long	이름이 너무 김
+0.50x (Half)	0.50x (절반)
+0.75x (Short)	0.75x (작음)
+0.90x (Slightly short)	0.90x (조금 작음)
+1.10x (Tall)	1.10x (큼)
+1.25x (Very tall)	1.25x (매우 큼)
+1.50x (Giant)	1.50x (거인)
+2.00x (2x Max)	2.00x (2배, 최대)
+1.00x (Vanilla)	1.00x (원본)
+1.25x (Tall)	1.25x (큰 키)
+25% (Pinhead)	25% (콩알 머리)
+50% (Tiny Head)	50% (아주 작은 머리)
+75% (Small)	75% (작음)
+125% (Large)	125% (큼)
+150% (Big Head)	150% (큰 머리)
+200% (Huge Head)	200% (아주 큰 머리)
+250% (Giant Head)	250% (거대한 머리)
+300% (Donkey Kong Mode)	300% (동키콩 모드)
+50% (Tiny)	50% (아주 작음)
+100% (Vanilla)	100% (원본)
+200% (Huge)	200% (아주 큼)
+250% (Giant)	250% (거대함)
+Breasts	가슴
+Glutes	둔부
+Thighs	허벅지
+Stomach	복부
+Genitals (Male)	성기 (남성)
+Restore Jiggle to Vanilla (100%)	원래 흔들림으로 되돌리기 (100%)
+25% (Very Firm)	25% (매우 단단함)
+50% (Firm)	50% (단단함)
+75% (Subtle)	75% (은은함)
+125% (Soft)	125% (부드러움)
+150% (Bouncy)	150% (탄력 있음)
+175% (Very Bouncy)	175% (매우 탄력 있음)
+200% (High)	200% (강함)
+250% (Maximum)	250% (최대)
+0% (Off)	0% (끔)
+Pelvis <-> Pelvis	골반 - 골반
+Oral (Mouth <-> Pelvis)	입 - 골반
+Hand <-> Pelvis	손 - 골반
+Auto	자동
+Pelvis ONLY	골반만
+Oral ONLY	입만
+Hand ONLY	손만
+Idle (no close contact)	대기 (가까운 접촉 없음)
+Oral (Head -> Partner Pelvis)	입 (머리 - 상대 골반)
+Oral (Partner Head -> Pelvis)	입 (상대 머리 - 골반)
+Hand -> Partner Pelvis	손 - 상대 골반
+Partner Hand -> Pelvis	상대 손 - 골반
+{} cm	{} cm
+{mm} mm	{mm} mm
+0 cm (Default)	0 cm (기본)
+X{:+.0} Y{:+.0} Z{:+.0} cm	X{} Y{} Z{} cm
+Breasts & Chest	가슴과 흉부
+Butt & Hips	엉덩이와 골반
+Waist, Belly & Abs	허리, 배, 복근
+Legs & Arms	다리와 팔
+Torso & Proportions	몸통과 비율
+Continuous bust size, height, spacing, cleavage, roundness, and chest fullness/muscle.	가슴의 크기, 높이, 간격, 가슴골, 둥근 정도; 흉부의 볼륨과 근육.
+Continuous butt projection, fullness, glute lift, hip width, height, and curves.	엉덩이의 돌출, 볼륨, 탄력; 골반의 너비, 높이, 곡선.
+Continuous waist snatch, belly flatness/fullness, abs sculpt, and obliques.	가는 허리, 납작하거나 나온 배, 복근과 옆구리 근육.
+Continuous thigh, calf, upper arm, biceps, triceps, and forearm fullness/muscle.	허벅지, 종아리, 팔, 이두근, 삼두근, 아래팔의 볼륨과 근육.
+Continuous shoulders, back/lats, neck thickness/traps, and head scale.	어깨, 등, 목 굵기, 승모근, 머리 크기.
+Breast Size	가슴 크기
+Wide)	넓음)
+Cleavage	가슴골
+Push-Up	푸시업
+Breast Roundness	가슴 둥근 정도
+Chest Height	흉부 높이
+Chest Fullness	흉부 볼륨
+Volume	부피
+Chest	흉부
+Pecs Muscle	가슴 근육
+Butt Shape	엉덩이 모양
+Projection	돌출
+Butt Size	엉덩이 크기
+Fullness	볼륨
+Glute Muscle	엉덩이 근육
+Lift	탄력
+Hip Width	골반 너비
+Hip Height	골반 높이
+Hip Curves	골반 곡선
+Hip Muscle	골반 근육
+Waist Width (Neg=Snatched)	허리 너비 (줄이면 더 가늘게)
+Belly (Neg=Flat, Pos=Full)	배 (줄이면 납작, 늘리면 볼록)
+Abs	복근
+Core Sculpt	몸통 근육 선명도
+Obliques	외복사근
+Side Abs	옆 복근
+Thigh Thickness	허벅지 굵기
+Curves	곡선
+Thigh	허벅지
+Quad Muscle	대퇴사두근
+Calf Volume	종아리 부피
+Calf Muscle	종아리 근육
+Upper Arm Fullness	팔 볼륨
+Upper Arm Muscle	팔 근육
+Biceps Peak	이두근 봉우리
+Triceps Definition	삼두근 선명도
+Forearm Fullness	아래팔 볼륨
+Forearm Muscle	아래팔 근육
+Shoulder Width	어깨너비
+Mass	체격
+Shoulder	어깨
+Deltoid Muscle	삼각근
+Back Fullness	등 볼륨
+Lats Muscle	광배근
+Neck Thickness	목 굵기
+Neck	목
+Traps Muscle	승모근
+Head Scale	머리 배율
+CBBE Curvy Hourglass	CBBE 모래시계
+Classic CBBE silhouette: fuller bust, snatched waist, wide hips & lifted glutes inside GTA VI's clean rig envelope.	풍만한 가슴, 가는 허리, 넓은 골반, 올라붙은 엉덩이의 전형적인 CBBE 체형.
+Fit Athletic Six-Pack	탄탄한 복근 체형
+Toned athletic physique with defined abs, lifted glutes, lean waist, and sculpted arms/legs.	선명한 복근, 올라붙은 엉덩이, 가는 허리, 조각 같은 팔다리의 탄탄한 몸.
+Bombshell Voluptuous (Uncapped)	풍만한 글래머 (확장)
+Ultra-curvy bombshell proportions pushing GTA VI's extended rig range cleanly without pelvis-shelf distortion.	게임의 확장 범위 안에서 골반 변형 없이 만든 매우 굴곡진 비율.
+Slim Petite	날씬하고 아담함
+Slender, petite frame with light curves and a narrow waist.	은은한 곡선과 좁은 허리를 가진 날씬하고 아담한 몸.
+Thick & Soft Curves (Uncapped)	풍성하고 부드러운 곡선 (확장)
+Full-figured curvy preset using GTA VI's heavy body channels cleanly.	게임의 ‘heavy’ 체형을 쓰는 풍성하고 굴곡진 프리셋.
+Fit Fantasy Body v3 (CBBE 3BBB)	Fit Fantasy Body v3 (CBBE 3BBB)
+Calibrated from the CBBE 3BBB Fit Fantasy Body v3 curve envelope.	CBBE 3BBB Fit Fantasy Body v3의 곡선에 맞춘 프리셋.
+Athletic Muscular (Jason)	탄탄한 근육질 (Jason)
+Broad-shouldered athletic build with defined chest, abs, arms, and back.	넓은 어깨에 가슴, 복근, 팔, 등이 선명한 체격.
+Auto (CBBE/vi_body detected)	자동 (CBBE/vi_body 감지됨)
+Auto (standalone)	자동 (단독)
+On (always yield body/morphs)	켜짐 (몸과 체형을 항상 맡김)
+Off (AM owns sliders)	꺼짐 (AM이 슬라이더를 다룸)
+Head (Bone Shape)	머리 (뼈)
+Jaw & Chin (Mesh)	턱과 턱끝 (메시)
+Cheeks (Mesh)	볼 (메시)
+Nose (Mesh)	코 (메시)
+Lips (Mesh)	입술 (메시)
+Eyes (Bones)	눈 (뼈)
+Ears (Bones)	귀 (뼈)
+Teeth (Bones)	이 (뼈)
+Head & Neck (Bones)	머리와 목 (뼈)
+Head width, height, and depth on bm_head (composes with Head Size Scale 25%-300%).	머리의 너비, 높이, 깊이 (bm_head; 머리 크기 배율 25%-300%와 함께 적용).
+8 LOD0 head-mesh sliders for jaw & chin with tooth-protection masking.	턱과 턱끝의 메시 슬라이더 8개. 이는 보호됩니다.
+3 LOD0 head-mesh sliders for cheek fullness and zygomatic cheekbones.	볼과 광대뼈의 메시 슬라이더 3개.
+4 LOD0 head-mesh sliders for nose width, length, tip height, and bridge.	코의 너비, 길이, 코끝, 콧대의 메시 슬라이더 4개.
+2 LOD0 head-mesh sliders for lip fullness (seam stays shut) and mouth width.	입술 볼륨(다문 상태 유지)과 입 너비의 메시 슬라이더 2개.
+6 skinned bone sliders for eyeball size/position, iris size, and pupil size.	눈, 홍채, 동공의 크기와 위치의 뼈 슬라이더 6개.
+6 skinned bone sliders for ear size/position, earlobes, and ear tips.	귀, 귓불, 귀 끝의 크기와 위치의 뼈 슬라이더 6개.
+3 skinned bone sliders for upper & lower teeth position and size.	윗니와 아랫니의 위치와 크기의 뼈 슬라이더 3개.
+3 skinned bone sliders for back of head, throat, and neck sides.	뒤통수, 목 앞쪽, 목 옆쪽의 뼈 슬라이더 3개.
+0% (Vanilla)	0% (원본)
+0.0 mm (Vanilla)	0.0 mm (원본)
+{mm:+.1} mm	{mm} mm
+{:+.0}% to {:+.0}%	{}% ~ {}%
+{:+.1} mm to {:+.1} mm	{} mm ~ {} mm
+Head Width	머리 너비
+Widens or narrows the head bone (bm_head).	머리를 넓히거나 좁힙니다 (bm_head).
+Head Height	머리 높이
+Elongates or shortens the head bone (bm_head).	머리를 늘이거나 줄입니다 (bm_head).
+Head Depth	머리 깊이
+Adjusts front-to-back head depth (bm_head).	머리의 앞뒤 깊이를 조절합니다 (bm_head).
+Jaw Size	턱 크기
+Overall jaw volume on the LOD0 head mesh (teeth protected).	턱의 전체 부피입니다 (이는 보호됨).
+Jaw Width	턱 너비
+Widens or tapers the jawline on the LOD0 head mesh.	턱선을 넓히거나 갸름하게 합니다.
+Jaw Forward	턱 앞으로
+Moves the jaw forward or back on the LOD0 head mesh.	턱을 앞뒤로 움직입니다.
+Jaw Length	턱 길이
+Lengthens or raises the lower jaw contour.	아래턱 윤곽을 늘이거나 올립니다.
+Chin Size	턱끝 크기
+Scales the chin volume around the pogonion.	턱끝의 부피를 조절합니다.
+Chin Width	턱끝 너비
+Broadens or sharpens chin width.	턱끝을 넓히거나 뾰족하게 합니다.
+Chin Forward	턱끝 앞으로
+Projects or recesses the chin tip forward.	턱끝을 앞뒤로 움직입니다.
+Chin Height	턱끝 높이
+Raises or lowers the chin height.	턱끝을 올리거나 내립니다.
+Cheek Fullness	볼 볼륨
+Full or hollow mid-cheeks on the LOD0 head mesh.	통통하거나 홀쭉한 볼.
+Cheekbones Out	광대뼈 바깥으로
+Pushes zygomatic cheekbones wider or narrower.	광대뼈를 벌리거나 모읍니다.
+Cheekbone Height	광대뼈 높이
+Raises or lowers cheekbone prominence.	광대뼈를 올리거나 내립니다.
+Nose Width	코 너비
+Narrows or widens nose alae on the LOD0 head mesh.	콧방울을 좁히거나 넓힙니다.
+Nose Length (Shorter)	코 길이 (짧게)
+Shortens nose tip projection (0 to -6 mm).	코끝을 짧게 합니다 (0 ~ -6 mm).
+Nose Tip Height	코끝 높이
+Turns the nose tip slightly upward or downward.	코끝을 살짝 위나 아래로 돌립니다.
+Nose Bridge	콧대
+Raises or recesses the upper nose bridge.	콧대 윗부분을 올리거나 내립니다.
+Lip Fullness	입술 볼륨
+Plumps or thins lips while keeping the lip seam shut.	다문 입술을 도톰하거나 얇게 합니다.
+Mouth Width	입 너비
+Widens or narrows the mouth corners.	입꼬리를 벌리거나 모읍니다.
+Eye Size	눈 크기
+Scales left & right eyeball bones uniformly.	두 눈의 크기를 똑같이 바꿉니다.
+Eyes Apart	눈 간격
+Moves left & right eyes wider apart or closer together.	두 눈을 멀리하거나 가깝게 합니다.
+Eye Height	눈 높이
+Raises or lowers both eyes.	두 눈을 올리거나 내립니다.
+Eye Depth	눈 깊이
+Moves eyes forward or deeper set.	눈을 앞으로 또는 더 깊이 움직입니다.
+Iris Size	홍채 크기
+Scales left & right iris bones.	두 홍채의 크기를 바꿉니다.
+Pupil Size	동공 크기
+Dilates or constricts left & right pupil bones.	두 동공을 넓히거나 좁힙니다.
+Ear Size	귀 크기
+Scales both ears uniformly.	두 귀의 크기를 똑같이 바꿉니다.
+Ears Out	귀 바깥으로
+Flairs ears outward or tucks closer to the head.	귀를 벌리거나 머리에 붙입니다.
+Ear Height	귀 높이
+Raises or lowers both ears.	두 귀를 올리거나 내립니다.
+Earlobe Size	귓불 크기
+Scales both earlobes.	두 귓불의 크기를 바꿉니다.
+Ear Tips Height	귀 끝 높이
+Raises or lowers the upper ear tips.	귀 윗부분을 올리거나 내립니다.
+Ear Tips Out	귀 끝 바깥으로
+Flares or tucks the upper ear tips.	귀 윗부분을 벌리거나 붙입니다.
+Raises or lowers upper & lower teeth roots.	윗니와 아랫니를 올리거나 내립니다.
+Teeth Forward	이 앞으로
+Shifts teeth forward or recessed back.	이를 앞뒤로 움직입니다.
+Teeth Size	이 크기
+Scales upper & lower teeth roots.	윗니와 아랫니의 크기를 바꿉니다.
+Back of Head	뒤통수
+Adjusts occipital cranium fullness (bm_occipitalis).	뒤통수의 볼륨을 조절합니다 (bm_occipitalis).
+Throat (Adam's Apple)	목 앞쪽 (목젖)
+Adjusts throat projection (bm_throat2).	목젖 부분의 돌출을 조절합니다 (bm_throat2).
+Neck Sides	목 옆쪽
+Widens or narrows neck sides (bm_l/r_mastoid2).	목 옆쪽을 넓히거나 좁힙니다 (bm_l/r_mastoid2).
+Restore Face to Vanilla	원래 얼굴로 되돌리기
+Resets all 38 face sliders (17 LOD0 mesh + 21 face bones) back to Vanilla.	얼굴 슬라이더 38개(메시 17 + 뼈 21)를 모두 원래대로 되돌립니다.
+Sculpted	조각 같은 얼굴
+Sharp Jaw	날렵한 턱
+Chiseled cheekbones, defined jawline, sharper chin, and subtle nose refinement.	뚜렷한 광대뼈와 턱선, 더 날카로운 턱끝, 살짝 다듬은 코.
+Soft	부드러운 얼굴
+Doll Face	인형 얼굴
+Slightly larger eyes, fuller cheeks & lips, softer narrow jaw, petite nose.	조금 더 큰 눈, 통통한 볼과 입술, 부드럽고 좁은 턱, 작은 코.
+Runway Model	런웨이 모델
+High prominent cheekbones, refined narrow nose, fuller lips, sleek jawline.	높은 광대뼈, 가는 코, 도톰한 입술, 매끈한 턱.
+Caricature	캐리커처
+Stylized	양식화
+Exaggerated playful proportions for screenshots and stylized looks.	스크린샷과 개성 있는 모습을 위한 과장되고 재미있는 비율.
+T-shirts, shirts, hoodies and other things worn on the upper body.	티셔츠, 셔츠, 스웨트셔츠 등 상체용 옷.
+Jackets, coats, vests and capes, worn over a top.	겉에 입는 재킷, 코트, 조끼, 망토.
+Pants, shorts, skirts, leggings and tights.	바지, 반바지, 치마, 레깅스, 스타킹.
+Pieces that cover the whole body: dresses, swimsuits, costumes. They replace tops and bottoms.	몸 전체를 덮는 옷: 드레스, 수영복, 코스튬. 상의와 하의를 대신합니다.
+Bras, underwear, lingerie and socks.	브래지어, 속옷, 란제리, 양말.
+Shoes and boots.	신발과 부츠.
+Body armor for the torso, arms and legs.	몸통, 팔, 다리용 방어구.
+Hats, helmets, bandanas, headphones and wigs.	모자, 헬멧, 반다나, 헤드폰, 가발.
+Sunglasses, glasses and goggles.	선글라스, 안경, 고글.
+Masks and face wraps.	마스크와 얼굴 두건.
+Gloves.	장갑.
+Necklaces, rings, watches, bracelets, piercings and body chains.	목걸이, 반지, 손목시계, 팔찌, 피어싱, 보디 체인.
+Neck ties in every color the game has. Each tie has its own styles; choose one, then its color. They come from NPCs: the mod loads the NPC's clothes the first time you try one on.	게임에 있는 모든 색의 넥타이입니다. 넥타이마다 스타일이 있으니 하나를 고른 뒤 색을 고르세요. NPC의 것이라 처음 입어 볼 때 모드가 그 옷을 불러옵니다.
+Ties made for a man's body (Jason).	남성 몸(Jason)용 넥타이.
+Ties made for a woman's body (Lucia).	여성 몸(Lucia)용 넥타이.
+Ties the game doesn't mark for a man or a woman.	게임이 남녀를 정해 두지 않은 넥타이.
+Backpacks, straps, loot bags and parachutes.	배낭, 끈, 전리품 가방, 낙하산.
+Belt buckles and things hung on a belt.	버클과 벨트에 다는 것.
+Holsters, gun straps, slings, cameras and lights.	권총집, 무기 끈, 슬링, 카메라, 조명.
+Small things: badges, pins, patches, tags, neckwear (ties have their own section), towels, aprons.	작은 것들: 배지, 핀, 패치, 태그, 목 장식(넥타이는 별도 구역), 수건, 앞치마.
+Parts the game uses behind the scenes: ready-made settings, wounds, mannequins, layers of dirt. Many show nothing on their own.	게임 내부에서 쓰는 부분: 미리 만든 설정, 상처, 마네킹, 때 레이어. 혼자서는 아무것도 보이지 않는 것이 많습니다.
+Pieces of a kind the mod has no section for.	모드에 해당 구역이 없는 종류의 항목.
+Kinds you gave your own name.	직접 이름을 붙인 종류.
+Kinds the mod knows nothing about. Try one on and give it a name.	모드가 전혀 모르는 종류입니다. 입어 보고 이름을 붙이세요.
+The body itself: head, eyes, teeth, upper and lower body, nails, nipples, genitals.	몸 자체: 머리, 눈, 이, 상체와 하체, 손발톱, 유두, 성기.
+All 539 game body morph presets across 13 regions and 40 categories (breast & chest, butt, hips, belly, obliques, back, shoulders, neck, arms, thighs, calves, overall). One preset per category: choosing another replaces it, and presets save them.	게임 체형 539개를 13구역 40분류(가슴과 흉부, 엉덩이, 골반, 배, 옆구리, 등, 어깨, 목, 팔, 허벅지, 종아리, 전체)로 나눴습니다. 분류마다 하나씩이며, 다른 것을 고르면 바뀌고 프리셋에 저장됩니다.
+Hair on the head, face and body. The style and the color of the same hair are side by side.	머리, 얼굴, 몸의 털입니다. 같은 머리의 스타일과 색이 나란히 있습니다.
+Makeup for the face, eyes, lips and body.	얼굴, 눈, 입술, 몸의 화장.
+Skin tone, tan, freckles, dirt, water and other layers on the skin.	피부 톤, 태닝, 주근깨, 때, 물 등 피부 위의 레이어.
+Blood, bruises, scars, cuts, body paint and wounds drawn on the skin.	피, 멍, 흉터, 베인 상처, 보디 페인트, 피부에 그려진 상처.
+Tattoos by place: where on the body, then which side.	위치별 문신: 먼저 몸의 어디인지, 다음에 어느 쪽인지.
+Piercings that are part of the body.	몸의 일부인 피어싱.
+Nipples	유두
+Both shapes and the skin color of nipples. Only for grown-up characters.	유두의 모양과 색. 성인 캐릭터 전용.
+Genitals	성기
+Shapes, hair and hair color. Only for grown-up characters, and only if the lower body has room for them.	모양, 체모, 체모 색. 성인 캐릭터 전용이며 하체가 허용할 때만 가능합니다.
+Shape, grills, plaque and ready-made settings of the teeth.	이의 모양, 그릴즈, 치석, 미리 만든 설정.
+Eyeballs give the color. Eye caps are the lids around them.	안구가 눈 색을 정합니다. 눈 덮개는 그 주위의 눈꺼풀입니다.
+Head	머리
+Whole heads: another head is another face.	머리 전체입니다. 머리가 바뀌면 얼굴도 바뀝니다.
+Upper body	상체
+The skin and shape of the torso and arms under the clothes.	옷 아래 몸통과 팔의 피부와 모양.
+Lower body	하체
+The skin and shape of the hips and legs under the clothes.	옷 아래 골반과 다리의 피부와 모양.
+Fingernails and toenails.	손톱과 발톱.
+Breast & chest	가슴 부위
+Breast & chest morph presets: cosmetic volume, volume, weight, muscle, lift, spacing and height.	가슴 체형: 미용 부피, 부피, 체중, 근육, 탄력, 간격, 높이.
+Butt morph presets: volume, additive volume, weight and muscle.	엉덩이 체형: 부피, 추가 부피, 체중, 근육.
+Obliques (side waist) weight and muscle morph presets.	옆구리(허리 옆) 체형: 체중과 근육.
+Thigh weight, muscle and upper thigh width morph presets.	허벅지 체형: 체중, 근육, 윗부분 너비.
+Overall	전체 체형
+Whole-body morph presets: full body, weight, muscle and override.	몸 전체 체형: 풍만한 몸, 체중, 근육, 덮어쓰기.
+Hairstyles, hair color, color of the skin under short hair, and hair accessories.	헤어스타일, 머리색, 짧은 머리 아래 피부색, 머리 장식.
+Eyebrow hair, its color, and eyebrow makeup.	눈썹 털, 색, 화장.
+Eyelashes, their color, and lash makeup.	속눈썹, 색, 화장.
+Skin tone	피부 톤
+The color of all skin. Pick the one that matches the head.	피부 전체의 색입니다. 머리와 어울리는 것을 고르세요.
+Tan	태닝
+Suntan, sunburn, spray tan and peeling skin.	햇볕에 탄 피부, 일광 화상, 스프레이 태닝, 벗겨지는 피부.
+Wet	젖음
+Water, oil and lotion: makes the skin shiny.	물, 오일, 로션: 피부가 반짝입니다.
+Dirt	때
+Dirt and mud on the skin.	피부에 묻은 때와 진흙.
+Pigment	색소
+Freckles, moles, liver spots, mottling and vitiligo.	주근깨, 점, 검버섯, 얼룩, 백반증.
+Other marks	기타 자국
+Skin layers without a name. A set is the same mark for the head, body and legs.	이름 없는 피부 레이어입니다. 한 세트는 머리, 몸, 다리에 쓰는 같은 자국입니다.
+Dead body	시체
+Marks the game puts on dead people.	게임이 죽은 사람에게 넣는 자국.
+Ready-made settings for other parts. Most show nothing on their own.	다른 부위의 미리 만든 설정입니다. 대부분 혼자서는 보이지 않습니다.
+Open wounds on parts of the body.	신체 부위의 벌어진 상처.
+Dirt and paint	때와 페인트
+Layers of dirt and paint on clothes.	옷에 묻은 때와 페인트 레이어.
+Any place	위치 무관
+Tattoos whose place the mod couldn't find out.	모드가 위치를 알아내지 못한 문신.
+Main characters	주인공들
+The main characters as NPC models.	주인공들의 NPC 모델.
+Story characters	스토리 인물
+Everyone with a name in the story.	스토리에서 이름이 있는 모든 사람.
+Men you meet in the streets, by who they are and how rich they look.	거리에서 보는 남성을 신분과 부유해 보이는 정도로 나눴습니다.
+Women you meet in the streets, by who they are and how rich they look.	거리에서 보는 여성을 신분과 부유해 보이는 정도로 나눴습니다.
+Workers: men	직업인: 남성
+Men at work: police, drivers, shop and bar staff, guards.	일하는 남성: 경찰, 운전사, 점원, 바텐더, 경비원.
+Workers: women	직업인: 여성
+Women at work: police, drivers, shop and bar staff, guards.	일하는 여성: 경찰, 운전사, 점원, 바텐더, 경비원.
+Gangs: men	갱단: 남성
+Gang members.	갱단원.
+Gangs: women	갱단: 여성
+Mission: men	미션: 남성
+Men made for one mission. The name is the game's short name of the mission.	미션 하나를 위해 만든 남성입니다. 이름은 게임 내 미션 약칭입니다.
+Mission: women	미션: 여성
+Women made for one mission. The name is the game's short name of the mission.	미션 하나를 위해 만든 여성입니다. 이름은 게임 내 미션 약칭입니다.
+People from discoveries, puzzles and secrets, by the game's short names.	발견, 퍼즐, 비밀에 나오는 사람들이며 게임 내 약칭으로 표시됩니다.
+Unnamed: men	이름 없음: 남성
+Men whose names the game doesn't keep. Numbered; those with most outfits come first.	게임에 이름이 없는 남성입니다. 번호순이며 복장이 많은 쪽이 먼저입니다.
+Unnamed: women	이름 없음: 여성
+Women whose names the game doesn't keep. Numbered; those with most outfits come first.	게임에 이름이 없는 여성입니다. 번호순이며 복장이 많은 쪽이 먼저입니다.
+Unnamed: workers, men	이름 없음: 직업인, 남성
+Men at work whose names the game doesn't keep.	게임에 이름이 없는 일하는 남성.
+Unnamed: workers, women	이름 없음: 직업인, 여성
+Women at work whose names the game doesn't keep.	게임에 이름이 없는 일하는 여성.
+Unnamed: story men	이름 없음: 스토리 남성
+Men from story scenes whose names the game doesn't keep.	스토리 장면에 나오며 게임에 이름이 없는 남성.
+Unnamed: story women	이름 없음: 스토리 여성
+Women from story scenes whose names the game doesn't keep.	스토리 장면에 나오며 게임에 이름이 없는 여성.
+Models that fit no other section.	다른 구역에 맞지 않는 모델.
+Mammals	포유류
+Dogs, cats, deer, bears, big cats, dolphins and more.	개, 고양이, 사슴, 곰, 대형 고양잇과, 돌고래 등.
+Birds	새
+All birds. They may not be able to fly while you play them.	모든 새입니다. 조종하는 동안 날지 못할 수 있습니다.
+Fish and sea	물고기와 바다
+Fish and sea animals. They may need water to move.	물고기와 바다 동물입니다. 물이 있어야 움직이는 것도 있습니다.
+Reptiles	파충류
+Alligators, snakes, turtles and lizards.	악어, 뱀, 거북, 도마뱀.
+Amphibians	양서류
+Frogs and toads.	개구리와 두꺼비.
+Crabs	게
+Crabs.	게 종류.
+Insects	곤충
+Insects.	곤충 종류.
+Wearing preset: {}. Choose to open it.	적용된 프리셋: {}. 고르면 열립니다.
+{} (changed)	{} (변경됨)
+Last preset put on: {}. Something was changed since. Choose to open it.	마지막으로 적용한 프리셋: {}. 이후 바뀐 것이 있습니다. 고르면 열립니다.
+Not wearing a saved preset. Last one put on this character: {}. Choose to open it.	저장된 프리셋을 쓰고 있지 않습니다. 이 캐릭터의 마지막 프리셋: {}. 고르면 열립니다.
+Not wearing a saved preset. Wear one and its folder path shows here.	저장된 프리셋을 쓰고 있지 않습니다. 하나를 입으면 여기에 폴더가 표시됩니다.
+the model's file can't be read (at most 16 MB)	모델 파일을 읽을 수 없습니다 (최대 16 MB)
+This works only on grown-up people	성인에게만 쓸 수 있습니다
+They are in a vehicle	차량에 타고 있습니다
+This person	이 사람
+This person was not replaced	이 사람은 바뀐 적이 없습니다
+This person is gone	이 사람이 사라졌습니다
+Can't make this character: {e}	이 캐릭터를 만들 수 없습니다: {e}
+The new character is gone	새 캐릭터가 사라졌습니다
+The clothes didn't load in time	옷을 제때 불러오지 못했습니다
+Full	전체 모드
+Clothing Only	옷만
+Body Only	신체만
+Off	꺼짐
+The scan stops after this group	이 묶음이 끝나면 스캔을 멈춥니다
+the game closed during this group	이 묶음 중에 게임이 종료되었습니다
+The scan is done. Delete scan_state.txt to start over	스캔을 마쳤습니다. 처음부터 하려면 scan_state.txt를 지우세요
+The clothing list can't be read yet	옷 목록을 아직 읽을 수 없습니다
+Scan from model {at} of {}. Ctrl+F8 stops it	모델 {at} / {}부터 스캔합니다. Ctrl+F8로 멈춤
+Scan paused: you are another character now	스캔 일시 정지: 지금은 다른 캐릭터입니다
+You are back	돌아왔습니다
+Scan: {} of {} models, {} pieces seen	스캔: 모델 {} / {}, 찾은 항목: {}
+This version is not supported	지원하지 않는 버전입니다
+The game's sets changed. Delete the rescan_ files to start over	게임의 세트가 바뀌었습니다. 처음부터 하려면 rescan_ 파일을 지우세요
+All sets are collected	모든 세트를 모았습니다
+At most {:.0} min left	최대 {}분 남음
+Waiting for a quiet moment	조용한 때를 기다리는 중
+This takes up to 90 s	최대 90초 걸립니다
+Then the bar starts	그 뒤 막대가 시작됩니다
+{}%  {} of {} sets	{}%  세트 {} / {}
+{} new pieces	새 항목: {}
+Collecting paused: you are another character now	모으기 일시 정지: 지금은 다른 캐릭터입니다
+Start?	시작할까요?
+Single	단일
+Hoodie presets	후드티 프리셋
+Left inner	왼쪽 안쪽
+Sleeve	소매
+Stubble	짧은 수염
+Cheekbone	광대뼈
+Wrist	손목
+Right inner	오른쪽 안쪽
+Forearms	아래팔
+Weight	체중
+Right forearm	오른쪽 아래팔
+Ear	귀
+Right lower	오른쪽 아래
+Unsorted	분류 안 됨
+Liver spots	검버섯
+Whole	온전함
+Water	물
+Sunburn	일광 화상
+Muscle	근육
+Oil	오일
+Lip	입술
+Collar	칼라
+Peeling skin	벗겨지는 피부
+Lotion	로션
+Style	스타일
+Armpit hair	겨드랑이 털
+Mottling	얼룩
+Right back	오른쪽 뒤
+Hip	골반
+Left foot	왼발
+Right and left back	양쪽 뒤
+General	여러 가지
+Hips	골반
+Muscle width	근육 너비
+Mustache	콧수염
+Upper arms	위팔
+Tricep volume	삼두근 부피
+Body hair	체모
+Spray tan	스프레이 태닝
+Upper width	윗부분 너비
+Doll skin	인형 피부
+Override	덮어쓰기
+Cosmetic volume	미용 부피
+Left front	왼쪽 앞
+Cameras	카메라
+Ankle	발목
+Left outer	왼쪽 바깥
+Right and left	양쪽
+Shape	모양
+Middle	중간
+Buckles	버클
+Paired parts	짝을 이루는 부위
+Body paint	보디 페인트
+Ribs	갈비뼈
+Body chains	보디 체인
+Whole body	풍만한 몸
+Capillaries	실핏줄
+Straps	끈
+Left lower	왼쪽 아래
+Old hair	옛 머리카락
+Cheek	볼
+Left back	왼쪽 뒤
+Jaw	턱
+Bicep volume	이두근 부피
+Calves	종아리
+Ears	귀
+Upper left ear	왼쪽 귀 위
+Badges	배지
+Knee	무릎
+Bruise	멍
+Forehead	이마
+Vitiligo	백반증
+Eyeliner	아이라이너
+Shoulders	어깨
+Combined	조합
+Cocaine	코카인
+Blood	피
+Cuts	베인 상처
+Vests	민소매 조끼
+Right outer	오른쪽 바깥
+Elbow	팔꿈치
+Wigs	가발
+Parachutes	낙하산
+Cracked skin	갈라진 피부
+Suntan	햇볕에 탐
+Temple	관자놀이
+Damage	손상
+Chin hair	턱끝 털
+Other clothes	기타 옷
+Right brow	오른쪽 눈썹
+Freckles	주근깨
+Apron	앞치마
+Neckwear	목 장식
+Loadouts	장비 세트
+Mutton chops	구레나룻
+Accident	사고
+Weight width	체중 너비
+Left forearm	왼쪽 아래팔
+Hem presets	밑단 프리셋
+Aprons	앞치마
+Chest hair	가슴 털
+Drowned skin	익사 피부
+Round volume	둥근 부피
+Mud	진흙
+Left leg	왼쪽 다리
+Blood loss	출혈
+Abrasions	쓸린 상처
+Burned skin	화상 피부
+Fingers	손가락
+Blush	블러셔
+Definition	선명도
+Right hand	오른손
+Plaque	치석
+Eyeshadow	아이섀도
+Right front	오른쪽 앞
+Cap color	머리 바탕색
+Leg hair	다리 털
+Bodysuits	보디슈트
+Right arm	오른팔
+Blemishes	잡티
+Upper right ear	오른쪽 귀 위
+Left hand	왼손
+Right leg	오른쪽 다리
+Holsters	권총집
+Moles	점
+Loot bags	전리품 가방
+Lips	입술
+Lipstick	립스틱
+Backpacks	배낭
+Brow	눈썹
+Heel presets	굽 프리셋
+Lights	조명
+Medical	의료
+Glitter	글리터
+Fitted	달라붙는 옷
+Tapes	테이프
+Makeup color	화장 색
+Foot	발
+Slings	슬링
+Left brow	왼쪽 눈썹
+Additive volume	추가 부피
+Anklets	발찌
+Whole torso	몸통 전체
+Other shape	다른 모양
+Attachments	부착물
+Right foot	오른발
+Front	앞
+Hair color	머리색
+Thumb	엄지
+Capes	망토
+Special case	특수한 경우
+Full face	얼굴 전체
+Right calf	오른쪽 종아리
+Glasses position	안경 위치
+Chin	턱끝
+Nose	코
+Left calf	왼쪽 종아리
+Coats	코트
+Leg	다리
+Gun straps	무기 끈
+Spacing	간격
+Height	높이
+Left arm	왼팔
+Eyeballs	안구
+Clothes layer presets	옷 레이어 프리셋
+Collar size presets	칼라 크기 프리셋
+Pins	핀
+Eye caps	눈 덮개
+Tags	태그
+Hat presets	모자 프리셋
+Group {#}	그룹 {#}
+Set {#}	세트 {#}
+Other {#}	기타 {#}
+Sunburn {#}	일광 화상 {#}
+Suntan {#}	햇볕에 탐 {#}
+Kind {}	종류 {}
+Woman {#}	여성 {#}
+Man {#}	남성 {#}
+Type to search | Enter/A Select | B Back | F1 / L3+R3 Close	입력하여 검색 | Enter/A 선택 | B 뒤로 | F1 / L3+R3 닫기
+Enter/A Select | B Back | F1 / L3+R3 Close	Enter/A 선택 | B 뒤로 | F1 / L3+R3 닫기
+Scene / intimacy alignment	친밀한 장면 정렬 도구
+CBBE / External Body Mod compat	CBBE / 외부 신체 모드 호환
+Shave / remove genital & body hair	면도 / 음모와 체모 없애기
+Shave / Remove All	면도 / 모두 없애기
+Search:	검색:
+Nothing found	찾은 것이 없습니다
+ON	켜짐
+OFF	꺼짐
+On	켜짐
+fixed	고정
+Enter: start	Enter: 시작
+Esc: cancel	Esc: 취소
+Butt / Glutes Jiggle	엉덩이 / 둔부 흔들림
+Belly / Stomach Jiggle	배 / 복부 흔들림
+Master / Breasts Jiggle	전체 / 가슴 흔들림
+Forward / Back Offset (Y)	앞 / 뒤 이동 (Y)
+Left / Right Offset (X)	왼쪽 / 오른쪽 이동 (X)
+0% (Off / Frozen)	0% (끔 / 고정)
+Auto (Pelvis / Oral / Hand)	자동 (골반 / 입 / 손)
+Breast Height (Perk / Sag)	가슴 높이 (올라감 / 처짐)
+Breast Spacing (Close / Wide)	가슴 간격 (모음 / 벌림)
+Teeth Up / Down	이 위 / 아래
+{n} presets	프리셋: {n}
+Save to the wardrobe	옷장에 저장
+Clothes put on with this menu are lost like those taken from people in the street, unless saved. Saved ones hang in the wardrobe at home.	이 메뉴로 입은 옷은 저장하지 않으면 행인에게서 얻은 옷처럼 사라집니다. 저장한 옷은 집 옷장에 있습니다.
+Only for your own character	자신의 캐릭터만 가능
+The game keeps clothes for the character you play. Choose Current Player as the target.	게임은 플레이 중인 캐릭터의 옷만 보관합니다. 대상으로 현재 플레이어를 선택하세요.
+Saved	저장됨
+Not saved	저장 안 됨
+Can't be saved	저장할 수 없음
+Its pack is missing	팩이 없음
+It hangs in the wardrobe at home. Choose it to take it out of there.	집 옷장에 있습니다. 선택하면 옷장에서 뺍니다.
+It hangs in the wardrobe at home.	집 옷장에 있습니다.
+Choose it to save it to the wardrobe at home.	선택하면 집 옷장에 저장합니다.
+The game's wardrobe has no place for things of this kind.	게임의 옷장에는 이런 종류를 넣을 자리가 없습니다.
+It comes back to the wardrobe once its pack is installed again. Choose it to forget it.	팩을 다시 설치하면 옷장에 돌아옵니다. 선택하면 목록에서 지웁니다.
+Save everything worn	입은 옷 모두 저장
+Saves all clothes this character wears to the wardrobe at home.	이 캐릭터가 입은 옷을 모두 집 옷장에 저장합니다.
+Nothing is worn	입은 것이 없음
+Not saved to the wardrobe: {#}	옷장에 저장하지 못함: {#}
+Saved to the wardrobe: {#}	옷장에 저장함: {#}
+Clothes that aren't saved: {#}. To keep them: Clothes > Save to the wardrobe.	저장하지 않은 옷: {#}. 보관하려면: 옷 > 옷장에 저장.

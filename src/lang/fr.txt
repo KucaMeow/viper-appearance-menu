@@ -1,0 +1,1341 @@
+# Appearance Menu in French. English text, a tab, translation. See src/lang.rs.
+Rescan	Nouvelle analyse
+You don't need this to play: the list is built in. Use it only if a game update added new clothes.\n\nWHAT HAPPENS\n- You are moved high into the air and can't be hurt. Traffic is turned off.\n- The game loads the clothes of every NPC, one set after another. This takes about 50 minutes.\n- A progress bar stays on screen. What is found is saved all the time.\n- At the end you are put back where you were.\n\nBEFORE YOU START\n- Save your game and finish any mission.\n- Get out of your vehicle and stand in a quiet place.\n- Don't pause or minimise the game while it runs.\n\nTO STOP\n- Choose this row in the menu again. Next time it goes on from there.	Inutile pour jouer : la liste est intégrée. À n'utiliser que si une mise à jour du jeu a ajouté des vêtements.\n\nCE QUI SE PASSE\n- Vous êtes placé très haut dans les airs, sans risque de blessure. La circulation est coupée.\n- Le jeu charge les vêtements de tous les PNJ, un ensemble après l'autre. Cela prend environ 50 minutes.\n- Une barre de progression reste à l'écran. Les découvertes sont enregistrées en continu.\n- À la fin, vous revenez là où vous étiez.\n\nAVANT DE COMMENCER\n- Sauvegardez et terminez toute mission.\n- Sortez de votre véhicule et placez-vous dans un endroit calme.\n- Ne mettez pas le jeu en pause et ne le réduisez pas pendant l'analyse.\n\nPOUR ARRÊTER\n- Choisissez de nouveau cette ligne. La prochaine fois, l'analyse reprendra au même point.
+T-shirts	T-shirts
+Tank tops	Débardeurs
+Shirts	Chemises
+Sweatshirts	Sweat-shirts
+Hoodies	Sweats à capuche
+Bodices	Corsages
+Jackets	Vestes
+Gilets	Gilets
+Base layer tops	Hauts de sous-couche
+Body armor	Gilets pare-balles
+Torso	Torse
+Arms	Bras
+Legs	Jambes
+Pants	Pantalons
+Shorts	Shorts
+Skirts	Jupes
+Leggings & tights	Leggings et collants
+Dresses	Robes
+Full body	Corps entier
+Costumes	Costumes
+Swimsuits	Maillots de bain
+Lingerie	Lingerie
+Bras	Soutiens-gorge
+Underwear	Sous-vêtements
+Socks	Chaussettes
+Shoes	Chaussures
+Boots	Bottes
+Hats	Chapeaux
+Helmets	Casques
+Bandanas	Bandanas
+Sunglasses	Lunettes de soleil
+Glasses	Lunettes
+Goggles	Lunettes de protection
+Masks	Masques
+Face wraps	Foulards de visage
+Headphones	Écouteurs
+Gloves	Gants
+Watches	Montres
+Bracelets	Bracelets
+Left bracelets	Bracelets gauches
+Necklaces	Colliers
+Rings	Bagues
+Piercings	Piercings
+Fingernails	Ongles des mains
+Toenails	Ongles des pieds
+Earlobes	Lobes d'oreilles
+Towels	Serviettes
+Grills	Grillz
+Other	Autre
+Unsorted body	Corps non trié
+Male lead	Héros
+Female lead	Héroïne
+Type to search	Tapez pour chercher
+Left	Gauche
+Right	Droite
+Upper	Haut
+Lower	Bas
+Back	Dos
+Center	Centre
+Knuckles	Phalanges
+the model	le modèle
+the model's registry row	l'entrée du modèle dans le registre
+the textures	les textures
+the catalogue item	l'objet du catalogue
+Save current sliders as CBBE Preset	Enregistrer comme préréglage CBBE
+Return to last page	Revenir à la dernière page
+none yet	aucun pour l'instant
+Close menu	Fermer le menu
+Opens the page you used last again (this session), with the same row highlighted.	Rouvre la dernière page utilisée (dans cette session), sur la même ligne.
+Target character	Personnage visé
+Choose who edits and presets apply to: Current Player, Jason, or Lucia. Live when spawned nearby; staged and auto-applied on spawn/switch when offline.	Choisissez à qui s'appliquent les modifications et les préréglages : joueur actuel, Jason ou Lucia. Immédiat si le personnage est à proximité ; sinon mis en attente et appliqué à son apparition ou au changement de personnage.
+Current preset	Préréglage actuel
+The preset this character wears now, with its folder path.	Le préréglage que porte ce personnage, avec le chemin de son dossier.
+Presets	Préréglages
+Regular presets save the WHOLE look under a name: clothes, accessories, hair, makeup, tattoos and body parts, and put it all on again later. Not the same as CBBE presets (Body editor > Body sliders), which only hold body-slider shape values and are shared with VI Body Studio.	Un préréglage normal enregistre TOUTE l'apparence sous un nom : vêtements, accessoires, cheveux, maquillage, tatouages et parties du corps, et la remet plus tard. À ne pas confondre avec les préréglages CBBE (Éditeur de corps > Curseurs du corps), qui ne contiennent que les formes du corps et sont partagés avec VI Body Studio.
+Favorites	Favoris
+Your starred clothes, hair, makeup, tattoos and body morphs for this character. Press Tab (KB) or Y/Triangle (controller) while browsing to star any part.	Vos vêtements, coiffures, maquillages, tatouages et formes du corps favoris pour ce personnage. Appuyez sur Tab (clavier) ou Y/Triangle (manette) dans une liste pour ajouter un élément.
+Become any person or animal in the game, or go back to your own character.	Devenez n'importe quelle personne ou n'importe quel animal du jeu, ou redevenez votre personnage.
+Clothes	Vêtements
+See what you wear, take it off, and try on any clothes or accessories.	Voyez ce que vous portez, retirez-le et essayez tous les vêtements et accessoires.
+Body editor	Éditeur de corps
+Change the body itself: head, shape, hair, makeup, skin, tattoos.	Modifiez le corps lui-même : tête, forme, cheveux, maquillage, peau, tatouages.
+Custom models	Modèles personnalisés
+Clothes and body parts from your packs. Needs the mod Custom packs loader. They are listed only here, sorted as the game's own are.	Vêtements et parties du corps de vos packs. Nécessite le mod Custom packs loader. Ils ne figurent qu'ici, classés comme ceux du jeu.
+Put everything back	Tout remettre comme avant
+Gives this character the clothes and body from before the first change you made here.	Rend à ce personnage les vêtements et le corps qu'il avait avant votre première modification ici.
+Settings	Paramètres
+How trying on works, what the lists show, and a tool for debugging.	Fonctionnement des essais, contenu des listes et un outil de débogage.
+Wearing now	Porté actuellement
+Everything this character wears. Choose a piece to take it off.	Tout ce que porte ce personnage. Choisissez un élément pour le retirer.
+Clothes that fit	Vêtements adaptés
+All clothes and accessories made for a man or a woman, whichever you are now.	Tous les vêtements et accessoires faits pour un homme ou une femme, selon ce que vous êtes.
+Next outfit of this body	Tenue suivante de ce corps
+Puts on the next complete outfit the game has for this character. Choose again for another.	Met la tenue complète suivante que le jeu possède pour ce personnage. Choisissez encore pour une autre.
+All clothing	Tous les vêtements
+All clothes in the game by kind. Those made for another body may look wrong.	Tous les vêtements du jeu par type. Ceux faits pour un autre corps peuvent mal s'afficher.
+All accessories	Tous les accessoires
+Hats, glasses, masks, jewelry, bags and gear, by kind.	Chapeaux, lunettes, masques, bijoux, sacs et équipement, par type.
+Ready-made outfits	Tenues toutes faites
+Complete outfits from the game. One replaces everything you wear.	Tenues complètes du jeu. Chacune remplace tout ce que vous portez.
+Search everything	Tout rechercher
+One long list of all clothes. Type a part of a name, color or ID.	Une seule longue liste de tous les vêtements. Tapez une partie du nom, de la couleur ou de l'ID.
+By ID	Par ID
+For people who know the ID of a piece: type it, or browse every piece by ID.	Si vous connaissez l'ID d'un élément : tapez-le, ou parcourez tous les éléments par ID.
+On this body now	Sur ce corps actuellement
+Every part this body is made of. Choose one to swap, restyle, hide or name it.	Toutes les parties de ce corps. Choisissez-en une pour la remplacer, changer son style, la masquer ou la nommer.
+Body shape	Forme du corps
+All 13 body regions and 539 game morph presets. Camera: Right Stick turns & moves up/down, LT/RT (L2/R2) zooms (KB: Ins/Del, Home/End, Num9/Num3).	Les 13 zones du corps et les 539 formes du jeu. Caméra : stick droit pour tourner et monter/descendre, LT/RT (L2/R2) pour zoomer (clavier : Inser/Suppr, Début/Fin, Num9/Num3).
+Body sliders (Beta)	Curseurs du corps (bêta)
+36 real-time continuous native body sliders + CBBE-compatible starter presets. Smooth Left/Right adjustment with zero outfit rebuild; automatically yields if vi_body / CBBE is installed.	36 curseurs du corps en temps réel et préréglages de départ compatibles CBBE. Réglage fluide avec gauche/droite, sans recharger la tenue ; laisse la main si vi_body / CBBE est installé.
+Height scale	Taille du personnage
+Scale character height cleanly from 0.50x to 2.00x (or restore to exact Vanilla 1.00x) with zero frame flicker — locks CPed::SetMatrix, ApplyScale, and crSkeleton::m_Parent together so body & head stay in lockstep alongside CBBE / bbc-mods.	Change la taille du personnage de 0.50x à 2.00x (1.00x : comme dans le jeu). Le corps et la tête changent ensemble, sans clignotement ; fonctionne avec CBBE et bbc-mods.
+Head size scale	Taille de la tête
+Scale head size independently from 25% (Pinhead) to 300% (Donkey Kong Mode), or restore to Vanilla (100%). Scales SKEL_Head and all face/eye/hair descendants cleanly after CBBE / vi_body.	Change la taille de la tête seule, de 25% (tête d'épingle) à 300% (mode Donkey Kong), ou la remet à l'original (100%). Le visage, les yeux et les cheveux suivent, après CBBE / vi_body.
+Face sculptor	Sculpture du visage
+38 face sliders: 17 LOD0 head-mesh sliders (jaw, chin, cheeks, nose, lips) + 21 skinned face bones (head shape, eyes, ears, teeth, neck) with cutscene persistence. Works alongside CBBE / vi_body and Head Size Scale!	38 curseurs du visage : 17 pour le maillage (mâchoire, menton, joues, nez, lèvres) et 21 pour les os (forme de la tête, yeux, oreilles, dents, cou). Conservés pendant les cinématiques. Compatibles avec CBBE / vi_body et la taille de la tête.
+Jiggle physics (All 5 Zones)	Rebonds du corps (5 zones)
+Tune live dynamic jiggle across ALL 5 body zones (Breasts, Butt/Glutes, Thighs, Belly/Stomach, Male Genitals — 23 verified GTA VI bones) from 0% (Frozen/Off) to 250% (Maximum), with 100% = Vanilla. Uses EMA rest-pose tracking + bounded spring-mass impulse so static CBBE/Wardrobe shapes NEVER stretch.	Réglez les rebonds des 5 zones du corps (seins, fesses, cuisses, ventre, parties génitales masculines, 23 os) de 0% (figé) à 250% (maximum) ; 100% : comme dans le jeu. Les formes CBBE et de la garde-robe ne s'étirent jamais.
+Scene	Scène
+intimacy alignment	alignement intime
+Auto-align scaled characters cleanly during bbc-mods intimacy (Pelvis / Oral / Hand contact detection) + manual X/Y/Z fine-tune (1 mm, 5 mm, 1 cm or 2 cm steps; ±100 cm, height ±150 cm; plus bindable align_* hotkeys).	Aligne automatiquement les personnages redimensionnés dans les scènes intimes de bbc-mods (contact bassin / bouche / main), avec réglage fin manuel X/Y/Z (pas de 1 mm, 5 mm, 1 cm ou 2 cm ; ±100 cm, hauteur ±150 cm ; touches align_* attribuables).
+Clear Body Shape morphs (for CBBE)	Effacer les formes du corps (pour CBBE)
+Removes any old MetaPed Body Shape morph pieces (e.g. Overall override, Breast/Butt/Hip morphs from prior presets) currently worn on this character and in saved Body Only profiles so CBBE / vi_body presets never flash or fight them. Keeps all clothes, hair, face, tattoos, and piercings.	Retire les anciennes formes du corps du jeu (par exemple Ensemble, seins, fesses, hanches de préréglages précédents) portées par ce personnage et gardées dans son profil Corps seul, pour que les préréglages CBBE / vi_body ne clignotent pas. Garde les vêtements, cheveux, visage, tatouages et piercings.
+Remove earrings & piercings	Retirer boucles d'oreilles et piercings
+Takes every earring and piercing off this character, and out of its saved Body Only profile and pinned preset so nothing puts them back. For a stuck piece. Put piercings on again from the list afterwards.	Retire toutes les boucles d'oreilles et tous les piercings de ce personnage, de son profil Corps seul et de son préréglage épinglé, pour que rien ne les remette. Utile pour un élément bloqué. Vous pourrez en remettre depuis la liste.
+Parts that fit	Parties adaptées
+Only the kinds of body parts this body has now, and only those made for a man or a woman, whichever you are.	Seulement les types de parties que ce corps possède, et faites pour un homme ou une femme, selon ce que vous êtes.
+All body parts	Toutes les parties du corps
+Every body part in the game (head, hair, skin, makeup, tattoos, marks). Parts made for another body may look wrong or not show.	Toutes les parties du corps du jeu (tête, cheveux, peau, maquillage, tatouages, marques). Celles faites pour un autre corps peuvent mal s'afficher ou être invisibles.
+Shave	Raser
+remove genital & body hair	retirer la pilosité intime et corporelle
+Removes genital & body hair immediately and persists shaved state across clothing edits, native Wardrobe, bbc-mods Naked, saves, and character switches.	Retire aussitôt la pilosité intime et corporelle et garde cet état après les changements de vêtements, la garde-robe du jeu, le mode Nu de bbc-mods, les sauvegardes et les changements de personnage.
+Reset saved body & genital hair	Réinitialiser la pilosité enregistrée
+Clears this character's auto-persisted body/genital hair overrides (re-applied across startup, save loads, and character switches) so game defaults take over again.	Efface les réglages de pilosité corporelle et intime gardés pour ce personnage (remis au démarrage, au chargement et au changement de personnage) : ceux du jeu reviennent.
+Moved from the body	Déplacé depuis le corps
+View and revert any body parts previously moved to Clothes via 'This is clothes' (stored in custom_names.txt), either one by one or all at once.	Voir et annuler les parties du corps déplacées vers les vêtements avec « C'est un vêtement » (gardées dans custom_names.txt), une par une ou toutes à la fois.
+Random	Au hasard
+Become anyone: a random person, animal or other model.	Devenez n'importe qui : une personne, un animal ou un autre modèle au hasard.
+People	Personnes
+All people: story characters, people in the streets, workers, gangs.	Toutes les personnes : personnages de l'histoire, passants, travailleurs, gangs.
+Animals	Animaux
+All animals. Not all of them can move well on land.	Tous les animaux. Certains se déplacent mal sur la terre ferme.
+Models that are neither sorted people nor animals.	Modèles qui ne sont ni des personnes ni des animaux triés.
+Next outfit	Tenue suivante
+Puts on the next complete outfit the game has for this character.	Met la tenue complète suivante que le jeu possède pour ce personnage.
+Back to my character	Revenir à mon personnage
+Turns you back into your own character.	Vous redevenez votre propre personnage.
+Preview before wearing	Aperçu avant de porter
+On: you try things on first, and they go away unless you keep them. Off: a choice is worn at once.	Activé : vous essayez d'abord, et l'essai disparaît si vous ne le gardez pas. Désactivé : le choix est porté aussitôt.
+Wardrobe screen	Écran de garde-robe
+On: every page of this menu, and choosing pieces, is drawn on the Studio screen (the same look as the slider pages), with a camera on your character. Off: VIper's plain lists.	Activé : toutes les pages du menu et le choix des éléments s'affichent sur l'écran Studio (comme les pages de curseurs), avec une caméra sur votre personnage. Désactivé : listes simples de VIper.
+Camera in the menu	Caméra dans le menu
+On: while the menu is open, the camera frames the character. Controller: Right Stick turns & moves up/down, LT/RT (L2/R2) zooms. KB: Ins/Del turn, Home/End zoom, Num9/Num3 or Shift+Home/End up/down.	Activé : quand le menu est ouvert, la caméra cadre le personnage. Manette : stick droit pour tourner et monter/descendre, LT/RT (L2/R2) pour zoomer. Clavier : Inser/Suppr pour tourner, Début/Fin pour zoomer, Num9/Num3 ou Maj+Début/Fin pour monter/descendre.
+Only this character's clothes	Vêtements de ce personnage seulement
+On: the lists leave out clothes made for the other main character. Off: they show both.	Activé : les listes laissent de côté les vêtements de l'autre personnage principal. Désactivé : elles montrent les deux.
+Replace the same place	Remplacer au même endroit
+On: a new hat takes the old hat off. Off: pieces are worn on top of each other and may overlap.	Activé : un nouveau chapeau retire l'ancien. Désactivé : les éléments se superposent et peuvent se traverser.
+Preset & persist mode	Préréglages et conservation
+Cycles Full / Clothing Only / Body Only / Off. Full: clothes + body. Clothing Only: clothes/accessories only (keeps hair/skin/body/tattoos). Body Only: persists body parts, morphs & body/genital hair while leaving clothes free for the regular wardrobe. Off: nothing is put back automatically (pinned presets, Body Only profile, body hair, anchor, fallback outfit); Wear still loads the whole preset.	Alterne Complet / Vêtements seuls / Corps seul / Désactivé. Complet : vêtements et corps. Vêtements seuls : vêtements et accessoires (garde cheveux, peau, corps, tatouages). Corps seul : garde les parties, les formes et la pilosité, et laisse les vêtements à la garde-robe du jeu. Désactivé : rien n'est remis automatiquement (préréglages épinglés, profil Corps seul, pilosité, accessoire d'ancrage, tenue de secours) ; Porter charge toujours tout le préréglage.
+Keep lower-body details under clothes	Détails du bas du corps sous les habits
+On: stops tights, stockings, underwear, and bottoms from hiding lower-body details (genitals, genital hair, body hair, and female pelvis region 251). Off: game default.	Activé : les collants, bas, sous-vêtements et bas de tenue ne cachent plus les détails du bas du corps (parties génitales, pilosité, zone 251 du bassin féminin). Désactivé : comme dans le jeu.
+No body culling under tights & socks	Corps visible sous collants et chaussettes
+On: clears lower-body and toenail hide masks on tights, leggings, socks, underwear, and lingerie so bare legs/skin stay full underneath (may clip on thick opaque leggings/socks). Off: game default.	Activé : les jambes et la peau restent entières sous les collants, leggings, chaussettes, sous-vêtements et la lingerie (peut traverser les tissus épais). Désactivé : comme dans le jeu.
+Native Wardrobe integration (Beta)	Intégration à la garde-robe du jeu (bêta)
+On: adds an 'Appearance Menu' tab inside Jason & Lucia's safehouse Wardrobe with body/genital hair controls, non-conflicting body parts & variants, saved presets, Favorites, and NPC outfits. Chains safely alongside bbc-mods (Body Studio / Mandy & Vicki / Naked).	Activé : ajoute un onglet « Appearance Menu » à la garde-robe des planques de Jason et Lucia : pilosité, parties du corps et variantes sans conflit, préréglages, favoris et tenues de PNJ. Fonctionne avec bbc-mods (Body Studio / Mandy & Vicki / Nu).
+CBBE	CBBE
+External Body Mod compat	Compatibilité avec un mod de corps externe
+Auto: detects vi_body / CBBE / VISF and yields body morphs & base body meshes cleanly with zero hook conflicts. On: always protect external body meshes/morphs. Off: Appearance Menu owns Body Sliders.	Auto : détecte vi_body / CBBE / VISF et leur laisse les formes et le maillage du corps, sans conflit. Activé : protège toujours le corps externe. Désactivé : Appearance Menu gère les curseurs du corps.
+Removes worn MetaPed Body Shape morph pieces from this character (and saved Body Only profile) so external CBBE / vi_body presets never flash between morphs.	Retire les formes du corps du jeu portées par ce personnage (et de son profil Corps seul) pour que les préréglages CBBE / vi_body ne clignotent pas.
+Takes every earring and piercing off this character, and out of its saved Body Only profile and pinned preset. For a stuck piece.	Retire toutes les boucles d'oreilles et tous les piercings de ce personnage, de son profil Corps seul et de son préréglage épinglé. Utile pour un élément bloqué.
+Keep anchor accessory (anti-reset)	Garder un accessoire d'ancrage
+On: whenever an outfit or bbc-mods Naked wardrobe option leaves 0 wearable items, keeps 1 tiny unobtrusive accessory (a bracelet, anklet or ring; never an earring or piercing) so GTA VI never forces blue jeans + tank top.	Activé : quand une tenue ou l'option Nu de bbc-mods ne laisse aucun vêtement, garde un petit accessoire discret (bracelet, chaîne de cheville ou bague ; jamais de boucle d'oreille ni de piercing) pour que le jeu n'impose pas jean et débardeur.
+Persist body & genital hair	Conserver la pilosité corporelle et intime
+On: automatically keeps your chosen body & genital hair (all 10 kinds, including shaved/removed) across startup, save loads, character switches, wardrobe edits, cutscenes, and bbc-mods Naked — without touching clothes or CBBE meshes.	Activé : garde votre pilosité corporelle et intime (les 10 types, rasé compris) au démarrage, au chargement, au changement de personnage, dans la garde-robe, les cinématiques et le mode Nu de bbc-mods, sans toucher aux vêtements ni à CBBE.
+Reset scale during intimacy	Taille normale pendant les scènes intimes
+On (default): temporarily yields custom Height & Head Scale to 1.00x during bbc-mods / VISF intimacy scenes so props/watches stay aligned, then restores your scale when the scene ends. Off: keep your custom Body & Head Scale even during intimacy scenes.	Activé (par défaut) : la taille du corps et de la tête repasse à 1.00x pendant les scènes intimes de bbc-mods / VISF pour que les objets restent alignés, puis revient. Désactivé : votre taille est gardée.
+Revert moved-from-body pieces	Annuler les déplacements depuis le corps
+View and move any 'Moved from the body' pieces (from custom_names.txt) back into the Body editor.	Voir les éléments « Déplacé depuis le corps » (de custom_names.txt) et les remettre dans l'éditeur de corps.
+Debug: rescan NPC clothes	Débogage : réanalyser les vêtements des PNJ
+Not needed to play. Looks for NPC clothes again after a game update. It explains itself and asks first; choose it again to stop.	Inutile pour jouer. Recherche de nouveau les vêtements des PNJ après une mise à jour du jeu. Tout est expliqué et une confirmation est demandée ; choisissez encore pour arrêter.
+Special	Spécial
+Unnamed	Sans nom
+Headwear	Couvre-chefs
+Eyewear	Lunetterie
+Face wear	Visage couvert
+Hands	Mains
+Jewelry	Bijoux
+Ties	Cravates
+Bags	Sacs
+Belts	Ceintures
+Gear	Équipement
+Extras	Extras
+Men	Hommes
+Women	Femmes
+Either	Les deux
+Tops	Hauts
+Outerwear	Vêtements d'extérieur
+Armor	Protections
+Bottoms	Bas
+Full outfits	Tenues complètes
+Footwear	Chaussures et bottes
+Suspenders	Bretelles
+Eyes	Yeux
+Teeth	Dents
+Nails	Ongles
+Dress	Robe
+Watch	Montre
+Patches	Écussons
+Patch	Écusson
+Eyelashes	Cils
+Hair	Cheveux
+Head hair	Cheveux de la tête
+Hairstyle	Coiffure
+Color	Couleur
+pony tail	queue-de-cheval
+pig tail	couettes
+Ponytails & pigtails	Queues-de-cheval et couettes
+Braids & twists	Tresses et torsades
+Locs & dreads	Locks et dreadlocks
+top knot	chignon haut
+Buns & updos	Chignons et cheveux relevés
+Curly & afro	Bouclés et afro
+Short & buzzed	Courts et rasés
+Medium & bob	Mi-longs et carrés
+Long	Longs
+Wavy	Ondulés
+Straight	Raides
+Bright colors	Couleurs vives
+Blonde	Blonds
+Red & auburn	Roux et auburn
+Gray & white	Gris et blancs
+Black & dark	Noirs et foncés
+Brown	Bruns
+Body parts	Parties du corps
+Makeup	Maquillage
+Skin	Peau
+Marks	Marques
+Tattoos	Tatouages
+Wounds	Blessures
+Mannequin	Mannequin
+Old body presets	Anciens préréglages du corps
+Character presets	Préréglages de personnages
+Face damage presets	Préréglages de blessures au visage
+Personality presets	Préréglages de personnalité
+Spine stretch presets	Préréglages d'étirement du dos
+no clothing names are loaded yet	aucun nom de vêtement chargé pour l'instant
+Unnamed {:08X}	Sans nom {}
+~ Outfit {:08X}	~ Tenue {}
+Tattoo	Tatouage
+Yielded to BBC/VICBBE	Laissé à BBC/VICBBE
+bbc-mods safe	compatible bbc-mods
+{total} saved	enregistrés : {total}
+{n} saved	enregistrés : {n}
+1 kind	1 type
+{n} kinds	types : {n}
+Vanilla	Original
+{n} active	actifs : {n}
+Auto ON	Auto activé
+0 cm (Auto OFF)	0 cm (auto désactivé)
+Bring them back	Les faire revenir
+Undoes a replacement: this person is who they were before.	Annule un remplacement : cette personne redevient ce qu'elle était.
+Replace this person with any person or animal in the game.	Remplacez cette personne par n'importe quelle personne ou animal du jeu.
+This body	Ce corps
+Parts	Parties
+Clothing	Vêtements portés
+Accessories	Accessoires
+Outfits	Tenues
+Everything	Tout
+Type an ID...	Taper un ID...
+Closes the menu and asks for an ID (8 letters and digits), an ID and a style, or a name from the game's files.	Ferme le menu et demande un ID (8 lettres et chiffres), un ID et un style, ou un nom des fichiers du jeu.
+Browse all IDs	Parcourir tous les ID
+Every piece of clothing and every body part, sorted by ID.	Tous les vêtements et toutes les parties du corps, triés par ID.
+Become a random one from all the sections below.	Devenez quelqu'un au hasard parmi toutes les sections ci-dessous.
+Jason	Jason
+Lucia	Lucia
+Cleared custom model redirect for {who_name}	Remplacement de modèle effacé pour {who_name}
+You are yourself again	Vous êtes de nouveau vous-même
+Character redirect cleared — switch character or reload save to restore original look	Remplacement effacé : changez de personnage ou rechargez la sauvegarde pour retrouver l'apparence d'origine
+Model {:016X}|	Modèle {}|
+Unnamed: other	Sans nom : autres
+Become a random one from this list. With a search: from what it found.	Devenez quelqu'un au hasard dans cette liste. Avec une recherche : parmi les résultats.
+Become this character. Game name: {}  ID {:016X}	Devenir ce personnage. Nom dans le jeu : {}  ID {}
+There is nobody else to choose	Il n'y a personne d'autre à choisir
+Staged model for {who_name} (applies on spawn/switch)	Modèle en attente pour {who_name} (appliqué à l'apparition ou au changement)
+Get out of the vehicle first	Sortez d'abord du véhicule
+Loading the NPC...	Chargement du PNJ...
+Can't become this NPC: {e}	Impossible de devenir ce PNJ : {e}
+Wearing preset: {}	Préréglage porté : {}
+You are this NPC now	Vous êtes maintenant ce PNJ
+This model has no clothing sets	Ce modèle n'a pas d'ensembles de vêtements
+The game refused this set	Le jeu a refusé cet ensemble
+Outfit {} of {n}	Tenue {} sur {n}
+This outfit didn't load	Cette tenue ne s'est pas chargée
+All	Tous
+Everything in this section in one list. Type to search by name, color or ID.	Toute cette section en une seule liste. Tapez pour chercher par nom, couleur ou ID.
+No type	Sans type
+Pieces of this kind whose type the game doesn't say.	Éléments de cette sorte dont le jeu n'indique pas le type.
+Nothing here	Rien ici
+No piece matches. Settings may hide some.	Aucun élément ne correspond. Les paramètres peuvent en cacher.
+No match	Aucun résultat
+Nothing here has that in its name, color or ID. Erase letters to see more.	Rien ici ne contient cela dans son nom, sa couleur ou son ID. Effacez des lettres pour en voir plus.
+Can't do this: {e}	Impossible : {e}
+Become a random one of the results.	Devenez quelqu'un au hasard parmi les résultats.
+Part of the body: taking it off removes part of the character.	Partie du corps : la retirer enlève une partie du personnage.
+{} {n} styles	{} styles : {n}
+on now {detail}	porté {detail}
+Style {}	Style {}
+Remove from Favorites	Retirer des favoris
+Add to Favorites	Ajouter aux favoris
+Star or unstar this part for the current character.	Ajoute cette partie aux favoris du personnage actuel, ou l'en retire.
+{} pieces	éléments : {}
+Take it off. ID {:08X} {:08X}	Retirer. ID {} {}
+{} parts	parties : {}
+Opens the body editor, the same one as in the main menu: hair, skin, shape and the rest.	Ouvre l'éditeur de corps, le même que dans le menu principal : cheveux, peau, forme et le reste.
+{moved_n} kinds	types : {moved_n}
+Restore pieces previously moved from Body to Clothes (custom_names.txt) back to their original Body categories.	Remet dans leurs catégories d'origine les éléments déplacés du corps vers les vêtements (custom_names.txt).
+Unknown {:08X}	Inconnu {}
+not in the list	absent de la liste
+Show me where it is	Montrer où c'est
+Hides this part for a moment, so you see which one it is.	Masque cette partie un instant pour que vous voyiez laquelle c'est.
+Swap for another	Échanger contre une autre
+{others} of this kind	autres de ce type : {others}
+Goes through all parts of the same kind one by one. Undone unless you keep one.	Fait défiler toutes les parties du même type. Annulé si vous n'en gardez aucune.
+Change its style	Changer le style
+{styles} styles	styles : {styles}
+Goes through the colors and variants of this same part.	Fait défiler les couleurs et variantes de cette même partie.
+Hide it	La masquer
+Takes this part off for good. It can leave a hole in the body. Put everything back undoes it.	Retire cette partie pour de bon. Cela peut laisser un trou dans le corps. « Tout remettre comme avant » l'annule.
+Star or unstar this body part or morph for the current character.	Ajoute cette partie ou forme du corps aux favoris du personnage actuel, ou l'en retire.
+Set custom name...	Donner un nom...
+Your own name for this kind of part, used in all lists. Leave it empty to get the usual name back.	Votre propre nom pour ce type de partie, utilisé dans toutes les listes. Laissez vide pour retrouver le nom habituel.
+This is clothes	C'est un vêtement
+If this is really clothing: moves every piece of this kind from the body to the clothes.	Si c'est vraiment un vêtement : déplace tous les éléments de ce type du corps vers les vêtements.
+Hidden for a moment	Masqué un instant
+Shown again	De nouveau visible
+Custom name	Nom personnalisé
+Custom name removed	Nom personnalisé supprimé
+Custom name: {name}	Nom personnalisé : {name}
+Hidden: {}	Masqué : {}
+The game's list doesn't have this piece	Cet élément n'est pas dans la liste du jeu
+There is nothing else to choose	Il n'y a rien d'autre à choisir
+Moved to the clothes	Déplacé vers les vêtements
+the clothes didn't load in time	les vêtements ne se sont pas chargés à temps
+{what} ({skipped} pieces don't fit)	{what} (éléments non adaptés : {skipped})
+Body	Corps
+Wearing: {}	Porté : {}
+Preview: {}	Aperçu : {}
+Preview ended	Aperçu terminé
+Clothes and accessories from your packs, in the same sections as the game's own.	Vêtements et accessoires de vos packs, dans les mêmes sections que ceux du jeu.
+Hair, skin and other body parts from your packs.	Cheveux, peau et autres parties du corps de vos packs.
+No packs	Aucun pack
+Needs Custom packs loader	Requiert Custom packs loader
+Your own models work only with the mod Custom packs loader, which isn't running. Install it too and start the game again.	Vos modèles ne fonctionnent qu'avec le mod Custom packs loader, qui n'est pas lancé. Installez-le aussi et relancez le jeu.
+Put a pack (its .rpf and .ttpf) in mods/viper_custom_packs_loader/packs and start the game again.	Placez un pack (ses fichiers .rpf et .ttpf) dans mods/viper_custom_packs_loader/packs et relancez le jeu.
+Room for packs	Place pour les packs
+How many packs with cloth or fur fit into the game: more room, and merging packs into one.	Combien de packs avec tissu ou fourrure tiennent dans le jeu : plus de place, ou fusion des packs en un seul.
+Pack: {}	Pack : {}
+Custom	Personnalisé
+{n} styles	styles : {n}
+[Favorited]	[Favori]
+Enter/A wear  B back  Tab/Y fav  RS turn+height  LT-RT zoom	Entrée/A porter  B retour  Tab/Y favori  Stick D tourner+hauteur  LT-RT zoom
+Closes the menu from any page. Shortcut: the menu key (F1) or hold L3 + R3.	Ferme le menu depuis n'importe quelle page. Raccourci : la touche du menu (F1) ou maintenir L3 + R3.
+Wardrobe closed	Garde-robe fermée
+{why}, but your clothes can't be put back: {e}	{why}, mais vos vêtements ne peuvent pas être remis : {e}
+{}. Undone after {} s unless you keep it.	{}. Annulé après {} s si vous ne le gardez pas.
+Preview	Aperçu
+Keep it	Garder
+{note} Keep it: you wear it from now on.	{note} Garder : vous le portez désormais.
+Next	Suivant
+{note} Next: tries on the next one in the list.	{note} Suivant : essaie le prochain de la liste.
+Previous	Précédent
+{note} Previous: tries on the one before.	{note} Précédent : essaie celui d'avant.
+Cancel preview	Annuler l'aperçu
+{note} Cancel: you look as before.	{note} Annuler : vous retrouvez votre apparence.
+Next style	Style suivant
+Another color or variant of the same piece. {}	Une autre couleur ou variante du même élément. {}
+Ends the preview and asks for your own name for this whole section. Leave it empty to get the usual name back.	Termine l'aperçu et demande votre propre nom pour toute cette section. Laissez vide pour retrouver le nom habituel.
+The preview has ended	L'aperçu est terminé
+Preview cancelled	Aperçu annulé
+Cleared staged edits for {who_name}	Modifications en attente effacées pour {who_name}
+No staged edits for {who_name}	Aucune modification en attente pour {who_name}
+Nothing was changed yet	Rien n'a encore été modifié
+Your clothes are back	Vos vêtements sont de retour
+Keep lower-body details: On ({styles} style, {masks} mask)	Détails du bas du corps : activé (styles : {styles}, masques : {masks})
+Keep lower-body details: Off (game default restored)	Détails du bas du corps : désactivé (comme dans le jeu)
+No body culling under tights & socks: On ({styles} style, {masks} mask)	Ne pas masquer le corps sous collants et chaussettes : activé (styles : {styles}, masques : {masks})
+No body culling under tights & socks: Off (game default restored)	Ne pas masquer le corps sous collants et chaussettes : désactivé (comme dans le jeu)
+Cleared saved body & genital hair overrides for this character	Pilosité enregistrée effacée pour ce personnage
+No saved body & genital hair for this character	Aucune pilosité enregistrée pour ce personnage
+Shaved genital & body hair (persisted)	Pilosité intime et corporelle rasée (conservé)
+Genital & body hair shaved (persisted)	Pilosité intime et corporelle rasée (conservé)
+Cleared {removed} Body Shape morph(s) for CBBE	Formes du corps effacées pour CBBE : {removed}
+Cleared {cleared_profile} saved Body Shape morph(s) for CBBE	Formes du corps enregistrées effacées pour CBBE : {cleared_profile}
+No MetaPed Body Shape morphs worn (already clean for CBBE)	Aucune forme du corps portée (déjà prêt pour CBBE)
+No moved-from-body kinds in custom_names.txt	Aucune partie déplacée depuis le corps
+All body parts are already in their original Body categories.	Toutes les parties du corps sont déjà dans leurs catégories d'origine.
+Restore ALL ({n}) back to Body	TOUT remettre dans le corps ({n})
+one click	en une fois
+Clears every '|clothes' override in custom_names.txt and refreshes the catalog so all moved pieces return to Body.	Efface toutes les lignes « |clothes » de custom_names.txt et actualise le catalogue : tous les éléments déplacés reviennent dans le corps.
+Original Body category	Catégorie d'origine du corps
+Revert {orig_name}	Remettre {orig_name}
+Revert '{custom}' -> {orig_name}	Remettre « {custom} » dans {orig_name}
+Moves this kind back from Clothes ('Extras / Moved from the body') to Body.	Remet ce type des vêtements (« Extras / Déplacé depuis le corps ») dans le corps.
+Restored {orig} back to Body	{orig} remis dans le corps
+No moved-from-body kinds to restore	Aucun type déplacé à remettre
+Restored {count} moved kind(s) back to Body	Types remis dans le corps : {count}
+Target: {detail}	Cible : {detail}
+Focused ({name})	Sélectionné ({name})
+Current Player (Jason)	Joueur actuel (Jason)
+Current Player (Lucia)	Joueur actuel (Lucia)
+Current Player	Joueur actuel
+{name} (offline, staged)	{name} (absent, en attente)
+{name} (offline)	{name} (absent)
+{name} (companion)	{name} (compagnon)
+{name} (active)	{name} (actif)
+Staged for {who_name}: {label} (applies on spawn/switch)	En attente pour {who_name} : {label} (appliqué à l'apparition ou au changement)
+Staged removal for {who_name}: {label}	Retrait en attente pour {who_name} : {label}
+Piece {hash:08X}	Élément {hash}
+Added to Favorites: {label}	Ajouté aux favoris : {label}
+Removed from Favorites: {label}	Retiré des favoris : {label}
+Favorites limit reached ({} per character)	Limite de favoris atteinte ({} par personnage)
+All favorites	Tous les favoris
+Every starred part for this character in one list. Select to wear; press Tab (KB) or Y/Triangle (controller) to unstar.	Tous les favoris de ce personnage en une liste. Choisissez pour porter ; Tab (clavier) ou Y/Triangle (manette) pour retirer.
+No favorites yet	Aucun favori pour l'instant
+While browsing clothes, body parts or Body shape, press Tab (KB) or Y/Triangle (controller) to star any part, or use 'Star from currently worn' below.	Dans les vêtements, les parties ou la forme du corps, appuyez sur Tab (clavier) ou Y/Triangle (manette) pour ajouter un favori, ou utilisez « Ajouter depuis la tenue portée » ci-dessous.
+Star from currently worn	Ajouter depuis la tenue portée
+Toggle favorites on any clothing, hair, tattoo or body shape morph this character wears right now.	Ajoutez aux favoris, ou retirez-en, les vêtements, cheveux, tatouages et formes du corps que ce personnage porte.
+Remove a favorite	Retirer un favori
+Search your starred parts for this character and choose one to remove it.	Cherchez parmi les favoris de ce personnage et choisissez celui à retirer.
+Clear all favorites	Effacer tous les favoris
+Removes every favorite for this character (other characters keep theirs). Asks once more.	Retire tous les favoris de ce personnage (les autres gardent les leurs). Demande confirmation.
+Star worn parts	Ajouter des parties portées
+Remove favorite	Retirer le favori
+Clear {n} favorites: press Enter again	Effacer {n} favoris : appuyez encore sur Entrée
+Cleared {cleared} favorite(s) for this character	Favoris effacés pour ce personnage : {cleared}
+Nothing worn	Rien de porté
+No pieces reported on this character.	Aucun élément signalé sur ce personnage.
+Toggle favorite. ID {:08X} {:08X}	Ajouter/retirer des favoris. ID {} {}
+Piece {:08X}	Élément {}
+Choose to remove from Favorites. ID {:08X} {:08X}	Choisissez pour retirer des favoris. ID {} {}
+No favorites match	Aucun favori ne correspond
+Press Backspace to go back.	Appuyez sur Retour arrière pour revenir.
+Type an ID	Taper un ID
+The game has no clothing with the ID {}	Le jeu n'a pas de vêtement avec l'ID {}
+Appearance: Jason	Apparence : Jason
+Appearance: Lucia	Apparence : Lucia
+Appearance	Apparence
+{} (Live via vi_body)	{} (en direct via vi_body)
+{active_n} edited (Live via vi_body)	modifiés : {active_n} (en direct via vi_body)
+Live via vi_body	En direct via vi_body
+{active_n} active	actifs : {active_n}
+Vanilla stock	D'origine
+Starter presets (CBBE-compatible)	Préréglages de départ (compatibles CBBE)
+CBBE presets only set the body sliders (the shape of breasts, hips, muscles...): no clothes, hair or face. They are shared with VI Body Studio in the safehouse wardrobe. Regular presets (main menu > Presets) save the whole look instead.	Les préréglages CBBE ne règlent que les curseurs du corps (seins, hanches, muscles...) : ni vêtements, ni cheveux, ni visage. Ils sont partagés avec VI Body Studio dans la garde-robe des planques. Les préréglages normaux (menu principal > Préréglages) enregistrent toute l'apparence.
+CBBE presets only set the body sliders (the shape of breasts, hips, muscles...): no clothes, hair or face. Regular presets (main menu > Presets) save the whole look instead.	Les préréglages CBBE ne règlent que les curseurs du corps (seins, hanches, muscles...) : ni vêtements, ni cheveux, ni visage. Les préréglages normaux (menu principal > Préréglages) enregistrent toute l'apparence.
+Uncapped slider range	Plage étendue des curseurs
+Off: safe standard range (-1.0 to +1.0). On: extended BodySlide range (-1.5 to +2.2).	Désactivé : plage normale sûre (-1.0 à +1.0). Activé : plage BodySlide étendue (-1.5 à +2.2).
+{modified}/{count} edited	modifiés : {modified}/{count}
+Reset all sliders to Stock	Remettre tous les curseurs à l'origine
+Clears all continuous body slider overrides for this character and restores vanilla stock shape.	Efface tous les réglages des curseurs du corps de ce personnage et rend la forme du jeu.
+Body sliders: {who}	Curseurs du corps : {who}
+Saves only your body slider values as a CBBE preset (mods\\body_studio\\presets\\, also shown in VI Body Studio). For the whole look (clothes, hair, body parts) use main menu > Presets.	Enregistre seulement les curseurs du corps comme préréglage CBBE (mods\\body_studio\\presets\\, visible aussi dans VI Body Studio). Pour toute l'apparence (vêtements, cheveux, corps) : menu principal > Préréglages.
+CBBE Custom	CBBE personnalisé
+Active ({tag})	Actif ({tag})
+Active	Actif
+Body slider presets ({who})	Préréglages des curseurs du corps ({who})
+Range {lo:+.1} to {hi:+.1}. D-Pad tap: ±1, hold: scroll, drag bar; LT/Shift fine, RT/Ctrl fast, LB/RB zoom, R-Click/X reset.	Plage de {lo} à {hi}. Croix : ±1, maintenir : défiler, ou glisser la barre ; LT/Maj fin, RT/Ctrl rapide, LB/RB zoom, clic droit/X réinitialiser.
+Reset {who}'s body sliders to Stock	Curseurs du corps de {who} remis à l'origine
+Saved CBBE preset: {name} (synced to Wardrobe)	Préréglage CBBE enregistré : {name} (synchronisé avec la garde-robe)
+Could not write CBBE preset to mods\\body_studio\\presets\\	Impossible d'écrire le préréglage CBBE dans mods\\body_studio\\presets\\
+Synced CBBE preset to Body Studio: {}	Préréglage CBBE synchronisé avec Body Studio : {}
+Saved preset (CBBE compat is yielding — switch to Off to apply via AM)	Préréglage enregistré (la compatibilité CBBE laisse la main : désactivez-la pour l'appliquer ici)
+Applied CBBE preset: {}	Préréglage CBBE appliqué : {}
+Saved CBBE preset for {who}: {}	Préréglage CBBE enregistré pour {who} : {}
+Synced starter preset to Body Studio: {}	Préréglage de départ synchronisé avec Body Studio : {}
+Exported & synced preset to Body Studio: {}	Préréglage exporté et synchronisé avec Body Studio : {}
+Applied body preset: {}	Préréglage du corps appliqué : {}
+Saved body preset for {who}: {}	Préréglage du corps enregistré pour {who} : {}
+Body Height Scale for {who}: {val_text} (range 0.50x to 2.00x). Left/Right or drag bar to scrub; Shift/LT fine, Ctrl/RT fast, R-Click/X reset.	Taille du corps de {who} : {val_text} (de 0.50x à 2.00x). Gauche/droite ou glisser la barre ; Maj/LT fin, Ctrl/RT rapide, clic droit/X réinitialiser.
+Body Height Scale	Taille du corps
+ON: temporarily yields Height & Head Scale to 1.00x during bbc-mods / Hot-CofVIe intimacy scenes so attached props stay aligned. OFF: keeps your custom Body & Head Scale during intimacy.	ACTIVÉ : la taille du corps et de la tête repasse à 1.00x pendant les scènes intimes de bbc-mods / Hot-CofVIe pour que les objets restent alignés. DÉSACTIVÉ : votre taille est gardée.
+Restore Height to Vanilla (1.00x)	Remettre la taille d'origine (1.00x)
+Resets {who}'s height back to exact vanilla natural scale (1.00x) and removes any saved height override.	Rend à {who} sa taille d'origine (1.00x) et supprime la taille enregistrée.
+Set {who}'s height to {label}.	Régler la taille de {who} sur {label}.
+Dump Cloth & Hair State	Enregistrer l'état du tissu et des cheveux
+Log	Journal
+Writes {who}'s cloth simulation, hair collider and scale matrix state to viper_appearance_menu.log (for bug reports).	Écrit l'état du tissu, des collisions des cheveux et de la taille de {who} dans viper_appearance_menu.log (pour signaler un bug).
+Dump skeleton parts	Enregistrer les parties du squelette
+Writes {who}'s skeleton parts (ids, root bone, bone count) and what the skeleton guard did to viper_appearance_menu.log. The game stops at 1141 bones; the guard leaves out duplicate parts before that (for bug reports).	Écrit les parties du squelette de {who} (ID, os racine, nombre d'os) et l'action de la protection dans viper_appearance_menu.log. Le jeu s'arrête à 1141 os ; la protection écarte avant les parties en double (pour signaler un bug).
+Height scale: {who}	Taille du personnage : {who}
+Reset scale during intimacy: ON (yields to 1.00x during intimacy)	Taille normale pendant les scènes intimes : ACTIVÉ (1.00x pendant la scène)
+Reset scale during intimacy: OFF (keeps custom scale during intimacy)	Taille normale pendant les scènes intimes : DÉSACTIVÉ (votre taille est gardée)
+Restored {who}'s height to Vanilla (1.00x)	Taille d'origine rendue à {who} (1.00x)
+{who} height: {:.2}x	Taille de {who} : {}x
+Dumped {who} cloth & hair physics state to viper_appearance_menu.log	État du tissu et des cheveux de {who} écrit dans viper_appearance_menu.log
+Dumped {who}'s skeleton parts to viper_appearance_menu.log	Parties du squelette de {who} écrites dans viper_appearance_menu.log
+Head Size Scale for {who}: {val_text} (25% Pinhead to 300% Donkey Kong Mode). Left/Right or drag bar to scrub; Shift/LT fine, Ctrl/RT fast, R-Click/X reset.	Taille de la tête de {who} : {val_text} (25% tête d'épingle à 300% mode Donkey Kong). Gauche/droite ou glisser la barre ; Maj/LT fin, Ctrl/RT rapide, clic droit/X réinitialiser.
+Head Size Scale	Taille de la tête
+Restore Head Size to Vanilla (100%)	Remettre la tête d'origine (100%)
+Resets {who}'s head size back to exact Vanilla (100%) so it scales seamlessly with body height.	Rend à la tête de {who} sa taille d'origine (100%) ; elle suit alors la taille du corps.
+Set {who}'s head size to {label}.	Régler la taille de la tête de {who} sur {label}.
+Head size scale: {who}	Taille de la tête : {who}
+Restored {who}'s head size to Vanilla (100%)	Taille de tête d'origine rendue à {who} (100%)
+{who} head size: {}%	Taille de la tête de {who} : {}%
+Mirror to All Jiggle Parts	Appliquer à toutes les zones
+ON: Master Jiggle mirrors identically across all 5 zones (Breasts, Butt/Glutes, Thighs, Belly/Stomach, Male Genitals — 23 bones). OFF: tune each part independently below.	ACTIVÉ : le réglage général vaut pour les 5 zones (seins, fesses, cuisses, ventre, parties génitales masculines, 23 os). DÉSACTIVÉ : réglez chaque zone séparément ci-dessous.
+Master	Général
+Breasts Jiggle	Rebond des seins
+Master / Breasts jiggle physics for {who} (0% Off to 250% Maximum; 100% = Vanilla). Left/Right or drag bar to scrub; R-Click/X reset.	Rebond général / des seins de {who} (0% arrêt à 250% maximum ; 100% : origine). Gauche/droite ou glisser la barre ; clic droit/X réinitialiser.
+Butt	Fesses
+Glutes Jiggle	Rebond des fessiers
+Butt / Glutes jiggle physics (0%..250%; detaches from Mirror All when edited).	Rebond des fesses (0%..250% ; se détache du réglage commun quand on le modifie).
+Thighs Jiggle	Rebond des cuisses
+Thighs jiggle physics (0%..250%; detaches from Mirror All when edited).	Rebond des cuisses (0%..250% ; se détache du réglage commun quand on le modifie).
+Belly	Ventre
+Stomach Jiggle	Rebond de l'estomac
+Belly / Stomach jiggle physics (0%..250%; detaches from Mirror All when edited).	Rebond du ventre (0%..250% ; se détache du réglage commun quand on le modifie).
+Male Genitals Jiggle	Rebond des parties génitales masculines
+Male Genitals jiggle physics (0%..250%; detaches from Mirror All when edited).	Rebond des parties génitales masculines (0%..250% ; se détache du réglage commun quand on le modifie).
+Restore All Jiggle to Vanilla (100%)	Remettre tous les rebonds d'origine (100%)
+Resets all 5 jiggle zones on {who} back to Vanilla (100%).	Remet les 5 zones de {who} à l'origine (100%).
+Set {who}'s master jiggle to {label}.	Régler le rebond général de {who} sur {label}.
+Jiggle physics (All Parts): {who}	Rebonds du corps (toutes les zones) : {who}
+Jiggle: mirroring Master Jiggle to ALL 5 body parts	Rebonds : le réglage général vaut pour les 5 zones
+Jiggle: per-part independent mode active	Rebonds : chaque zone est réglée séparément
+Restored {who}'s jiggle to Vanilla (100%)	Rebonds d'origine rendus à {who} (100%)
+{who} jiggle: {}%	Rebonds de {who} : {}%
+Alignment step: {}	Pas d'alignement : {}
+{who} alignment: {}	Alignement de {who} : {}
+Reset {who}'s scene alignment to 0 cm	Alignement de {who} remis à 0 cm
+{active}/38 active	actifs : {active}/38
+Preset	Préréglage
+{total} sliders	curseurs : {total}
+{cnt}/{total} active	actifs : {cnt}/{total}
+Face sculptor: {who}	Sculpture du visage : {who}
+{who} face: {}	Visage de {who} : {}
+{} (range {}). Left/Right or drag bar to scrub; Shift/LT fine, Ctrl/RT fast, R-Click/X reset.	{} (plage {}). Gauche/droite ou glisser la barre ; Maj/LT fin, Ctrl/RT rapide, clic droit/X réinitialiser.
+Disabled	Désactivé
+Yielding to 1.00x	Ramené à 1.00x
+Standby	En veille
+{:+.1} cm	{} cm
+Auto-align scaled peds in intimacy	Alignement auto des persos redimensionnés
+Status: {auto_status}. Detects live Pelvis<->Pelvis, Oral (Head<->Pelvis), and Hand<->Pelvis contact in vanilla space and smoothly aligns scaled characters (up to +/-{} cm).	État : {auto_status}. Détecte les contacts bassin-bassin, bouche (tête-bassin) et main-bassin et aligne en douceur les personnages redimensionnés (jusqu'à +/-{} cm).
+Auto-align contact mode	Type de contact pour l'alignement
+Cycles contact anchor detection: Auto (Pelvis / Oral / Hand), Pelvis<->Pelvis, Oral (Mouth<->Pelvis), or Hand<->Pelvis.	Fait défiler le contact détecté : Auto (bassin / bouche / main), bassin-bassin, bouche-bassin ou main-bassin.
+Auto-reset manual alignment on scene end	Annuler l'alignement manuel en fin de scène
+ON (default): automatically clears manual X/Y/Z alignment back to 0 cm when walking > 1.25 m away after a scene, entering a vehicle, or opening the Wardrobe.	ACTIVÉ (par défaut) : remet l'alignement manuel X/Y/Z à 0 cm quand on s'éloigne de plus de 1,25 m après une scène, qu'on monte en véhicule ou qu'on ouvre la garde-robe.
+Targeting & diagnostic HUD	Affichage de diagnostic
+Shows a live on-screen readout of active auto-align target, partner distance, bone gap (dx/dy/dz mm), applied auto-align offset vs max limit, and manual offset.	Affiche à l'écran la cible de l'alignement, la distance du partenaire, l'écart des os (dx/dy/dz en mm), le décalage automatique et sa limite, et le décalage manuel.
+Height Offset (Z)	Décalage en hauteur (Z)
+Manual vertical offset for {who} (-150 cm to +150 cm), {step_lbl} per step; hold Shift / LT for 1/5 steps. Stacks additively with Auto-align.	Décalage vertical manuel de {who} (-150 cm à +150 cm), {step_lbl} par pas ; Maj / LT pour 1/5 de pas. S'ajoute à l'alignement automatique.
+Manual forward/back offset for {who} (-100 cm to +100 cm), {step_lbl} per step; hold Shift / LT for 1/5 steps. Stacks additively with Auto-align.	Décalage avant/arrière manuel de {who} (-100 cm à +100 cm), {step_lbl} par pas ; Maj / LT pour 1/5 de pas. S'ajoute à l'alignement automatique.
+Manual left/right offset for {who} (-100 cm to +100 cm), {step_lbl} per step; hold Shift / LT for 1/5 steps. Stacks additively with Auto-align.	Décalage gauche/droite manuel de {who} (-100 cm à +100 cm), {step_lbl} par pas ; Maj / LT pour 1/5 de pas. S'ajoute à l'alignement automatique.
+Reset Manual Alignment to 0 cm	Remettre l'alignement manuel à 0 cm
+Clears all manual X/Y/Z alignment offsets for {who}.	Efface tous les décalages manuels X/Y/Z de {who}.
+Manual step size	Pas manuel
+How far one press moves the character, in this menu and with the align_* hotkeys: 1 mm, 5 mm (default), 1 cm or 2 cm. Select to cycle; also bindable as align_step.	Déplacement du personnage à chaque appui, dans ce menu et avec les touches align_* : 1 mm, 5 mm (par défaut), 1 cm ou 2 cm. Choisissez pour changer ; touche align_step attribuable.
+Scene alignment: {who}	Alignement de scène : {who}
+Auto-align scaled peds in intimacy: ON	Alignement automatique des personnages : ACTIVÉ
+Auto-align scaled peds in intimacy: OFF	Alignement automatique des personnages : DÉSACTIVÉ
+Auto-align contact mode: {}	Type de contact pour l'alignement : {}
+Auto-reset alignment on scene end: ON	Annuler l'alignement en fin de scène : ACTIVÉ
+Auto-reset alignment on scene end: OFF	Annuler l'alignement en fin de scène : DÉSACTIVÉ
+Auto-align targeting HUD: ON	Affichage de l'alignement : ACTIVÉ
+Auto-align targeting HUD: OFF	Affichage de l'alignement : DÉSACTIVÉ
+Face Sculptor  ›  {who}	Sculpture du visage  ›  {who}
+Body Sliders  ›  {who}	Curseurs du corps  ›  {who}
+Body Scale  ›  {who}	Taille du corps  ›  {who}
+Head Size  ›  {who}	Taille de la tête  ›  {who}
+5-Zone Jiggle  ›  {who}	Rebonds, 5 zones  ›  {who}
+Intimacy & Scene Alignment  ›  {who}	Alignement des scènes intimes  ›  {who}
+Left/Right, D-Pad or Left Stick: ±1 (hold to scroll) | LT Fine / RT Fast | LB/RB Zoom | X Reset | B Back	Gauche/droite, croix ou stick gauche : ±1 (maintenir : défiler) | LT fin / RT rapide | LB/RB zoom | X réinitialiser | B retour
+[Worn]	[Porté]
+{worn_tag}{} ({} styles)	{worn_tag}{} (styles : {})
+Remove	Retirer
+Strip All Clothing (Naked)	Retirer tous les vêtements (nu)
+Worn Pieces (Remove)	Éléments portés (retirer)
+Remove All Body & Genital Hair	Retirer toute la pilosité corporelle et intime
+Body & Genital Hair	Pilosité corporelle et intime
+Reset Scale in Intimacy: ON (click to Keep)	Taille normale en scène intime : ACTIVÉ (choisir pour garder la vôtre)
+Reset Scale in Intimacy: OFF (Keeping Scale)	Taille normale en scène intime : DÉSACTIVÉ (taille gardée)
+Height Scale	Taille
+Face Sculptor	Sculpteur de visage
+Breast Jiggle Physics	Rebonds des seins
+Facial hair	Pilosité du visage
+Beard	Barbe
+Head Hair & Colors	Cheveux et couleurs
+Eyebrows	Sourcils
+Face	Visage
+Eyebrows, Lashes & Eyes	Sourcils, cils et yeux
+Makeup & Nails	Maquillage et ongles
+Scars	Cicatrices
+Tattoos, Piercings & Marks	Tatouages, piercings et marques
+Tops, Jackets & Bras	Hauts, vestes et soutiens-gorge
+Bottoms, Dresses & Shoes	Bas, robes et chaussures
+Saved Presets	Préréglages enregistrés
+NPC Outfits	Tenues de PNJ
+CBBE: Clear Old Body Shape Morphs	CBBE : effacer les anciennes formes du corps
+Body Hair: Shave	Pilosité : raser
+Remove All	Tout retirer
+Variant	Variante
+Clothing: Cycle Next Worn Variant	Vêtements : variante suivante
+Restore Original Outfit	Rendre la tenue d'origine
+Worn Variants & Tools	Variantes portées et outils
+Wardrobe: {} ({style_nm})	Garde-robe : {} ({style_nm})
+No worn clothing piece has alternate variants	Aucun vêtement porté n'a d'autre variante
+Wardrobe body/genital hair synced	Pilosité de la garde-robe synchronisée
+Preserved Wardrobe Appearance Menu edits	Modifications d'Appearance Menu gardées après la garde-robe
+Preserved body/genital hair after Wardrobe	Pilosité gardée après la garde-robe
+Wardrobe: removed {clean_lbl}	Garde-robe : {clean_lbl} retiré
+Wardrobe: {clean_lbl}{style_suffix}	Garde-robe : {clean_lbl}{style_suffix}
+[Worn] {clean_lbl}	[Porté] {clean_lbl}
+Wardrobe preview restored	Aperçu de la garde-robe annulé
+Wardrobe: restored {who_name}'s height to Vanilla (1.00x)	Garde-robe : taille d'origine rendue à {who_name} (1.00x)
+Wardrobe: {who_name} height set to {mult:.2}x	Garde-robe : taille de {who_name} : {mult}x
+Wardrobe: restored {who_name}'s head size to Vanilla (100%)	Garde-robe : taille de tête d'origine rendue à {who_name} (100%)
+Wardrobe: {who_name} head size set to {}%	Garde-robe : taille de la tête de {who_name} : {}%
+Wardrobe: restored {who_name}'s breast jiggle to Vanilla (100%)	Garde-robe : rebond des seins d'origine rendu à {who_name} (100%)
+Wardrobe: {who_name} breast jiggle set to {}%	Garde-robe : rebond des seins de {who_name} : {}%
+Wardrobe: {who_name} face set to {}	Garde-robe : visage de {who_name} : {}
+Wardrobe: Reset scale during intimacy ON	Garde-robe : taille normale en scène intime ACTIVÉE
+Wardrobe: Reset scale during intimacy OFF (keeps custom scale)	Garde-robe : taille normale en scène intime DÉSACTIVÉE (votre taille est gardée)
+Remove:	Retirer :
+Wardrobe: removed {clean}	Garde-robe : {clean} retiré
+Removed	Retiré
+Wardrobe: stripped all clothing	Garde-robe : tous les vêtements retirés
+Wardrobe preview: {}	Aperçu de la garde-robe : {}
+Wardrobe: {label}	Garde-robe : {label}
+All IDs	Tous les ID
+Took off: {label}	Retiré : {label}
+{} packs	packs : {}
+Close	Fermer
+From the launcher	Du lanceur
+Outfit	Tenue
+Preset & persist mode: Full (clothes + body + morphs + hair)	Préréglages et conservation : complet (vêtements + corps + formes + cheveux)
+Preset & persist mode: Clothing Only (keeping hair/skin/body/tattoos)	Préréglages et conservation : vêtements seuls (cheveux, peau, corps et tatouages gardés)
+Preset & persist mode: Body Only (persisting body/morphs/body hair; clothes free for wardrobe)	Préréglages et conservation : corps seul (corps, formes et pilosité conservés ; vêtements laissés à la garde-robe)
+Preset & persist mode: Off (nothing is put back automatically; Wear loads the whole preset)	Préréglages et conservation : désactivé (rien n'est remis automatiquement ; Porter charge tout le préréglage)
+This preset is gone (moved or deleted outside the menu)	Ce préréglage n'existe plus (déplacé ou supprimé hors du menu)
+Jason + Lucia	Jason + Lucia
+key {}	touche {}
+persist: {pin}	conservé : {pin}
+Opens this preset: wear, persist across switches/loads, hotkey, rename, move or delete it.	Ouvre ce préréglage : porter, conserver, raccourci, renommer, déplacer ou supprimer.
+Asks for a name, then saves everything: the character, all clothes, and the whole body.	Demande un nom, puis enregistre tout : le personnage, tous les vêtements et tout le corps.
+Save current look here...	Enregistrer l'apparence actuelle ici...
+New folder...	Nouveau dossier...
+Asks for a name, then makes a folder here.	Demande un nom, puis crée un dossier ici.
+Cycles Full / Clothing Only / Body Only / Off. Full: loads & persists everything. Clothing Only: clothes/accessories only (keeps hair/skin/body/tattoos). Body Only: persists body parts, morphs & body/genital hair while leaving clothes free for the regular wardrobe. Off: nothing is put back automatically (pinned presets, Body Only profile, body hair, anchor, fallback outfit); Wear still loads the whole preset.	Alterne Complet / Vêtements seuls / Corps seul / Désactivé. Complet : charge et conserve tout. Vêtements seuls : vêtements et accessoires (garde cheveux, peau, corps, tatouages). Corps seul : conserve les parties, les formes et la pilosité, et laisse les vêtements à la garde-robe du jeu. Désactivé : rien n'est remis automatiquement (préréglages épinglés, profil Corps seul, pilosité, accessoire d'ancrage, tenue de secours) ; Porter charge toujours tout le préréglage.
+folder, {}	dossier, {}
+A folder of presets.	Un dossier de préréglages.
+Presets made in the launcher. They change only the clothes.	Préréglages créés dans le lanceur. Ils ne changent que les vêtements.
+Rename this folder...	Renommer ce dossier...
+Closes the menu and asks for a new name.	Ferme le menu et demande un nouveau nom.
+Delete this folder	Supprimer ce dossier
+Deletes the folder and every preset in it. Asks once more.	Supprime le dossier et tous ses préréglages. Demande confirmation.
+No presets here	Aucun préréglage ici
+Save a look first: open the menu and choose Presets.	Enregistrez d'abord une apparence : ouvrez le menu et choisissez Préréglages.
+Folders can't go deeper	Impossible de créer des dossiers plus profonds
+This preset can't be read	Ce préréglage est illisible
+Delete {} presets: press Enter again	Supprimer {} préréglages : appuyez encore sur Entrée
+Folder deleted: {}	Dossier supprimé : {}
+Preset name	Nom du préréglage
+No look recorded for this offline character yet	Aucune apparence connue pour ce personnage absent
+Preset saved: {}	Préréglage enregistré : {}
+Folder	Dossier
+Folder name	Nom du dossier
+Puts these clothes on. Made in the launcher; change or delete it there.	Met ces vêtements. Créé dans le lanceur ; modifiez-le ou supprimez-le là-bas.
+Loads everything: the character, all clothes and the whole body.	Charge tout : le personnage, tous les vêtements et tout le corps.
+Loads everything: the character, all clothes and the whole body. Preset & persist mode is Off, so nothing puts it back automatically later.	Charge tout : le personnage, tous les vêtements et tout le corps. La conservation est désactivée : rien ne sera remis automatiquement ensuite.
+Clothing Only mode: puts on clothes/accessories while keeping current hair, skin, face, body, morphs, and tattoos.	Mode Vêtements seuls : met vêtements et accessoires en gardant cheveux, peau, visage, corps, formes et tatouages.
+Body Only mode: applies body parts, morphs, and body/genital hair while keeping current wardrobe clothes untouched.	Mode Corps seul : applique parties du corps, formes et pilosité sans toucher aux vêtements portés.
+Wear Preset {}	Porter le préréglage {}
+Wear	Porter
+{} pieces, wearing now	éléments : {}, porté actuellement
+Hotkey	Raccourci
+Choose to go through the five preset hotkeys. The keys themselves are set in the launcher.	Choisissez pour faire défiler les cinq raccourcis de préréglages. Les touches se règlent dans le lanceur.
+Persist for character	Conserver pour un personnage
+Auto-reapplies this preset for Jason or Lucia across character switches, save loads, and forced outfit changes.	Remet automatiquement ce préréglage à Jason ou Lucia après un changement de personnage, un chargement ou une tenue imposée.
+Replace with the look now	Remplacer par l'apparence actuelle
+Keeps the name, but saves how this character looks now in it. The old look is lost.	Garde le nom, mais y enregistre l'apparence actuelle de ce personnage. L'ancienne est perdue.
+Rename...	Renommer...
+Move to a folder	Déplacer dans un dossier
+Puts this preset in another folder.	Place ce préréglage dans un autre dossier.
+Delete	Supprimer
+Asks once more. A deleted preset can't be brought back.	Demande confirmation. Un préréglage supprimé ne peut pas être récupéré.
+Preset persistence ({}): {pin} (native redirect active)	Conservation du préréglage ({}) : {pin} (remplacement natif actif)
+Preset persistence ({}): {pin}	Conservation du préréglage ({}) : {pin}
+No folder	Aucun dossier
+Moves the preset here.	Déplace le préréglage ici.
+No other folders	Pas d'autre dossier
+Make one first: New folder.	Créez-en un d'abord : Nouveau dossier.
+Move to	Déplacer vers
+Delete: press Enter again	Supprimer : appuyez encore sur Entrée
+Preset deleted: {}	Préréglage supprimé : {}
+The names are too long	Les noms sont trop longs
+Preset moved	Préréglage déplacé
+No preset has hotkey {}	Aucun préréglage n'a le raccourci {}
+Wearing preset (clothing only): {}	Préréglage porté (vêtements seuls) : {}
+Wearing preset (body only): {}	Préréglage porté (corps seul) : {}
+Staged preset for {who_name}: {} (applies on spawn/switch)	Préréglage en attente pour {who_name} : {} (appliqué à l'apparition ou au changement)
+Applied staged edits for {who_name}	Modifications en attente appliquées pour {who_name}
+Restored partner preset: {}	Préréglage du partenaire remis : {}
+Restored preset: {}	Préréglage remis : {}
+Restored {who_name}'s body profile	Profil du corps de {who_name} remis
+Restored body profile (Body Only)	Profil du corps remis (corps seul)
+Restored partner body/genital hair	Pilosité du partenaire remise
+Restored body/genital hair	Pilosité corporelle et intime remise
+Kept partner anti-reset anchor accessory	Accessoire d'ancrage du partenaire gardé
+Kept anti-reset anchor accessory	Accessoire d'ancrage gardé
+The clothing list isn't ready yet. Try again in a moment.	La liste des vêtements n'est pas encore prête. Réessayez dans un instant.
+Removed {worn} earring/piercing piece(s)	Boucles d'oreilles et piercings retirés : {worn}
+Removed {from_saved} saved earring/piercing piece(s)	Boucles d'oreilles et piercings enregistrés retirés : {from_saved}
+No earrings or piercings to remove	Aucune boucle d'oreille ni aucun piercing à retirer
+Removed stale floating anchor accessory	Ancien accessoire d'ancrage flottant retiré
+Restored outfit after forced fallback	Tenue remise après un changement imposé
+Type a name first	Tapez d'abord un nom
+Windows keeps that name for itself	Windows se réserve ce nom
+The names are too long, or the folders too deep	Les noms sont trop longs ou les dossiers trop profonds
+That name is taken	Ce nom est déjà pris
+the names are too long	les noms sont trop longs
+0.50x (Half)	0.50x (moitié)
+0.75x (Short)	0.75x (petit)
+0.90x (Slightly short)	0.90x (un peu petit)
+1.10x (Tall)	1.10x (grand)
+1.25x (Very tall)	1.25x (très grand)
+1.50x (Giant)	1.50x (géant)
+2.00x (2x Max)	2.00x (double, max.)
+1.00x (Vanilla)	1.00x (origine)
+1.25x (Tall)	1.25x (grand)
+25% (Pinhead)	25% (tête d'épingle)
+50% (Tiny Head)	50% (tête minuscule)
+75% (Small)	75% (petite)
+125% (Large)	125% (grande)
+150% (Big Head)	150% (grosse tête)
+200% (Huge Head)	200% (énorme tête)
+250% (Giant Head)	250% (tête géante)
+300% (Donkey Kong Mode)	300% (mode Donkey Kong)
+50% (Tiny)	50% (minuscule)
+100% (Vanilla)	100% (origine)
+200% (Huge)	200% (énorme)
+250% (Giant)	250% (géante)
+Breasts	Seins
+Glutes	Fessiers
+Thighs	Cuisses
+Stomach	Estomac
+Genitals (Male)	Parties génitales (homme)
+Restore Jiggle to Vanilla (100%)	Remettre le rebond d'origine (100%)
+25% (Very Firm)	25% (très ferme)
+50% (Firm)	50% (ferme)
+75% (Subtle)	75% (léger)
+125% (Soft)	125% (souple)
+150% (Bouncy)	150% (rebondissant)
+175% (Very Bouncy)	175% (très rebondissant)
+200% (High)	200% (fort)
+250% (Maximum)	250% (maximum)
+0% (Off)	0% (arrêt)
+Pelvis <-> Pelvis	Bassin - bassin
+Oral (Mouth <-> Pelvis)	Bouche - bassin
+Hand <-> Pelvis	Main - bassin
+Auto	Auto
+Pelvis ONLY	Bassin SEULEMENT
+Oral ONLY	Bouche SEULEMENT
+Hand ONLY	Main SEULEMENT
+Idle (no close contact)	Inactif (pas de contact proche)
+Oral (Head -> Partner Pelvis)	Bouche (tête - bassin du partenaire)
+Oral (Partner Head -> Pelvis)	Bouche (tête du partenaire - bassin)
+Hand -> Partner Pelvis	Main - bassin du partenaire
+Partner Hand -> Pelvis	Main du partenaire - bassin
+{} cm	{} cm
+{mm} mm	{mm} mm
+0 cm (Default)	0 cm (par défaut)
+X{:+.0} Y{:+.0} Z{:+.0} cm	X{} Y{} Z{} cm
+Breasts & Chest	Seins et poitrine
+Butt & Hips	Fesses et hanches
+Waist, Belly & Abs	Taille, ventre et abdos
+Legs & Arms	Jambes et bras
+Torso & Proportions	Torse et proportions
+Continuous bust size, height, spacing, cleavage, roundness, and chest fullness/muscle.	Taille, hauteur, écartement, décolleté et rondeur des seins ; volume et muscles de la poitrine.
+Continuous butt projection, fullness, glute lift, hip width, height, and curves.	Projection, volume et galbe des fesses ; largeur, hauteur et courbes des hanches.
+Continuous waist snatch, belly flatness/fullness, abs sculpt, and obliques.	Finesse de la taille, ventre plat ou plein, dessin des abdos et des obliques.
+Continuous thigh, calf, upper arm, biceps, triceps, and forearm fullness/muscle.	Volume et muscles des cuisses, mollets, bras, biceps, triceps et avant-bras.
+Continuous shoulders, back/lats, neck thickness/traps, and head scale.	Épaules, dos, épaisseur du cou, trapèzes et taille de la tête.
+Breast Size	Taille des seins
+Wide)	Large)
+Cleavage	Décolleté
+Push-Up	Push-up
+Breast Roundness	Rondeur des seins
+Chest Height	Hauteur de la poitrine
+Chest Fullness	Plénitude de la poitrine
+Volume	Volume
+Chest	Poitrine
+Pecs Muscle	Muscles pectoraux
+Butt Shape	Forme des fesses
+Projection	Projection
+Butt Size	Taille des fesses
+Fullness	Plénitude
+Glute Muscle	Muscles fessiers
+Lift	Galbe
+Hip Width	Largeur des hanches
+Hip Height	Hauteur des hanches
+Hip Curves	Courbes des hanches
+Hip Muscle	Muscles des hanches
+Waist Width (Neg=Snatched)	Largeur de la taille (moins : plus fine)
+Belly (Neg=Flat, Pos=Full)	Ventre (moins : plat, plus : rond)
+Abs	Abdos
+Core Sculpt	Dessin du tronc
+Obliques	Obliques
+Side Abs	Abdos latéraux
+Thigh Thickness	Épaisseur des cuisses
+Curves	Courbes
+Thigh	Cuisse
+Quad Muscle	Quadriceps
+Calf Volume	Volume des mollets
+Calf Muscle	Muscles des mollets
+Upper Arm Fullness	Volume du haut des bras
+Upper Arm Muscle	Muscles du haut des bras
+Biceps Peak	Pic du biceps
+Triceps Definition	Dessin des triceps
+Forearm Fullness	Volume des avant-bras
+Forearm Muscle	Muscles des avant-bras
+Shoulder Width	Largeur des épaules
+Mass	Masse
+Shoulder	Épaule
+Deltoid Muscle	Deltoïdes
+Back Fullness	Volume du dos
+Lats Muscle	Grands dorsaux
+Neck Thickness	Épaisseur du cou
+Neck	Cou
+Traps Muscle	Trapèzes
+Head Scale	Échelle de la tête
+CBBE Curvy Hourglass	CBBE sablier
+Classic CBBE silhouette: fuller bust, snatched waist, wide hips & lifted glutes inside GTA VI's clean rig envelope.	Silhouette CBBE classique : poitrine généreuse, taille fine, hanches larges et fesses galbées.
+Fit Athletic Six-Pack	Athlétique, abdos dessinés
+Toned athletic physique with defined abs, lifted glutes, lean waist, and sculpted arms/legs.	Corps tonique : abdos dessinés, fesses galbées, taille fine, bras et jambes sculptés.
+Bombshell Voluptuous (Uncapped)	Bombe voluptueuse (étendu)
+Ultra-curvy bombshell proportions pushing GTA VI's extended rig range cleanly without pelvis-shelf distortion.	Proportions très généreuses, dans la plage étendue du jeu, sans déformer le bassin.
+Slim Petite	Mince et menue
+Slender, petite frame with light curves and a narrow waist.	Silhouette mince et menue, courbes légères et taille étroite.
+Thick & Soft Curves (Uncapped)	Rondeurs douces (étendu)
+Full-figured curvy preset using GTA VI's heavy body channels cleanly.	Préréglage tout en rondeurs, avec les formes « heavy » du jeu.
+Fit Fantasy Body v3 (CBBE 3BBB)	Fit Fantasy Body v3 (CBBE 3BBB)
+Calibrated from the CBBE 3BBB Fit Fantasy Body v3 curve envelope.	Calé sur les courbes de CBBE 3BBB Fit Fantasy Body v3.
+Athletic Muscular (Jason)	Athlétique musclé (Jason)
+Broad-shouldered athletic build with defined chest, abs, arms, and back.	Carrure large, poitrine, abdos, bras et dos dessinés.
+Auto (CBBE/vi_body detected)	Auto (CBBE/vi_body détecté)
+Auto (standalone)	Auto (autonome)
+On (always yield body/morphs)	Activé (laisse toujours le corps et les formes)
+Off (AM owns sliders)	Désactivé (curseurs gérés par AM)
+Head (Bone Shape)	Tête (os)
+Jaw & Chin (Mesh)	Mâchoire et menton (maillage)
+Cheeks (Mesh)	Joues (maillage)
+Nose (Mesh)	Nez (maillage)
+Lips (Mesh)	Lèvres (maillage)
+Eyes (Bones)	Yeux (os)
+Ears (Bones)	Oreilles (os)
+Teeth (Bones)	Dents (os)
+Head & Neck (Bones)	Tête et cou (os)
+Head width, height, and depth on bm_head (composes with Head Size Scale 25%-300%).	Largeur, hauteur et profondeur de la tête (os bm_head ; se combine avec la taille de la tête, 25%-300%).
+8 LOD0 head-mesh sliders for jaw & chin with tooth-protection masking.	8 curseurs du maillage pour la mâchoire et le menton ; les dents sont protégées.
+3 LOD0 head-mesh sliders for cheek fullness and zygomatic cheekbones.	3 curseurs du maillage pour les joues et les pommettes.
+4 LOD0 head-mesh sliders for nose width, length, tip height, and bridge.	4 curseurs du maillage pour la largeur, la longueur, la pointe et l'arête du nez.
+2 LOD0 head-mesh sliders for lip fullness (seam stays shut) and mouth width.	2 curseurs du maillage pour le volume des lèvres (elles restent fermées) et la largeur de la bouche.
+6 skinned bone sliders for eyeball size/position, iris size, and pupil size.	6 curseurs des os pour la taille et la position des yeux, l'iris et la pupille.
+6 skinned bone sliders for ear size/position, earlobes, and ear tips.	6 curseurs des os pour la taille et la position des oreilles, les lobes et les pointes.
+3 skinned bone sliders for upper & lower teeth position and size.	3 curseurs des os pour la position et la taille des dents.
+3 skinned bone sliders for back of head, throat, and neck sides.	3 curseurs des os pour l'arrière de la tête, la gorge et les côtés du cou.
+0% (Vanilla)	0% (origine)
+0.0 mm (Vanilla)	0.0 mm (origine)
+{mm:+.1} mm	{mm} mm
+{:+.0}% to {:+.0}%	de {}% à {}%
+{:+.1} mm to {:+.1} mm	de {} mm à {} mm
+Head Width	Largeur de la tête
+Widens or narrows the head bone (bm_head).	Élargit ou rétrécit la tête (os bm_head).
+Head Height	Hauteur de la tête
+Elongates or shortens the head bone (bm_head).	Allonge ou raccourcit la tête (os bm_head).
+Head Depth	Profondeur de la tête
+Adjusts front-to-back head depth (bm_head).	Règle la profondeur de la tête, d'avant en arrière (bm_head).
+Jaw Size	Taille de la mâchoire
+Overall jaw volume on the LOD0 head mesh (teeth protected).	Volume général de la mâchoire (dents protégées).
+Jaw Width	Largeur de la mâchoire
+Widens or tapers the jawline on the LOD0 head mesh.	Élargit ou affine la ligne de la mâchoire.
+Jaw Forward	Mâchoire en avant
+Moves the jaw forward or back on the LOD0 head mesh.	Avance ou recule la mâchoire.
+Jaw Length	Longueur de la mâchoire
+Lengthens or raises the lower jaw contour.	Allonge ou remonte le contour de la mâchoire inférieure.
+Chin Size	Taille du menton
+Scales the chin volume around the pogonion.	Règle le volume du menton.
+Chin Width	Largeur du menton
+Broadens or sharpens chin width.	Élargit ou affine le menton.
+Chin Forward	Menton en avant
+Projects or recesses the chin tip forward.	Avance ou recule la pointe du menton.
+Chin Height	Hauteur du menton
+Raises or lowers the chin height.	Relève ou abaisse le menton.
+Cheek Fullness	Volume des joues
+Full or hollow mid-cheeks on the LOD0 head mesh.	Joues pleines ou creuses.
+Cheekbones Out	Écart des pommettes
+Pushes zygomatic cheekbones wider or narrower.	Écarte ou resserre les pommettes.
+Cheekbone Height	Hauteur des pommettes
+Raises or lowers cheekbone prominence.	Relève ou abaisse les pommettes.
+Nose Width	Largeur du nez
+Narrows or widens nose alae on the LOD0 head mesh.	Rétrécit ou élargit les ailes du nez.
+Nose Length (Shorter)	Longueur du nez (plus court)
+Shortens nose tip projection (0 to -6 mm).	Raccourcit la pointe du nez (0 à -6 mm).
+Nose Tip Height	Hauteur de la pointe du nez
+Turns the nose tip slightly upward or downward.	Tourne légèrement la pointe du nez vers le haut ou le bas.
+Nose Bridge	Arête du nez
+Raises or recesses the upper nose bridge.	Relève ou creuse le haut de l'arête du nez.
+Lip Fullness	Volume des lèvres
+Plumps or thins lips while keeping the lip seam shut.	Gonfle ou affine les lèvres ; elles restent fermées.
+Mouth Width	Largeur de la bouche
+Widens or narrows the mouth corners.	Écarte ou resserre les coins de la bouche.
+Eye Size	Taille des yeux
+Scales left & right eyeball bones uniformly.	Agrandit ou réduit les deux yeux également.
+Eyes Apart	Écart des yeux
+Moves left & right eyes wider apart or closer together.	Écarte ou rapproche les yeux.
+Eye Height	Hauteur des yeux
+Raises or lowers both eyes.	Relève ou abaisse les deux yeux.
+Eye Depth	Profondeur des yeux
+Moves eyes forward or deeper set.	Avance ou enfonce les yeux.
+Iris Size	Taille de l'iris
+Scales left & right iris bones.	Agrandit ou réduit les deux iris.
+Pupil Size	Taille de la pupille
+Dilates or constricts left & right pupil bones.	Dilate ou contracte les deux pupilles.
+Ear Size	Taille des oreilles
+Scales both ears uniformly.	Agrandit ou réduit les deux oreilles également.
+Ears Out	Oreilles décollées
+Flairs ears outward or tucks closer to the head.	Écarte les oreilles ou les rapproche de la tête.
+Ear Height	Hauteur des oreilles
+Raises or lowers both ears.	Relève ou abaisse les deux oreilles.
+Earlobe Size	Taille des lobes
+Scales both earlobes.	Agrandit ou réduit les deux lobes.
+Ear Tips Height	Hauteur des pointes d'oreilles
+Raises or lowers the upper ear tips.	Relève ou abaisse le haut des oreilles.
+Ear Tips Out	Écart des pointes d'oreilles
+Flares or tucks the upper ear tips.	Écarte ou rapproche le haut des oreilles.
+Raises or lowers upper & lower teeth roots.	Relève ou abaisse les dents du haut et du bas.
+Teeth Forward	Dents en avant
+Shifts teeth forward or recessed back.	Avance ou recule les dents.
+Teeth Size	Taille des dents
+Scales upper & lower teeth roots.	Agrandit ou réduit les dents du haut et du bas.
+Back of Head	Arrière de la tête
+Adjusts occipital cranium fullness (bm_occipitalis).	Règle le volume de l'arrière du crâne (bm_occipitalis).
+Throat (Adam's Apple)	Gorge (pomme d'Adam)
+Adjusts throat projection (bm_throat2).	Règle le relief de la gorge (bm_throat2).
+Neck Sides	Côtés du cou
+Widens or narrows neck sides (bm_l/r_mastoid2).	Élargit ou rétrécit les côtés du cou (bm_l/r_mastoid2).
+Restore Face to Vanilla	Remettre le visage d'origine
+Resets all 38 face sliders (17 LOD0 mesh + 21 face bones) back to Vanilla.	Remet les 38 curseurs du visage (17 du maillage + 21 des os) à l'origine.
+Sculpted	Sculpté
+Sharp Jaw	Mâchoire marquée
+Chiseled cheekbones, defined jawline, sharper chin, and subtle nose refinement.	Pommettes et mâchoire dessinées, menton plus fin, nez légèrement affiné.
+Soft	Doux
+Doll Face	Visage de poupée
+Slightly larger eyes, fuller cheeks & lips, softer narrow jaw, petite nose.	Yeux un peu plus grands, joues et lèvres pleines, mâchoire douce et étroite, petit nez.
+Runway Model	Mannequin de défilé
+High prominent cheekbones, refined narrow nose, fuller lips, sleek jawline.	Pommettes hautes, nez fin, lèvres pleines, mâchoire élancée.
+Caricature	Caricature
+Stylized	Stylisé
+Exaggerated playful proportions for screenshots and stylized looks.	Proportions exagérées et amusantes, pour les captures d'écran et les looks stylisés.
+T-shirts, shirts, hoodies and other things worn on the upper body.	T-shirts, chemises, sweats à capuche et autres vêtements du haut du corps.
+Jackets, coats, vests and capes, worn over a top.	Vestes, manteaux, gilets et capes, portés par-dessus un haut.
+Pants, shorts, skirts, leggings and tights.	Pantalons, shorts, jupes, leggings et collants.
+Pieces that cover the whole body: dresses, swimsuits, costumes. They replace tops and bottoms.	Vêtements qui couvrent tout le corps : robes, maillots de bain, costumes. Ils remplacent haut et bas.
+Bras, underwear, lingerie and socks.	Soutiens-gorge, sous-vêtements, lingerie et chaussettes.
+Shoes and boots.	Chaussures et bottes.
+Body armor for the torso, arms and legs.	Protections du torse, des bras et des jambes.
+Hats, helmets, bandanas, headphones and wigs.	Chapeaux, casques, bandanas, écouteurs et perruques.
+Sunglasses, glasses and goggles.	Lunettes de soleil, de vue et de protection.
+Masks and face wraps.	Masques et foulards de visage.
+Gloves.	Gants.
+Necklaces, rings, watches, bracelets, piercings and body chains.	Colliers, bagues, montres, bracelets, piercings et chaînes de corps.
+Neck ties in every color the game has. Each tie has its own styles; choose one, then its color. They come from NPCs: the mod loads the NPC's clothes the first time you try one on.	Cravates dans toutes les couleurs du jeu. Chacune a ses propres styles : choisissez-en une, puis sa couleur. Elles viennent de PNJ : le mod charge leurs vêtements au premier essai.
+Ties made for a man's body (Jason).	Cravates faites pour un corps d'homme (Jason).
+Ties made for a woman's body (Lucia).	Cravates faites pour un corps de femme (Lucia).
+Ties the game doesn't mark for a man or a woman.	Cravates que le jeu n'attribue ni aux hommes ni aux femmes.
+Backpacks, straps, loot bags and parachutes.	Sacs à dos, sangles, sacs de butin et parachutes.
+Belt buckles and things hung on a belt.	Boucles de ceinture et objets accrochés à la ceinture.
+Holsters, gun straps, slings, cameras and lights.	Étuis, sangles d'arme, bandoulières, caméras et lampes.
+Small things: badges, pins, patches, tags, neckwear (ties have their own section), towels, aprons.	Petits objets : badges, épingles, écussons, étiquettes, tours de cou (les cravates ont leur section), serviettes, tabliers.
+Parts the game uses behind the scenes: ready-made settings, wounds, mannequins, layers of dirt. Many show nothing on their own.	Éléments internes du jeu : réglages tout faits, blessures, mannequins, couches de saleté. Beaucoup n'affichent rien seuls.
+Pieces of a kind the mod has no section for.	Éléments d'un type pour lequel le mod n'a pas de section.
+Kinds you gave your own name.	Types auxquels vous avez donné un nom.
+Kinds the mod knows nothing about. Try one on and give it a name.	Types inconnus du mod. Essayez-en un et donnez-lui un nom.
+The body itself: head, eyes, teeth, upper and lower body, nails, nipples, genitals.	Le corps lui-même : tête, yeux, dents, haut et bas du corps, ongles, mamelons, parties génitales.
+All 539 game body morph presets across 13 regions and 40 categories (breast & chest, butt, hips, belly, obliques, back, shoulders, neck, arms, thighs, calves, overall). One preset per category: choosing another replaces it, and presets save them.	Les 539 formes du corps du jeu, en 13 zones et 40 catégories (poitrine, fesses, hanches, ventre, obliques, dos, épaules, cou, bras, cuisses, mollets, ensemble). Une seule par catégorie : en choisir une autre la remplace, et les préréglages les enregistrent.
+Hair on the head, face and body. The style and the color of the same hair are side by side.	Cheveux et poils de la tête, du visage et du corps. Le style et la couleur d'une même coiffure sont côte à côte.
+Makeup for the face, eyes, lips and body.	Maquillage du visage, des yeux, des lèvres et du corps.
+Skin tone, tan, freckles, dirt, water and other layers on the skin.	Teint, bronzage, taches de rousseur, saleté, eau et autres couches sur la peau.
+Blood, bruises, scars, cuts, body paint and wounds drawn on the skin.	Sang, bleus, cicatrices, coupures, peinture corporelle et blessures dessinées sur la peau.
+Tattoos by place: where on the body, then which side.	Tatouages par emplacement : d'abord la partie du corps, puis le côté.
+Piercings that are part of the body.	Piercings qui font partie du corps.
+Nipples	Mamelons
+Both shapes and the skin color of nipples. Only for grown-up characters.	Formes et couleur des mamelons. Seulement pour les personnages adultes.
+Genitals	Parties génitales
+Shapes, hair and hair color. Only for grown-up characters, and only if the lower body has room for them.	Formes, pilosité et couleur. Seulement pour les personnages adultes, et si le bas du corps le permet.
+Shape, grills, plaque and ready-made settings of the teeth.	Forme, grillz, tartre et réglages tout faits des dents.
+Eyeballs give the color. Eye caps are the lids around them.	Les globes oculaires donnent la couleur. Les contours sont les paupières.
+Head	Tête
+Whole heads: another head is another face.	Têtes entières : une autre tête est un autre visage.
+Upper body	Haut du corps
+The skin and shape of the torso and arms under the clothes.	La peau et la forme du torse et des bras sous les vêtements.
+Lower body	Bas du corps
+The skin and shape of the hips and legs under the clothes.	La peau et la forme des hanches et des jambes sous les vêtements.
+Fingernails and toenails.	Ongles des mains et des pieds.
+Breast & chest	Poitrine et seins
+Breast & chest morph presets: cosmetic volume, volume, weight, muscle, lift, spacing and height.	Formes de la poitrine : volume esthétique, volume, poids, muscles, galbe, écartement et hauteur.
+Butt morph presets: volume, additive volume, weight and muscle.	Formes des fesses : volume, volume ajouté, poids et muscles.
+Obliques (side waist) weight and muscle morph presets.	Formes des obliques (côtés de la taille) : poids et muscles.
+Thigh weight, muscle and upper thigh width morph presets.	Formes des cuisses : poids, muscles et largeur du haut.
+Overall	Ensemble
+Whole-body morph presets: full body, weight, muscle and override.	Formes du corps entier : tout le corps, poids, muscles et remplacement.
+Hairstyles, hair color, color of the skin under short hair, and hair accessories.	Coiffures, couleur des cheveux, couleur du cuir chevelu sous les cheveux courts et accessoires.
+Eyebrow hair, its color, and eyebrow makeup.	Poils des sourcils, leur couleur et leur maquillage.
+Eyelashes, their color, and lash makeup.	Cils, leur couleur et leur maquillage.
+Skin tone	Teint
+The color of all skin. Pick the one that matches the head.	La couleur de toute la peau. Choisissez celle qui va avec la tête.
+Tan	Bronzage
+Suntan, sunburn, spray tan and peeling skin.	Bronzage, coup de soleil, autobronzant et peau qui pèle.
+Wet	Mouillé
+Water, oil and lotion: makes the skin shiny.	Eau, huile et lotion : la peau brille.
+Dirt	Saleté
+Dirt and mud on the skin.	Saleté et boue sur la peau.
+Pigment	Pigmentation
+Freckles, moles, liver spots, mottling and vitiligo.	Taches de rousseur, grains de beauté, taches de vieillesse, marbrures et vitiligo.
+Other marks	Autres marques
+Skin layers without a name. A set is the same mark for the head, body and legs.	Couches de peau sans nom. Un ensemble est la même marque pour la tête, le corps et les jambes.
+Dead body	Cadavre
+Marks the game puts on dead people.	Marques que le jeu met sur les morts.
+Ready-made settings for other parts. Most show nothing on their own.	Réglages tout faits pour d'autres parties. La plupart n'affichent rien seuls.
+Open wounds on parts of the body.	Plaies ouvertes sur des parties du corps.
+Dirt and paint	Saleté et peinture
+Layers of dirt and paint on clothes.	Couches de saleté et de peinture sur les vêtements.
+Any place	N'importe où
+Tattoos whose place the mod couldn't find out.	Tatouages dont le mod n'a pas trouvé l'emplacement.
+Main characters	Personnages principaux
+The main characters as NPC models.	Les personnages principaux en version PNJ.
+Story characters	Personnages de l'histoire
+Everyone with a name in the story.	Tous ceux qui ont un nom dans l'histoire.
+Men you meet in the streets, by who they are and how rich they look.	Hommes croisés dans la rue, selon qui ils sont et leur niveau de richesse.
+Women you meet in the streets, by who they are and how rich they look.	Femmes croisées dans la rue, selon qui elles sont et leur niveau de richesse.
+Workers: men	Travailleurs : hommes
+Men at work: police, drivers, shop and bar staff, guards.	Hommes au travail : police, chauffeurs, vendeurs, barmans, vigiles.
+Workers: women	Travailleurs : femmes
+Women at work: police, drivers, shop and bar staff, guards.	Femmes au travail : police, chauffeuses, vendeuses, barmaids, vigiles.
+Gangs: men	Gangs : hommes
+Gang members.	Membres de gangs.
+Gangs: women	Gangs : femmes
+Mission: men	Missions : hommes
+Men made for one mission. The name is the game's short name of the mission.	Hommes créés pour une seule mission. Le nom est le nom court de la mission dans le jeu.
+Mission: women	Missions : femmes
+Women made for one mission. The name is the game's short name of the mission.	Femmes créées pour une seule mission. Le nom est le nom court de la mission dans le jeu.
+People from discoveries, puzzles and secrets, by the game's short names.	Personnes des découvertes, énigmes et secrets, selon les noms courts du jeu.
+Unnamed: men	Sans nom : hommes
+Men whose names the game doesn't keep. Numbered; those with most outfits come first.	Hommes dont le jeu ne garde pas le nom. Numérotés ; ceux qui ont le plus de tenues d'abord.
+Unnamed: women	Sans nom : femmes
+Women whose names the game doesn't keep. Numbered; those with most outfits come first.	Femmes dont le jeu ne garde pas le nom. Numérotées ; celles qui ont le plus de tenues d'abord.
+Unnamed: workers, men	Sans nom : travailleurs, hommes
+Men at work whose names the game doesn't keep.	Hommes au travail dont le jeu ne garde pas le nom.
+Unnamed: workers, women	Sans nom : travailleurs, femmes
+Women at work whose names the game doesn't keep.	Femmes au travail dont le jeu ne garde pas le nom.
+Unnamed: story men	Sans nom : hommes de l'histoire
+Men from story scenes whose names the game doesn't keep.	Hommes des scènes de l'histoire dont le jeu ne garde pas le nom.
+Unnamed: story women	Sans nom : femmes de l'histoire
+Women from story scenes whose names the game doesn't keep.	Femmes des scènes de l'histoire dont le jeu ne garde pas le nom.
+Models that fit no other section.	Modèles qui n'entrent dans aucune autre section.
+Mammals	Mammifères
+Dogs, cats, deer, bears, big cats, dolphins and more.	Chiens, chats, cerfs, ours, félins, dauphins et autres.
+Birds	Oiseaux
+All birds. They may not be able to fly while you play them.	Tous les oiseaux. Ils ne pourront peut-être pas voler quand vous les jouez.
+Fish and sea	Poissons et mer
+Fish and sea animals. They may need water to move.	Poissons et animaux marins. Il leur faut parfois de l'eau pour bouger.
+Reptiles	Reptiles
+Alligators, snakes, turtles and lizards.	Alligators, serpents, tortues et lézards.
+Amphibians	Amphibiens
+Frogs and toads.	Grenouilles et crapauds.
+Crabs	Crabes
+Crabs.	Crabes.
+Insects	Insectes
+Insects.	Insectes.
+Wearing preset: {}. Choose to open it.	Préréglage porté : {}. Choisissez pour l'ouvrir.
+{} (changed)	{} (modifié)
+Last preset put on: {}. Something was changed since. Choose to open it.	Dernier préréglage mis : {}. Quelque chose a changé depuis. Choisissez pour l'ouvrir.
+Not wearing a saved preset. Last one put on this character: {}. Choose to open it.	Aucun préréglage porté. Dernier mis à ce personnage : {}. Choisissez pour l'ouvrir.
+Not wearing a saved preset. Wear one and its folder path shows here.	Aucun préréglage porté. Portez-en un et son dossier s'affichera ici.
+the model's file can't be read (at most 16 MB)	le fichier du modèle est illisible (16 Mo au plus)
+This works only on grown-up people	Fonctionne seulement sur des adultes
+They are in a vehicle	Cette personne est dans un véhicule
+This person	Cette personne
+This person was not replaced	Cette personne n'a pas été remplacée
+This person is gone	Cette personne n'est plus là
+Can't make this character: {e}	Impossible de créer ce personnage : {e}
+The new character is gone	Le nouveau personnage n'est plus là
+The clothes didn't load in time	Les vêtements ne se sont pas chargés à temps
+Full	Complet
+Clothing Only	Vêtements seuls
+Body Only	Corps seul
+Off	Désactivé
+The scan stops after this group	L'analyse s'arrête après ce groupe
+the game closed during this group	le jeu s'est fermé pendant ce groupe
+The scan is done. Delete scan_state.txt to start over	Analyse terminée. Supprimez scan_state.txt pour recommencer
+The clothing list can't be read yet	La liste des vêtements est encore illisible
+Scan from model {at} of {}. Ctrl+F8 stops it	Analyse à partir du modèle {at} sur {}. Ctrl+F8 pour l'arrêter
+Scan paused: you are another character now	Analyse en pause : vous êtes un autre personnage
+You are back	Vous êtes de retour
+Scan: {} of {} models, {} pieces seen	Analyse : {} modèles sur {}, éléments vus : {}
+This version is not supported	Cette version n'est pas prise en charge
+The game's sets changed. Delete the rescan_ files to start over	Les ensembles du jeu ont changé. Supprimez les fichiers rescan_ pour recommencer
+All sets are collected	Tous les ensembles sont récupérés
+At most {:.0} min left	Au plus {} min restantes
+Waiting for a quiet moment	En attente d'un moment calme
+This takes up to 90 s	Cela peut prendre 90 s
+Then the bar starts	Ensuite la barre démarre
+{}%  {} of {} sets	{}%  {} ensembles sur {}
+{} new pieces	nouveaux éléments : {}
+Collecting paused: you are another character now	Collecte en pause : vous êtes un autre personnage
+Start?	Commencer ?
+Single	Unique
+Hoodie presets	Préréglages de sweats à capuche
+Left inner	Intérieur gauche
+Sleeve	Manche
+Stubble	Barbe de trois jours
+Cheekbone	Pommette
+Wrist	Poignet
+Right inner	Intérieur droit
+Forearms	Avant-bras
+Weight	Poids
+Right forearm	Avant-bras droit
+Ear	Oreille
+Right lower	Bas droit
+Unsorted	Non trié
+Liver spots	Taches de vieillesse
+Whole	Entier
+Water	Eau
+Sunburn	Coup de soleil
+Muscle	Muscles
+Oil	Huile
+Lip	Lèvre
+Collar	Col
+Peeling skin	Peau qui pèle
+Lotion	Lotion
+Style	Style
+Armpit hair	Poils des aisselles
+Mottling	Marbrures
+Right back	Arrière droit
+Hip	Hanche
+Left foot	Pied gauche
+Right and left back	Arrière droit et gauche
+General	Général
+Hips	Hanches
+Muscle width	Largeur des muscles
+Mustache	Moustache
+Upper arms	Haut des bras
+Tricep volume	Volume du triceps
+Body hair	Poils du corps
+Spray tan	Autobronzant
+Upper width	Largeur du haut
+Doll skin	Peau de poupée
+Override	Remplacement
+Cosmetic volume	Volume esthétique
+Left front	Avant gauche
+Cameras	Caméras
+Ankle	Cheville
+Left outer	Extérieur gauche
+Right and left	Droite et gauche
+Shape	Forme
+Middle	Milieu
+Buckles	Boucles
+Paired parts	Parties par paires
+Body paint	Peinture corporelle
+Ribs	Côtes
+Body chains	Chaînes de corps
+Whole body	Tout le corps
+Capillaries	Capillaires
+Straps	Sangles
+Left lower	Bas gauche
+Old hair	Anciens cheveux
+Cheek	Joue
+Left back	Arrière gauche
+Jaw	Mâchoire
+Bicep volume	Volume du biceps
+Calves	Mollets
+Ears	Oreilles
+Upper left ear	Haut de l'oreille gauche
+Badges	Badges
+Knee	Genou
+Bruise	Bleu
+Forehead	Front
+Vitiligo	Vitiligo
+Eyeliner	Eye-liner
+Shoulders	Épaules
+Combined	Combiné
+Cocaine	Cocaïne
+Blood	Sang
+Cuts	Coupures
+Vests	Gilets sans manches
+Right outer	Extérieur droit
+Elbow	Coude
+Wigs	Perruques
+Parachutes	Parachutes
+Cracked skin	Peau craquelée
+Suntan	Hâle
+Temple	Tempe
+Damage	Dégâts
+Chin hair	Poils du menton
+Other clothes	Autres vêtements
+Right brow	Sourcil droit
+Freckles	Taches de rousseur
+Apron	Tablier
+Neckwear	Tours de cou
+Loadouts	Équipements complets
+Mutton chops	Favoris (barbe)
+Accident	Accident
+Weight width	Largeur du poids
+Left forearm	Avant-bras gauche
+Hem presets	Préréglages d'ourlets
+Aprons	Tabliers
+Chest hair	Poils du torse
+Drowned skin	Peau de noyé
+Round volume	Volume rond
+Mud	Boue
+Left leg	Jambe gauche
+Blood loss	Perte de sang
+Abrasions	Écorchures
+Burned skin	Peau brûlée
+Fingers	Doigts
+Blush	Blush
+Definition	Définition
+Right hand	Main droite
+Plaque	Tartre
+Eyeshadow	Fard à paupières
+Right front	Avant droit
+Cap color	Couleur de la coiffe
+Leg hair	Poils des jambes
+Bodysuits	Combinaisons moulantes
+Right arm	Bras droit
+Blemishes	Imperfections
+Upper right ear	Haut de l'oreille droite
+Left hand	Main gauche
+Right leg	Jambe droite
+Holsters	Étuis
+Moles	Grains de beauté
+Loot bags	Sacs de butin
+Lips	Lèvres
+Lipstick	Rouge à lèvres
+Backpacks	Sacs à dos
+Brow	Sourcil
+Heel presets	Préréglages de talons
+Lights	Lampes
+Medical	Médical
+Glitter	Paillettes
+Fitted	Ajusté
+Tapes	Rubans adhésifs
+Makeup color	Couleur du maquillage
+Foot	Pied
+Slings	Bandoulières
+Left brow	Sourcil gauche
+Additive volume	Volume ajouté
+Anklets	Chaînes de cheville
+Whole torso	Torse entier
+Other shape	Autre forme
+Attachments	Accessoires fixés
+Right foot	Pied droit
+Front	Avant
+Hair color	Couleur des cheveux
+Thumb	Pouce
+Capes	Capes
+Special case	Cas particulier
+Full face	Visage entier
+Right calf	Mollet droit
+Glasses position	Position des lunettes
+Chin	Menton
+Nose	Nez
+Left calf	Mollet gauche
+Coats	Manteaux
+Leg	Jambe
+Gun straps	Sangles d'arme
+Spacing	Écartement
+Height	Hauteur
+Left arm	Bras gauche
+Eyeballs	Globes oculaires
+Clothes layer presets	Préréglages de couches de vêtements
+Collar size presets	Préréglages de taille de col
+Pins	Épingles
+Eye caps	Contours des yeux
+Tags	Étiquettes
+Hat presets	Préréglages de chapeaux
+Group {#}	Groupe {#}
+Set {#}	Ensemble {#}
+Other {#}	Autre {#}
+Sunburn {#}	Coup de soleil {#}
+Suntan {#}	Hâle {#}
+Kind {}	Type {}
+Woman {#}	Femme {#}
+Man {#}	Homme {#}
+Type to search | Enter/A Select | B Back | F1 / L3+R3 Close	Tapez pour chercher | Entrée/A choisir | B retour | F1 / L3+R3 fermer
+Enter/A Select | B Back | F1 / L3+R3 Close	Entrée/A choisir | B retour | F1 / L3+R3 fermer
+Scene / intimacy alignment	Alignement des scènes intimes
+CBBE / External Body Mod compat	CBBE / compatibilité avec un mod de corps externe
+Shave / remove genital & body hair	Raser / retirer la pilosité intime et corporelle
+Shave / Remove All	Raser / tout retirer
+Search:	Recherche :
+Nothing found	Aucun résultat
+ON	OUI
+OFF	NON
+On	Activé
+fixed	fixe
+Enter: start	Entrée : commencer
+Esc: cancel	Échap : annuler
+Butt / Glutes Jiggle	Rebond des fesses
+Belly / Stomach Jiggle	Rebond du ventre
+Master / Breasts Jiggle	Rebond général / des seins
+Forward / Back Offset (Y)	Décalage avant / arrière (Y)
+Left / Right Offset (X)	Décalage gauche / droite (X)
+0% (Off / Frozen)	0% (arrêt / figé)
+Auto (Pelvis / Oral / Hand)	Auto (bassin / bouche / main)
+Breast Height (Perk / Sag)	Hauteur des seins (haut / bas)
+Breast Spacing (Close / Wide)	Écartement des seins (serré / large)
+Teeth Up / Down	Dents haut / bas
+{n} presets	préréglages : {n}
+Save to the wardrobe	Ranger dans la garde-robe
+Clothes put on with this menu are lost like those taken from people in the street, unless saved. Saved ones hang in the wardrobe at home.	Les vêtements mis avec ce menu sont perdus, comme ceux pris aux passants, sauf si vous les gardez. Ceux que vous gardez sont dans la garde-robe à la maison.
+Only for your own character	Seulement pour votre personnage
+The game keeps clothes for the character you play. Choose Current Player as the target.	Le jeu garde les vêtements du personnage que vous jouez. Choisissez le joueur actuel comme cible.
+Saved	Gardé
+Not saved	Non gardé
+Can't be saved	Impossible à garder
+Its pack is missing	Son pack manque
+It hangs in the wardrobe at home. Choose it to take it out of there.	Il est dans la garde-robe à la maison. Choisissez-le pour l'en retirer.
+It hangs in the wardrobe at home.	Il est dans la garde-robe à la maison.
+Choose it to save it to the wardrobe at home.	Choisissez-le pour le ranger dans la garde-robe à la maison.
+The game's wardrobe has no place for things of this kind.	La garde-robe du jeu n'a pas de place pour ce genre de choses.
+It comes back to the wardrobe once its pack is installed again. Choose it to forget it.	Il reviendra dans la garde-robe quand son pack sera réinstallé. Choisissez-le pour l'oublier.
+Save everything worn	Garder tout ce qui est porté
+Saves all clothes this character wears to the wardrobe at home.	Range tous les vêtements portés dans la garde-robe à la maison.
+Nothing is worn	Rien n'est porté
+Not saved to the wardrobe: {#}	Non rangés dans la garde-robe : {#}
+Saved to the wardrobe: {#}	Rangés dans la garde-robe : {#}
+Clothes that aren't saved: {#}. To keep them: Clothes > Save to the wardrobe.	Vêtements non gardés : {#}. Pour les garder : Vêtements > Ranger dans la garde-robe.

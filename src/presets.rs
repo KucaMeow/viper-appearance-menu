@@ -668,7 +668,7 @@ impl Wardrobe {
         let suggested = last(&free(g, &folder, "Outfit")).to_string();
         let this = self.this.clone();
         let other = self.other;
-        g.ask_text("Preset name", &suggested, move |g, answer| {
+        g.ask_text(&crate::lang::tr_latin("Preset name"), &suggested, move |g, answer| {
             let Some(this) = this.upgrade() else { return Ok(()) };
             let mut w = this.borrow_mut();
             let mut done = Ok(());
@@ -735,7 +735,7 @@ impl Wardrobe {
         let suggested = last(&free(g, &folder, "Folder")).to_string();
         let this = self.this.clone();
         let other = self.other;
-        g.ask_text("Folder name", &suggested, move |g, answer| {
+        g.ask_text(&crate::lang::tr_latin("Folder name"), &suggested, move |g, answer| {
             let Some(this) = this.upgrade() else { return Ok(()) };
             let mut open = folder.clone();
             let mut done = Ok(());
@@ -761,7 +761,7 @@ impl Wardrobe {
         let this = self.this.clone();
         let was = last(&path).to_string();
         let other = self.other;
-        g.ask_text("Folder name", &was, move |g, answer| {
+        g.ask_text(&crate::lang::tr_latin("Folder name"), &was, move |g, answer| {
             let Some(this) = this.upgrade() else { return Ok(()) };
             let mut w = this.borrow_mut();
             let mut open = path.clone();
@@ -899,7 +899,7 @@ impl Wardrobe {
                 let this = self.this.clone();
                 let was = last(&at).to_string();
                 let other = self.other;
-                g.ask_text("Preset name", &was, move |g, answer| {
+                g.ask_text(&crate::lang::tr_latin("Preset name"), &was, move |g, answer| {
                     let Some(this) = this.upgrade() else { return Ok(()) };
                     let mut w = this.borrow_mut();
                     let mut done = Ok(());

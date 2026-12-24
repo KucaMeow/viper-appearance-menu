@@ -1,0 +1,1341 @@
+# Appearance Menu in Russian. English text, a tab, translation. See src/lang.rs.
+Rescan	Пересканирование
+You don't need this to play: the list is built in. Use it only if a game update added new clothes.\n\nWHAT HAPPENS\n- You are moved high into the air and can't be hurt. Traffic is turned off.\n- The game loads the clothes of every NPC, one set after another. This takes about 50 minutes.\n- A progress bar stays on screen. What is found is saved all the time.\n- At the end you are put back where you were.\n\nBEFORE YOU START\n- Save your game and finish any mission.\n- Get out of your vehicle and stand in a quiet place.\n- Don't pause or minimise the game while it runs.\n\nTO STOP\n- Choose this row in the menu again. Next time it goes on from there.	Для игры это не нужно: список уже встроен. Пригодится, только если обновление игры добавило новую одежду.\n\nЧТО БУДЕТ\n- Вас поднимет высоко в воздух, навредить вам нельзя. Машины исчезнут.\n- Игра загрузит одежду всех NPC, комплект за комплектом. Это займёт около 50 минут.\n- На экране будет полоса прогресса. Найденное сохраняется сразу.\n- В конце вы вернётесь туда, где были.\n\nДО НАЧАЛА\n- Сохраните игру и закончите миссию.\n- Выйдите из машины и встаньте в спокойном месте.\n- Не ставьте игру на паузу и не сворачивайте её.\n\nКАК ОСТАНОВИТЬ\n- Выберите эту строку ещё раз. В следующий раз всё продолжится с того же места.
+T-shirts	Футболки
+Tank tops	Майки
+Shirts	Рубашки
+Sweatshirts	Свитшоты
+Hoodies	Худи
+Bodices	Корсажи
+Jackets	Куртки
+Gilets	Жилеты
+Base layer tops	Нательный верх
+Body armor	Бронежилеты
+Torso	Торс
+Arms	Руки
+Legs	Ноги
+Pants	Брюки
+Shorts	Шорты
+Skirts	Юбки
+Leggings & tights	Леггинсы и колготки
+Dresses	Платья
+Full body	Всё тело
+Costumes	Костюмы
+Swimsuits	Купальники
+Lingerie	Бельё
+Bras	Бюстгальтеры
+Underwear	Нижнее бельё
+Socks	Носки
+Shoes	Обувь
+Boots	Ботинки
+Hats	Шляпы и кепки
+Helmets	Шлемы
+Bandanas	Банданы
+Sunglasses	Солнечные очки
+Glasses	Очки
+Goggles	Защитные очки
+Masks	Маски
+Face wraps	Повязки на лицо
+Headphones	Наушники
+Gloves	Перчатки
+Watches	Часы
+Bracelets	Браслеты
+Left bracelets	Браслеты на левую руку
+Necklaces	Ожерелья
+Rings	Кольца
+Piercings	Пирсинг
+Fingernails	Ногти на руках
+Toenails	Ногти на ногах
+Earlobes	Мочки ушей
+Towels	Полотенца
+Grills	Грилзы
+Other	Другое
+Unsorted body	Тело без раздела
+Male lead	Главный герой
+Female lead	Главная героиня
+Type to search	Печатайте для поиска
+Left	Слева
+Right	Справа
+Upper	Верх
+Lower	Низ
+Back	Сзади
+Center	По центру
+Knuckles	Костяшки
+the model	модель
+the model's registry row	строка модели в реестре
+the textures	текстуры
+the catalogue item	предмет каталога
+Save current sliders as CBBE Preset	Сохранить ползунки как пресет CBBE
+Return to last page	К последней странице
+none yet	пока нет
+Close menu	Закрыть меню
+Opens the page you used last again (this session), with the same row highlighted.	Открывает страницу, где вы были в последний раз (за эту игру), на той же строке.
+Target character	Персонаж
+Choose who edits and presets apply to: Current Player, Jason, or Lucia. Live when spawned nearby; staged and auto-applied on spawn/switch when offline.	Кого меняют редактор и пресеты: текущий игрок, Джейсон или Люсия. Если персонаж рядом, изменения видны сразу; если его нет, они применятся при появлении или переключении.
+Current preset	Текущий пресет
+The preset this character wears now, with its folder path.	Пресет, который сейчас надет на персонажа, и его папка.
+Presets	Пресеты
+Regular presets save the WHOLE look under a name: clothes, accessories, hair, makeup, tattoos and body parts, and put it all on again later. Not the same as CBBE presets (Body editor > Body sliders), which only hold body-slider shape values and are shared with VI Body Studio.	Обычный пресет сохраняет ВЕСЬ облик под своим именем: одежду, аксессуары, волосы, макияж, татуировки и части тела. Это не пресеты CBBE (Редактор тела > Ползунки тела): в тех только форма тела, и они общие с VI Body Studio.
+Favorites	Избранное
+Your starred clothes, hair, makeup, tattoos and body morphs for this character. Press Tab (KB) or Y/Triangle (controller) while browsing to star any part.	Отмеченные вами одежда, волосы, макияж, татуировки и формы тела этого персонажа. Чтобы отметить, нажмите в списке Tab (клавиатура) или Y/треугольник (геймпад).
+Become any person or animal in the game, or go back to your own character.	Станьте любым человеком или животным из игры или вернитесь к своему персонажу.
+Clothes	Одежда
+See what you wear, take it off, and try on any clothes or accessories.	Что на вас надето, как это снять и что ещё можно примерить.
+Body editor	Редактор тела
+Change the body itself: head, shape, hair, makeup, skin, tattoos.	Изменить само тело: голову, форму, волосы, макияж, кожу, татуировки.
+Custom models	Свои модели
+Clothes and body parts from your packs. Needs the mod Custom packs loader. They are listed only here, sorted as the game's own are.	Одежда и части тела из ваших паков. Нужен мод Custom packs loader. Они показаны только здесь, в тех же разделах, что и у игры.
+Put everything back	Вернуть всё как было
+Gives this character the clothes and body from before the first change you made here.	Возвращает одежду и тело, какими они были до вашего первого изменения.
+Settings	Настройки
+How trying on works, what the lists show, and a tool for debugging.	Как работает примерка, что показывать в списках, и инструмент для отладки.
+Wearing now	Что надето
+Everything this character wears. Choose a piece to take it off.	Всё, что надето на персонаже. Выберите вещь, чтобы снять её.
+Clothes that fit	Подходящая одежда
+All clothes and accessories made for a man or a woman, whichever you are now.	Вся одежда и аксессуары для мужчины или женщины, смотря кто вы сейчас.
+Next outfit of this body	Следующий наряд этого тела
+Puts on the next complete outfit the game has for this character. Choose again for another.	Надевает следующий полный наряд этого персонажа из игры. Выберите ещё раз, чтобы сменить.
+All clothing	Вся одежда
+All clothes in the game by kind. Those made for another body may look wrong.	Вся одежда игры по видам. Вещи для другого тела могут сидеть неправильно.
+All accessories	Все аксессуары
+Hats, glasses, masks, jewelry, bags and gear, by kind.	Шляпы, очки, маски, украшения, сумки и снаряжение по видам.
+Ready-made outfits	Готовые наряды
+Complete outfits from the game. One replaces everything you wear.	Полные наряды из игры. Наряд заменяет всё, что надето.
+Search everything	Искать везде
+One long list of all clothes. Type a part of a name, color or ID.	Вся одежда одним списком. Введите часть названия, цвет или ID (на английском).
+By ID	По ID
+For people who know the ID of a piece: type it, or browse every piece by ID.	Для тех, кто знает ID вещи: введите его или листайте все вещи по ID.
+On this body now	Из чего состоит тело
+Every part this body is made of. Choose one to swap, restyle, hide or name it.	Все части этого тела. Выберите часть, чтобы заменить, перекрасить, скрыть или назвать её.
+Body shape	Форма тела
+All 13 body regions and 539 game morph presets. Camera: Right Stick turns & moves up/down, LT/RT (L2/R2) zooms (KB: Ins/Del, Home/End, Num9/Num3).	13 областей тела и 539 игровых форм. Камера: правый стик поворачивает и двигает вверх/вниз, LT/RT (L2/R2) приближает (клавиатура: Ins/Del, Home/End, Num9/Num3).
+Body sliders (Beta)	Ползунки тела (бета)
+36 real-time continuous native body sliders + CBBE-compatible starter presets. Smooth Left/Right adjustment with zero outfit rebuild; automatically yields if vi_body / CBBE is installed.	36 плавных ползунков формы тела и готовые пресеты, совместимые с CBBE. Меняйте влево/вправо, наряд при этом не перезагружается; если стоит vi_body / CBBE, мод уступает им.
+Height scale	Рост
+Scale character height cleanly from 0.50x to 2.00x (or restore to exact Vanilla 1.00x) with zero frame flicker — locks CPed::SetMatrix, ApplyScale, and crSkeleton::m_Parent together so body & head stay in lockstep alongside CBBE / bbc-mods.	Рост персонажа от 0.50x до 2.00x (1.00x — как в игре). Тело и голова меняются вместе, без мерцания; работает рядом с CBBE и bbc-mods.
+Head size scale	Размер головы
+Scale head size independently from 25% (Pinhead) to 300% (Donkey Kong Mode), or restore to Vanilla (100%). Scales SKEL_Head and all face/eye/hair descendants cleanly after CBBE / vi_body.	Размер головы отдельно от роста: от 25% до 300%, 100% — как в игре. Меняются и лицо, и глаза, и волосы.
+Face sculptor	Скульптор лица
+38 face sliders: 17 LOD0 head-mesh sliders (jaw, chin, cheeks, nose, lips) + 21 skinned face bones (head shape, eyes, ears, teeth, neck) with cutscene persistence. Works alongside CBBE / vi_body and Head Size Scale!	38 ползунков лица: 17 для формы (челюсть, подбородок, щёки, нос, губы) и 21 для костей лица (голова, глаза, уши, зубы, шея). Сохраняются в катсценах, работают рядом с CBBE / vi_body и размером головы.
+Jiggle physics (All 5 Zones)	Физика покачивания
+Tune live dynamic jiggle across ALL 5 body zones (Breasts, Butt/Glutes, Thighs, Belly/Stomach, Male Genitals — 23 verified GTA VI bones) from 0% (Frozen/Off) to 250% (Maximum), with 100% = Vanilla. Uses EMA rest-pose tracking + bounded spring-mass impulse so static CBBE/Wardrobe shapes NEVER stretch.	Покачивание 5 зон тела (грудь, ягодицы, бёдра, живот, мужские гениталии) от 0% (выключено) до 250% (максимум); 100% — как в игре. Форма тела при этом не растягивается.
+Scene	Сцена
+intimacy alignment	близость: выравнивание
+Auto-align scaled characters cleanly during bbc-mods intimacy (Pelvis / Oral / Hand contact detection) + manual X/Y/Z fine-tune (1 mm, 5 mm, 1 cm or 2 cm steps; ±100 cm, height ±150 cm; plus bindable align_* hotkeys).	Автоматически выравнивает персонажей разного роста в сценах bbc-mods и позволяет поправить положение вручную по осям X/Y/Z (шаг 1 мм, 5 мм, 1 см или 2 см; до ±100 см, по высоте до ±150 см). Можно назначить клавиши align_*.
+Clear Body Shape morphs (for CBBE)	Убрать старые формы тела (для CBBE)
+Removes any old MetaPed Body Shape morph pieces (e.g. Overall override, Breast/Butt/Hip morphs from prior presets) currently worn on this character and in saved Body Only profiles so CBBE / vi_body presets never flash or fight them. Keeps all clothes, hair, face, tattoos, and piercings.	Снимает с персонажа и из его профилей «Только тело» старые игровые формы тела (общую, груди, ягодиц, бёдер), чтобы пресеты CBBE / vi_body не спорили с ними. Одежда, волосы, лицо, татуировки и пирсинг остаются.
+Remove earrings & piercings	Снять серьги и пирсинг
+Takes every earring and piercing off this character, and out of its saved Body Only profile and pinned preset so nothing puts them back. For a stuck piece. Put piercings on again from the list afterwards.	Снимает с персонажа все серьги и пирсинг и убирает их из профиля «Только тело» и закреплённого пресета, чтобы они не вернулись. Поможет, если украшение застряло. Потом их можно надеть снова из списка.
+Parts that fit	Подходящие части
+Only the kinds of body parts this body has now, and only those made for a man or a woman, whichever you are.	Только те виды частей, что есть у этого тела, и только для мужчины или женщины, смотря кто вы.
+All body parts	Все части тела
+Every body part in the game (head, hair, skin, makeup, tattoos, marks). Parts made for another body may look wrong or not show.	Все части тела из игры (голова, волосы, кожа, макияж, татуировки, следы). Части для другого тела могут выглядеть неправильно или не показаться.
+Shave	Сбрить
+remove genital & body hair	убрать волосы на теле и гениталиях
+Removes genital & body hair immediately and persists shaved state across clothing edits, native Wardrobe, bbc-mods Naked, saves, and character switches.	Сразу убирает волосы на теле и гениталиях и помнит об этом при смене одежды, в гардеробе игры, bbc-mods Naked, сохранениях и переключении персонажей.
+Reset saved body & genital hair	Сбросить сохранённые волосы на теле
+Clears this character's auto-persisted body/genital hair overrides (re-applied across startup, save loads, and character switches) so game defaults take over again.	Стирает сохранённые для персонажа волосы на теле и гениталиях; снова действует то, что задумано игрой.
+Moved from the body	Перенесённое из тела
+View and revert any body parts previously moved to Clothes via 'This is clothes' (stored in custom_names.txt), either one by one or all at once.	Части тела, которые вы перенесли в одежду через «Это одежда» (записаны в custom_names.txt). Их можно вернуть по одной или все сразу.
+Random	Случайный
+Become anyone: a random person, animal or other model.	Стать кем угодно: случайным человеком, животным или другой моделью.
+People	Люди
+All people: story characters, people in the streets, workers, gangs.	Все люди: герои сюжета, прохожие, работники, банды.
+Animals	Животные
+All animals. Not all of them can move well on land.	Все животные. Не все они хорошо ходят по земле.
+Models that are neither sorted people nor animals.	Модели, которые не вошли ни в людей, ни в животных.
+Next outfit	Следующий наряд
+Puts on the next complete outfit the game has for this character.	Надевает следующий полный наряд этого персонажа из игры.
+Back to my character	Вернуться к своему персонажу
+Turns you back into your own character.	Снова превращает вас в вашего персонажа.
+Preview before wearing	Сначала примерка
+On: you try things on first, and they go away unless you keep them. Off: a choice is worn at once.	Вкл.: вещь сначала примеряется и пропадает, если её не оставить. Выкл.: выбранное надевается сразу.
+Wardrobe screen	Экран гардероба
+On: every page of this menu, and choosing pieces, is drawn on the Studio screen (the same look as the slider pages), with a camera on your character. Off: VIper's plain lists.	Вкл.: все страницы меню и выбор вещей показаны на большом экране мода, с камерой на персонаже. Выкл.: обычные списки VIper.
+Camera in the menu	Камера в меню
+On: while the menu is open, the camera frames the character. Controller: Right Stick turns & moves up/down, LT/RT (L2/R2) zooms. KB: Ins/Del turn, Home/End zoom, Num9/Num3 or Shift+Home/End up/down.	Вкл.: пока меню открыто, камера смотрит на персонажа. Геймпад: правый стик поворачивает и двигает вверх/вниз, LT/RT (L2/R2) приближает. Клавиатура: Ins/Del — поворот, Home/End — приближение, Num9/Num3 или Shift+Home/End — вверх/вниз.
+Only this character's clothes	Только одежда этого персонажа
+On: the lists leave out clothes made for the other main character. Off: they show both.	Вкл.: в списках нет одежды другого главного героя. Выкл.: есть одежда обоих.
+Replace the same place	Заменять на том же месте
+On: a new hat takes the old hat off. Off: pieces are worn on top of each other and may overlap.	Вкл.: новая шляпа снимает старую. Выкл.: вещи надеваются друг на друга и могут пересекаться.
+Preset & persist mode	Режим пресетов и сохранения
+Cycles Full / Clothing Only / Body Only / Off. Full: clothes + body. Clothing Only: clothes/accessories only (keeps hair/skin/body/tattoos). Body Only: persists body parts, morphs & body/genital hair while leaving clothes free for the regular wardrobe. Off: nothing is put back automatically (pinned presets, Body Only profile, body hair, anchor, fallback outfit); Wear still loads the whole preset.	Полный / Только одежда / Только тело / Выкл. Полный: одежда и тело. Только одежда: волосы, кожа, тело и татуировки не меняются. Только тело: сохраняются части и формы тела, одежда свободна для гардероба игры. Выкл.: мод ничего не возвращает сам, но «Надеть» по-прежнему ставит весь пресет.
+Keep lower-body details under clothes	Не скрывать низ тела под одеждой
+On: stops tights, stockings, underwear, and bottoms from hiding lower-body details (genitals, genital hair, body hair, and female pelvis region 251). Off: game default.	Вкл.: колготки, чулки, бельё и брюки не прячут детали нижней части тела (гениталии, волосы). Выкл.: как в игре.
+No body culling under tights & socks	Не срезать тело под колготками
+On: clears lower-body and toenail hide masks on tights, leggings, socks, underwear, and lingerie so bare legs/skin stay full underneath (may clip on thick opaque leggings/socks). Off: game default.	Вкл.: ноги под колготками, леггинсами, носками и бельём остаются целыми (сквозь плотную ткань может проступать кожа). Выкл.: как в игре.
+Native Wardrobe integration (Beta)	Раздел в гардеробе игры (бета)
+On: adds an 'Appearance Menu' tab inside Jason & Lucia's safehouse Wardrobe with body/genital hair controls, non-conflicting body parts & variants, saved presets, Favorites, and NPC outfits. Chains safely alongside bbc-mods (Body Studio / Mandy & Vicki / Naked).	Вкл.: в гардеробе убежищ Джейсона и Люсии появляется вкладка Appearance Menu: волосы на теле, части тела и их варианты, пресеты, избранное и наряды NPC. Работает рядом с bbc-mods.
+CBBE	CBBE
+External Body Mod compat	Совместимость с модами тела
+Auto: detects vi_body / CBBE / VISF and yields body morphs & base body meshes cleanly with zero hook conflicts. On: always protect external body meshes/morphs. Off: Appearance Menu owns Body Sliders.	Авто: мод находит vi_body / CBBE / VISF и уступает им формы и модель тела. Вкл.: всегда уступать. Выкл.: ползунками тела управляет Appearance Menu.
+Removes worn MetaPed Body Shape morph pieces from this character (and saved Body Only profile) so external CBBE / vi_body presets never flash between morphs.	Снимает с персонажа (и из его профиля «Только тело») старые игровые формы тела, чтобы пресеты CBBE / vi_body не мигали.
+Takes every earring and piercing off this character, and out of its saved Body Only profile and pinned preset. For a stuck piece.	Снимает с персонажа все серьги и пирсинг и убирает их из профиля «Только тело» и закреплённого пресета. Поможет, если украшение застряло.
+Keep anchor accessory (anti-reset)	Оставлять одну мелочь (от сброса)
+On: whenever an outfit or bbc-mods Naked wardrobe option leaves 0 wearable items, keeps 1 tiny unobtrusive accessory (a bracelet, anklet or ring; never an earring or piercing) so GTA VI never forces blue jeans + tank top.	Вкл.: если на персонаже не осталось ни одной вещи, мод оставляет незаметный аксессуар (браслет или кольцо, не пирсинг), чтобы игра не надела джинсы и майку.
+Persist body & genital hair	Помнить волосы на теле
+On: automatically keeps your chosen body & genital hair (all 10 kinds, including shaved/removed) across startup, save loads, character switches, wardrobe edits, cutscenes, and bbc-mods Naked — without touching clothes or CBBE meshes.	Вкл.: выбранные волосы на теле и гениталиях (все 10 видов, и сбритые тоже) сохраняются при запуске, загрузке, смене персонажа и одежды, в катсценах и bbc-mods Naked. Одежду и модели CBBE это не трогает.
+Reset scale during intimacy	Обычный размер в сценах близости
+On (default): temporarily yields custom Height & Head Scale to 1.00x during bbc-mods / VISF intimacy scenes so props/watches stay aligned, then restores your scale when the scene ends. Off: keep your custom Body & Head Scale even during intimacy scenes.	Вкл. (по умолчанию): на время сцен bbc-mods / VISF рост и голова возвращаются к 1.00x, чтобы предметы были на месте, потом ваш размер вернётся. Выкл.: ваш размер остаётся и в сценах.
+Revert moved-from-body pieces	Вернуть перенесённое из тела
+View and move any 'Moved from the body' pieces (from custom_names.txt) back into the Body editor.	Показать части из «Перенесённое из тела» (custom_names.txt) и вернуть их в редактор тела.
+Debug: rescan NPC clothes	Отладка: найти одежду NPC заново
+Not needed to play. Looks for NPC clothes again after a game update. It explains itself and asks first; choose it again to stop.	Для игры не нужно. Ищет одежду NPC заново после обновления игры. Сначала всё объяснит и спросит; выберите ещё раз, чтобы остановить.
+Special	Особое
+Unnamed	Без названия
+Headwear	Головные уборы
+Eyewear	Очки
+Face wear	На лицо
+Hands	Кисти рук
+Jewelry	Украшения
+Ties	Галстуки
+Bags	Сумки
+Belts	Ремни
+Gear	Снаряжение
+Extras	Прочее
+Men	Мужчины
+Women	Женщины
+Either	Любые
+Tops	Верх
+Outerwear	Верхняя одежда
+Armor	Броня
+Bottoms	Низ
+Full outfits	Цельные наряды
+Footwear	Обувь
+Suspenders	Подтяжки
+Eyes	Глаза
+Teeth	Зубы
+Nails	Ногти
+Dress	Платье
+Watch	Часы
+Patches	Нашивки
+Patch	Нашивка
+Eyelashes	Ресницы
+Hair	Волосы
+Head hair	Волосы на голове
+Hairstyle	Причёска
+Color	Цвет
+pony tail	хвост
+pig tail	хвостики
+Ponytails & pigtails	Хвосты и хвостики
+Braids & twists	Косы и жгуты
+Locs & dreads	Дреды
+top knot	узел на макушке
+Buns & updos	Пучки и высокие причёски
+Curly & afro	Кудри и афро
+Short & buzzed	Короткие
+Medium & bob	Средние и каре
+Long	Длинные
+Wavy	Волнистые
+Straight	Прямые
+Bright colors	Яркие цвета
+Blonde	Светлые
+Red & auburn	Рыжие
+Gray & white	Седые и белые
+Black & dark	Чёрные и тёмные
+Brown	Каштановые
+Body parts	Части тела
+Makeup	Макияж
+Skin	Кожа
+Marks	Следы на коже
+Tattoos	Татуировки
+Wounds	Раны
+Mannequin	Манекен
+Old body presets	Старые пресеты тела
+Character presets	Пресеты персонажей
+Face damage presets	Пресеты повреждений лица
+Personality presets	Пресеты характера
+Spine stretch presets	Пресеты осанки
+no clothing names are loaded yet	названия одежды ещё не загружены
+Unnamed {:08X}	Без названия {}
+~ Outfit {:08X}	~ Наряд {}
+Tattoo	Татуировка
+Yielded to BBC/VICBBE	уступлено BBC
+bbc-mods safe	с bbc-mods
+{total} saved	сохранено: {total}
+{n} saved	сохранено: {n}
+1 kind	1 вид
+{n} kinds	видов: {n}
+Vanilla	Как в игре
+{n} active	активно: {n}
+Auto ON	Авто вкл.
+0 cm (Auto OFF)	0 см (авто выкл.)
+Bring them back	Вернуть обратно
+Undoes a replacement: this person is who they were before.	Отменяет замену: человек снова такой, каким был.
+Replace this person with any person or animal in the game.	Заменить этого человека любым человеком или животным из игры.
+This body	Это тело
+Parts	Части
+Clothing	Одежда
+Accessories	Аксессуары
+Outfits	Наряды
+Everything	Всё
+Type an ID...	Ввести ID...
+Closes the menu and asks for an ID (8 letters and digits), an ID and a style, or a name from the game's files.	Закрывает меню и спрашивает ID (8 букв и цифр), ID и вариант или имя из файлов игры.
+Browse all IDs	Все ID списком
+Every piece of clothing and every body part, sorted by ID.	Вся одежда и все части тела по порядку ID.
+Become a random one from all the sections below.	Стать случайным из всех разделов ниже.
+Jason	Джейсон
+Lucia	Люсия
+Cleared custom model redirect for {who_name}	Своя модель снята: {who_name}
+You are yourself again	Вы снова вы
+Character redirect cleared — switch character or reload save to restore original look	Замена персонажа снята. Переключите персонажа или загрузите сохранение, чтобы вернуть его облик
+Model {:016X}|	Модель {}|
+Unnamed: other	Без названия: другое
+Become a random one from this list. With a search: from what it found.	Стать случайным из этого списка. При поиске — из найденного.
+Become this character. Game name: {}  ID {:016X}	Стать этим персонажем. Имя в игре: {}  ID {}
+There is nobody else to choose	Больше выбрать некого
+Staged model for {who_name} (applies on spawn/switch)	Модель для {who_name} подготовлена (применится при появлении)
+Get out of the vehicle first	Сначала выйдите из машины
+Loading the NPC...	NPC загружается...
+Can't become this NPC: {e}	Не получилось стать этим NPC: {e}
+Wearing preset: {}	Надет пресет: {}
+You are this NPC now	Теперь вы этот NPC
+This model has no clothing sets	У этой модели нет нарядов
+The game refused this set	Игра не приняла этот наряд
+Outfit {} of {n}	Наряд {} из {n}
+This outfit didn't load	Наряд не загрузился
+All	Все
+Everything in this section in one list. Type to search by name, color or ID.	Весь раздел одним списком. Печатайте, чтобы искать по названию, цвету или ID.
+No type	Без типа
+Pieces of this kind whose type the game doesn't say.	Вещи этого вида, тип которых игра не сообщает.
+Nothing here	Здесь пусто
+No piece matches. Settings may hide some.	Ничего не подошло. Часть вещей может быть скрыта настройками.
+No match	Не найдено
+Nothing here has that in its name, color or ID. Erase letters to see more.	Здесь нет такого названия, цвета или ID. Сотрите буквы, чтобы увидеть больше.
+Can't do this: {e}	Не получилось: {e}
+Become a random one of the results.	Стать случайным из найденных.
+Part of the body: taking it off removes part of the character.	Часть тела: если снять, у персонажа её не будет.
+{} {n} styles	{} вариантов: {n}
+on now {detail}	сейчас надето {detail}
+Style {}	Вариант {}
+Remove from Favorites	Убрать из избранного
+Add to Favorites	В избранное
+Star or unstar this part for the current character.	Отметить эту часть для текущего персонажа или снять отметку.
+{} pieces	вещей: {}
+Take it off. ID {:08X} {:08X}	Снять. ID {} {}
+{} parts	частей: {}
+Opens the body editor, the same one as in the main menu: hair, skin, shape and the rest.	Открывает редактор тела, как в главном меню: волосы, кожа, форма и остальное.
+{moved_n} kinds	видов: {moved_n}
+Restore pieces previously moved from Body to Clothes (custom_names.txt) back to their original Body categories.	Вернуть части, перенесённые из тела в одежду (custom_names.txt), в их разделы тела.
+Unknown {:08X}	Неизвестно {}
+not in the list	нет в списке
+Show me where it is	Показать, где это
+Hides this part for a moment, so you see which one it is.	Ненадолго скрывает эту часть, чтобы вы увидели, какая она.
+Swap for another	Заменить другой
+{others} of this kind	ещё таких: {others}
+Goes through all parts of the same kind one by one. Undone unless you keep one.	Перебирает все части этого вида по одной. Если ни одну не оставить, всё вернётся.
+Change its style	Сменить вариант
+{styles} styles	вариантов: {styles}
+Goes through the colors and variants of this same part.	Перебирает цвета и варианты этой же части.
+Hide it	Скрыть
+Takes this part off for good. It can leave a hole in the body. Put everything back undoes it.	Снимает эту часть насовсем. В теле может остаться дыра. «Вернуть всё как было» отменит это.
+Star or unstar this body part or morph for the current character.	Отметить эту часть или форму тела для текущего персонажа или снять отметку.
+Set custom name...	Своё название...
+Your own name for this kind of part, used in all lists. Leave it empty to get the usual name back.	Ваше название для таких частей во всех списках. Оставьте пустым, чтобы вернуть обычное.
+This is clothes	Это одежда
+If this is really clothing: moves every piece of this kind from the body to the clothes.	Если на самом деле это одежда: переносит все вещи этого вида из тела в одежду.
+Hidden for a moment	Скрыто ненадолго
+Shown again	Снова видно
+Custom name	Своё название
+Custom name removed	Своё название убрано
+Custom name: {name}	Своё название: {name}
+Hidden: {}	Скрыто: {}
+The game's list doesn't have this piece	В списке игры нет этой вещи
+There is nothing else to choose	Больше выбирать не из чего
+Moved to the clothes	Перенесено в одежду
+the clothes didn't load in time	одежда не загрузилась вовремя
+{what} ({skipped} pieces don't fit)	{what} (не подошло вещей: {skipped})
+Body	Тело
+Wearing: {}	Надето: {}
+Preview: {}	Примерка: {}
+Preview ended	Примерка окончена
+Clothes and accessories from your packs, in the same sections as the game's own.	Одежда и аксессуары из ваших паков, в тех же разделах, что и у игры.
+Hair, skin and other body parts from your packs.	Волосы, кожа и другие части тела из ваших паков.
+No packs	Паков нет
+Needs Custom packs loader	Нужен Custom packs loader
+Your own models work only with the mod Custom packs loader, which isn't running. Install it too and start the game again.	Свои модели работают только с модом Custom packs loader, а он не запущен. Установите и его, затем запустите игру заново.
+Put a pack (its .rpf and .ttpf) in mods/viper_custom_packs_loader/packs and start the game again.	Положите пак (его .rpf и .ttpf) в mods/viper_custom_packs_loader/packs и запустите игру заново.
+Room for packs	Место для паков
+How many packs with cloth or fur fit into the game: more room, and merging packs into one.	Сколько паков с тканью или мехом помещается в игру: добавить место или объединить паки в один.
+Pack: {}	Пак: {}
+Custom	Своё
+{n} styles	вариантов: {n}
+[Favorited]	[В избранном]
+Enter/A wear  B back  Tab/Y fav  RS turn+height  LT-RT zoom	Enter/A надеть  B назад  Tab/Y в избранное  RS поворот и высота  LT-RT приближение
+Closes the menu from any page. Shortcut: the menu key (F1) or hold L3 + R3.	Закрывает меню с любой страницы. Быстрее: клавиша меню (F1) или L3 + R3.
+Wardrobe closed	Гардероб закрыт
+{why}, but your clothes can't be put back: {e}	{why}, но вашу одежду вернуть не получилось: {e}
+{}. Undone after {} s unless you keep it.	{}. Через {} с отменится, если не оставить.
+Preview	Примерка
+Keep it	Оставить
+{note} Keep it: you wear it from now on.	{note} Оставить: вещь остаётся на вас.
+Next	Дальше
+{note} Next: tries on the next one in the list.	{note} Дальше: примерить следующую в списке.
+Previous	Назад
+{note} Previous: tries on the one before.	{note} Назад: примерить предыдущую.
+Cancel preview	Отменить примерку
+{note} Cancel: you look as before.	{note} Отменить: всё станет как до примерки.
+Next style	Другой вариант
+Another color or variant of the same piece. {}	Другой цвет или вариант этой же вещи. {}
+Ends the preview and asks for your own name for this whole section. Leave it empty to get the usual name back.	Заканчивает примерку и спрашивает ваше название для всего раздела. Оставьте пустым, чтобы вернуть обычное.
+The preview has ended	Примерка закончилась
+Preview cancelled	Примерка отменена
+Cleared staged edits for {who_name}	Подготовленные изменения стёрты: {who_name}
+No staged edits for {who_name}	Подготовленных изменений нет: {who_name}
+Nothing was changed yet	Пока ничего не менялось
+Your clothes are back	Ваша одежда снова на вас
+Keep lower-body details: On ({styles} style, {masks} mask)	Не скрывать низ тела: вкл. (вариантов: {styles}, масок: {masks})
+Keep lower-body details: Off (game default restored)	Не скрывать низ тела: выкл. (как в игре)
+No body culling under tights & socks: On ({styles} style, {masks} mask)	Не срезать тело под колготками: вкл. (вариантов: {styles}, масок: {masks})
+No body culling under tights & socks: Off (game default restored)	Не срезать тело под колготками: выкл. (как в игре)
+Cleared saved body & genital hair overrides for this character	Сохранённые волосы на теле стёрты для этого персонажа
+No saved body & genital hair for this character	Для этого персонажа волосы на теле не сохранены
+Shaved genital & body hair (persisted)	Волосы на теле сбриты (сохранено)
+Genital & body hair shaved (persisted)	Волосы на теле сбриты (сохранено)
+Cleared {removed} Body Shape morph(s) for CBBE	Снято форм тела для CBBE: {removed}
+Cleared {cleared_profile} saved Body Shape morph(s) for CBBE	Стёрто сохранённых форм тела для CBBE: {cleared_profile}
+No MetaPed Body Shape morphs worn (already clean for CBBE)	Игровых форм тела нет (для CBBE всё чисто)
+No moved-from-body kinds in custom_names.txt	Нет частей, перенесённых из тела
+All body parts are already in their original Body categories.	Все части тела уже в своих разделах.
+Restore ALL ({n}) back to Body	Вернуть в тело всё ({n})
+one click	одним нажатием
+Clears every '|clothes' override in custom_names.txt and refreshes the catalog so all moved pieces return to Body.	Убирает из custom_names.txt все пометки «|clothes» и обновляет список: всё перенесённое вернётся в тело.
+Original Body category	Исходный раздел тела
+Revert {orig_name}	Вернуть {orig_name}
+Revert '{custom}' -> {orig_name}	Вернуть «{custom}» -> {orig_name}
+Moves this kind back from Clothes ('Extras / Moved from the body') to Body.	Переносит этот вид из одежды («Прочее / Перенесённое из тела») обратно в тело.
+Restored {orig} back to Body	Снова в теле: {orig}
+No moved-from-body kinds to restore	Возвращать нечего
+Restored {count} moved kind(s) back to Body	Возвращено видов в тело: {count}
+Target: {detail}	Для кого: {detail}
+Focused ({name})	Выбран ({name})
+Current Player (Jason)	Текущий игрок (Джейсон)
+Current Player (Lucia)	Текущий игрок (Люсия)
+Current Player	Текущий игрок
+{name} (offline, staged)	{name} (не в игре, подготовлено)
+{name} (offline)	{name} (не в игре)
+{name} (companion)	{name} (напарник)
+{name} (active)	{name} (активен)
+Staged for {who_name}: {label} (applies on spawn/switch)	Подготовлено для {who_name}: {label} (применится при появлении)
+Staged removal for {who_name}: {label}	Подготовлено снятие для {who_name}: {label}
+Piece {hash:08X}	Вещь {hash}
+Added to Favorites: {label}	В избранном: {label}
+Removed from Favorites: {label}	Убрано из избранного: {label}
+Favorites limit reached ({} per character)	Избранное заполнено ({} на персонажа)
+All favorites	Всё избранное
+Every starred part for this character in one list. Select to wear; press Tab (KB) or Y/Triangle (controller) to unstar.	Всё отмеченное для этого персонажа одним списком. Выберите, чтобы надеть; Tab (клавиатура) или Y/треугольник (геймпад) снимает отметку.
+No favorites yet	В избранном пусто
+While browsing clothes, body parts or Body shape, press Tab (KB) or Y/Triangle (controller) to star any part, or use 'Star from currently worn' below.	В списках одежды, частей и форм тела нажмите Tab (клавиатура) или Y/треугольник (геймпад), чтобы отметить вещь, или откройте «Отметить из надетого» ниже.
+Star from currently worn	Отметить из надетого
+Toggle favorites on any clothing, hair, tattoo or body shape morph this character wears right now.	Отметить или снять отметку с любой одежды, волос, татуировки или формы тела, которые сейчас на персонаже.
+Remove a favorite	Убрать из избранного по одному
+Search your starred parts for this character and choose one to remove it.	Найдите отмеченную вещь этого персонажа и выберите её, чтобы убрать.
+Clear all favorites	Очистить избранное
+Removes every favorite for this character (other characters keep theirs). Asks once more.	Убирает всё избранное этого персонажа (у других останется). Спросит ещё раз.
+Star worn parts	Отметить надетое
+Remove favorite	Убрать из избранного
+Clear {n} favorites: press Enter again	Убрать все ({n})? Enter ещё раз
+Cleared {cleared} favorite(s) for this character	Убрано из избранного: {cleared}
+Nothing worn	Ничего не надето
+No pieces reported on this character.	На персонаже нет ни одной вещи.
+Toggle favorite. ID {:08X} {:08X}	Отметить или снять отметку. ID {} {}
+Piece {:08X}	Вещь {}
+Choose to remove from Favorites. ID {:08X} {:08X}	Выберите, чтобы убрать из избранного. ID {} {}
+No favorites match	В избранном такого нет
+Press Backspace to go back.	Backspace — назад.
+Type an ID	Введите ID
+The game has no clothing with the ID {}	В игре нет одежды с ID {}
+Appearance: Jason	Облик: Джейсон
+Appearance: Lucia	Облик: Люсия
+Appearance	Облик
+{} (Live via vi_body)	{} (сразу через vi_body)
+{active_n} edited (Live via vi_body)	изменено: {active_n} (сразу через vi_body)
+Live via vi_body	Сразу через vi_body
+{active_n} active	активно: {active_n}
+Vanilla stock	Как в игре
+Starter presets (CBBE-compatible)	Готовые пресеты (для CBBE)
+CBBE presets only set the body sliders (the shape of breasts, hips, muscles...): no clothes, hair or face. They are shared with VI Body Studio in the safehouse wardrobe. Regular presets (main menu > Presets) save the whole look instead.	Пресеты CBBE задают только ползунки тела (грудь, бёдра, мышцы...), без одежды, волос и лица. Они общие с VI Body Studio в гардеробе убежища. Весь облик сохраняют обычные пресеты (главное меню > Пресеты).
+CBBE presets only set the body sliders (the shape of breasts, hips, muscles...): no clothes, hair or face. Regular presets (main menu > Presets) save the whole look instead.	Пресеты CBBE задают только ползунки тела (грудь, бёдра, мышцы...), без одежды, волос и лица. Весь облик сохраняют обычные пресеты (главное меню > Пресеты).
+Uncapped slider range	Ползунки без ограничений
+Off: safe standard range (-1.0 to +1.0). On: extended BodySlide range (-1.5 to +2.2).	Выкл.: обычные пределы (от -1.0 до +1.0). Вкл.: расширенные, как в BodySlide (от -1.5 до +2.2).
+{modified}/{count} edited	изменено: {modified}/{count}
+Reset all sliders to Stock	Сбросить все ползунки
+Clears all continuous body slider overrides for this character and restores vanilla stock shape.	Убирает все изменения ползунков тела этого персонажа и возвращает форму из игры.
+Body sliders: {who}	Ползунки тела: {who}
+Saves only your body slider values as a CBBE preset (mods\\body_studio\\presets\\, also shown in VI Body Studio). For the whole look (clothes, hair, body parts) use main menu > Presets.	Сохраняет только ползунки тела как пресет CBBE (mods\\body_studio\\presets\\, виден и в VI Body Studio). Весь облик сохраняйте через главное меню > Пресеты.
+CBBE Custom	CBBE: свой
+Active ({tag})	Активно ({tag})
+Active	Активно
+Body slider presets ({who})	Пресеты ползунков ({who})
+Range {lo:+.1} to {hi:+.1}. D-Pad tap: ±1, hold: scroll, drag bar; LT/Shift fine, RT/Ctrl fast, LB/RB zoom, R-Click/X reset.	Пределы: от {lo} до {hi}. Влево/вправо: ±1, держать — быстрее, полосу можно тянуть мышью; LT/Shift — точно, RT/Ctrl — быстро, LB/RB — приближение, правая кнопка мыши/X — сброс.
+Reset {who}'s body sliders to Stock	Сбросить ползунки: {who}
+Saved CBBE preset: {name} (synced to Wardrobe)	Пресет CBBE сохранён: {name} (виден и в гардеробе)
+Could not write CBBE preset to mods\\body_studio\\presets\\	Не получилось записать пресет CBBE в mods\\body_studio\\presets\\
+Synced CBBE preset to Body Studio: {}	Пресет CBBE передан в Body Studio: {}
+Saved preset (CBBE compat is yielding — switch to Off to apply via AM)	Пресет сохранён (сейчас мод уступает CBBE: выключите совместимость, чтобы применить его здесь)
+Applied CBBE preset: {}	Применён пресет CBBE: {}
+Saved CBBE preset for {who}: {}	Сохранён пресет CBBE для {who}: {}
+Synced starter preset to Body Studio: {}	Готовый пресет передан в Body Studio: {}
+Exported & synced preset to Body Studio: {}	Пресет сохранён и передан в Body Studio: {}
+Applied body preset: {}	Применён пресет тела: {}
+Saved body preset for {who}: {}	Сохранён пресет тела для {who}: {}
+Body Height Scale for {who}: {val_text} (range 0.50x to 2.00x). Left/Right or drag bar to scrub; Shift/LT fine, Ctrl/RT fast, R-Click/X reset.	Рост, {who}: {val_text} (от 0.50x до 2.00x). Влево/вправо или мышью за полосу; Shift/LT — точно, Ctrl/RT — быстро, правая кнопка мыши/X — сброс.
+Body Height Scale	Рост
+ON: temporarily yields Height & Head Scale to 1.00x during bbc-mods / Hot-CofVIe intimacy scenes so attached props stay aligned. OFF: keeps your custom Body & Head Scale during intimacy.	Вкл.: на время сцен близости bbc-mods / Hot-CofVIe рост и голова становятся 1.00x, чтобы предметы были на месте. Выкл.: остаётся ваш размер.
+Restore Height to Vanilla (1.00x)	Вернуть рост из игры (1.00x)
+Resets {who}'s height back to exact vanilla natural scale (1.00x) and removes any saved height override.	Возвращает рост из игры (1.00x), {who}, и стирает сохранённый.
+Set {who}'s height to {label}.	Рост, {who}: {label}.
+Dump Cloth & Hair State	Записать состояние ткани и волос
+Log	в журнал
+Writes {who}'s cloth simulation, hair collider and scale matrix state to viper_appearance_menu.log (for bug reports).	Пишет в viper_appearance_menu.log состояние ткани, волос и размеров, {who} (для сообщений об ошибках).
+Dump skeleton parts	Записать части скелета
+Writes {who}'s skeleton parts (ids, root bone, bone count) and what the skeleton guard did to viper_appearance_menu.log. The game stops at 1141 bones; the guard leaves out duplicate parts before that (for bug reports).	Пишет в viper_appearance_menu.log части скелета, {who}, и что с ними сделала защита (для сообщений об ошибках). Игра падает при 1141 кости; защита заранее убирает повторы.
+Height scale: {who}	Рост: {who}
+Reset scale during intimacy: ON (yields to 1.00x during intimacy)	Обычный размер в сценах близости: вкл.
+Reset scale during intimacy: OFF (keeps custom scale during intimacy)	Обычный размер в сценах близости: выкл.
+Restored {who}'s height to Vanilla (1.00x)	Рост снова из игры (1.00x): {who}
+{who} height: {:.2}x	{who}, рост: {}x
+Dumped {who} cloth & hair physics state to viper_appearance_menu.log	Состояние ткани и волос записано в viper_appearance_menu.log: {who}
+Dumped {who}'s skeleton parts to viper_appearance_menu.log	Части скелета записаны в viper_appearance_menu.log: {who}
+Head Size Scale for {who}: {val_text} (25% Pinhead to 300% Donkey Kong Mode). Left/Right or drag bar to scrub; Shift/LT fine, Ctrl/RT fast, R-Click/X reset.	Размер головы, {who}: {val_text} (от 25% до 300%). Влево/вправо или мышью за полосу; Shift/LT — точно, Ctrl/RT — быстро, правая кнопка мыши/X — сброс.
+Head Size Scale	Размер головы
+Restore Head Size to Vanilla (100%)	Вернуть голову из игры (100%)
+Resets {who}'s head size back to exact Vanilla (100%) so it scales seamlessly with body height.	Возвращает размер головы из игры (100%), {who}.
+Set {who}'s head size to {label}.	Размер головы, {who}: {label}.
+Head size scale: {who}	Размер головы: {who}
+Restored {who}'s head size to Vanilla (100%)	Размер головы снова из игры (100%): {who}
+{who} head size: {}%	{who}, размер головы: {}%
+Mirror to All Jiggle Parts	Одинаково для всех зон
+ON: Master Jiggle mirrors identically across all 5 zones (Breasts, Butt/Glutes, Thighs, Belly/Stomach, Male Genitals — 23 bones). OFF: tune each part independently below.	Вкл.: общее значение действует на все 5 зон (грудь, ягодицы, бёдра, живот, мужские гениталии). Выкл.: каждая зона настраивается отдельно ниже.
+Master	Общее
+Breasts Jiggle	Грудь
+Master / Breasts jiggle physics for {who} (0% Off to 250% Maximum; 100% = Vanilla). Left/Right or drag bar to scrub; R-Click/X reset.	Покачивание общее / груди, {who} (от 0% до 250%, 100% — как в игре). Влево/вправо или мышью за полосу; правая кнопка мыши/X — сброс.
+Butt	Ягодицы
+Glutes Jiggle	ягодицы
+Butt / Glutes jiggle physics (0%..250%; detaches from Mirror All when edited).	Покачивание ягодиц (0%..250%). Если изменить, зона отвязывается от общего значения.
+Thighs Jiggle	Покачивание бёдер
+Thighs jiggle physics (0%..250%; detaches from Mirror All when edited).	Покачивание бёдер (0%..250%). Если изменить, зона отвязывается от общего значения.
+Belly	Живот
+Stomach Jiggle	живот
+Belly / Stomach jiggle physics (0%..250%; detaches from Mirror All when edited).	Покачивание живота (0%..250%). Если изменить, зона отвязывается от общего значения.
+Male Genitals Jiggle	Покачивание гениталий
+Male Genitals jiggle physics (0%..250%; detaches from Mirror All when edited).	Покачивание мужских гениталий (0%..250%). Если изменить, зона отвязывается от общего значения.
+Restore All Jiggle to Vanilla (100%)	Вернуть покачивание из игры (100%)
+Resets all 5 jiggle zones on {who} back to Vanilla (100%).	Возвращает все 5 зон к значению из игры (100%), {who}.
+Set {who}'s master jiggle to {label}.	Общее покачивание, {who}: {label}.
+Jiggle physics (All Parts): {who}	Физика покачивания: {who}
+Jiggle: mirroring Master Jiggle to ALL 5 body parts	Покачивание: общее значение для всех 5 зон
+Jiggle: per-part independent mode active	Покачивание: каждая зона отдельно
+Restored {who}'s jiggle to Vanilla (100%)	Покачивание снова из игры (100%): {who}
+{who} jiggle: {}%	{who}, покачивание: {}%
+Alignment step: {}	Шаг выравнивания: {}
+{who} alignment: {}	{who}, положение: {}
+Reset {who}'s scene alignment to 0 cm	Положение сброшено на 0 см: {who}
+{active}/38 active	активно: {active}/38
+Preset	Пресет
+{total} sliders	ползунков: {total}
+{cnt}/{total} active	активно: {cnt}/{total}
+Face sculptor: {who}	Скульптор лица: {who}
+{who} face: {}	{who}, лицо: {}
+{} (range {}). Left/Right or drag bar to scrub; Shift/LT fine, Ctrl/RT fast, R-Click/X reset.	{} (пределы: {}). Влево/вправо или мышью за полосу; Shift/LT — точно, Ctrl/RT — быстро, правая кнопка мыши/X — сброс.
+Disabled	Выключено
+Yielding to 1.00x	Уступает (1.00x)
+Standby	Ожидание
+{:+.1} cm	{} см
+Auto-align scaled peds in intimacy	Авто-выравнивание в сценах близости
+Status: {auto_status}. Detects live Pelvis<->Pelvis, Oral (Head<->Pelvis), and Hand<->Pelvis contact in vanilla space and smoothly aligns scaled characters (up to +/-{} cm).	Состояние: {auto_status}. Находит соприкосновение персонажей в сцене и плавно сводит персонажей разного роста (до ±{} см).
+Auto-align contact mode	Что выравнивать
+Cycles contact anchor detection: Auto (Pelvis / Oral / Hand), Pelvis<->Pelvis, Oral (Mouth<->Pelvis), or Hand<->Pelvis.	Перебирает: авто, таз с тазом, рот с тазом, рука с тазом.
+Auto-reset manual alignment on scene end	Сбрасывать ручную правку после сцены
+ON (default): automatically clears manual X/Y/Z alignment back to 0 cm when walking > 1.25 m away after a scene, entering a vehicle, or opening the Wardrobe.	Вкл. (по умолчанию): ручное смещение X/Y/Z возвращается к 0 см, если после сцены отойти дальше 1.25 м, сесть в машину или открыть гардероб.
+Targeting & diagnostic HUD	Показывать данные выравнивания
+Shows a live on-screen readout of active auto-align target, partner distance, bone gap (dx/dy/dz mm), applied auto-align offset vs max limit, and manual offset.	Показывает на экране цель выравнивания, расстояние до партнёра, зазор между костями (мм), автоматическое смещение и его предел, ручное смещение.
+Height Offset (Z)	Высота (Z)
+Manual vertical offset for {who} (-150 cm to +150 cm), {step_lbl} per step; hold Shift / LT for 1/5 steps. Stacks additively with Auto-align.	Сместить по высоте, {who} (от -150 до +150 см), шаг {step_lbl}; с Shift / LT — пятая часть шага. Складывается с авто-выравниванием.
+Manual forward/back offset for {who} (-100 cm to +100 cm), {step_lbl} per step; hold Shift / LT for 1/5 steps. Stacks additively with Auto-align.	Сместить вперёд/назад, {who} (от -100 до +100 см), шаг {step_lbl}; с Shift / LT — пятая часть шага. Складывается с авто-выравниванием.
+Manual left/right offset for {who} (-100 cm to +100 cm), {step_lbl} per step; hold Shift / LT for 1/5 steps. Stacks additively with Auto-align.	Сместить влево/вправо, {who} (от -100 до +100 см), шаг {step_lbl}; с Shift / LT — пятая часть шага. Складывается с авто-выравниванием.
+Reset Manual Alignment to 0 cm	Сбросить ручную правку на 0 см
+Clears all manual X/Y/Z alignment offsets for {who}.	Стирает ручное смещение по X/Y/Z: {who}.
+Manual step size	Шаг правки
+How far one press moves the character, in this menu and with the align_* hotkeys: 1 mm, 5 mm (default), 1 cm or 2 cm. Select to cycle; also bindable as align_step.	Насколько одно нажатие двигает персонажа, здесь и клавишами align_*: 1 мм, 5 мм (по умолчанию), 1 см или 2 см. Выберите, чтобы сменить; можно назначить клавишу align_step.
+Scene alignment: {who}	Положение в сцене: {who}
+Auto-align scaled peds in intimacy: ON	Авто-выравнивание в сценах близости: вкл.
+Auto-align scaled peds in intimacy: OFF	Авто-выравнивание в сценах близости: выкл.
+Auto-align contact mode: {}	Что выравнивать: {}
+Auto-reset alignment on scene end: ON	Сброс правки после сцены: вкл.
+Auto-reset alignment on scene end: OFF	Сброс правки после сцены: выкл.
+Auto-align targeting HUD: ON	Данные выравнивания: вкл.
+Auto-align targeting HUD: OFF	Данные выравнивания: выкл.
+Face Sculptor  ›  {who}	Скульптор лица › {who}
+Body Sliders  ›  {who}	Ползунки тела › {who}
+Body Scale  ›  {who}	Рост › {who}
+Head Size  ›  {who}	Размер головы › {who}
+5-Zone Jiggle  ›  {who}	Покачивание, 5 зон › {who}
+Intimacy & Scene Alignment  ›  {who}	Положение в сцене › {who}
+Left/Right, D-Pad or Left Stick: ±1 (hold to scroll) | LT Fine / RT Fast | LB/RB Zoom | X Reset | B Back	Влево/вправо, крестовина или левый стик: ±1 (держать — быстрее) | LT точно / RT быстро | LB/RB приближение | X сброс | B назад
+[Worn]	[Надето]
+{worn_tag}{} ({} styles)	{worn_tag}{} (вариантов: {})
+Remove	Снять
+Strip All Clothing (Naked)	Снять всю одежду
+Worn Pieces (Remove)	Надетые вещи (снять)
+Remove All Body & Genital Hair	Убрать все волосы на теле
+Body & Genital Hair	Волосы на теле
+Reset Scale in Intimacy: ON (click to Keep)	Обычный размер в сценах: вкл.
+Reset Scale in Intimacy: OFF (Keeping Scale)	Обычный размер в сценах: выкл.
+Height Scale	Рост
+Face Sculptor	Скульптор лица
+Breast Jiggle Physics	Покачивание груди
+Facial hair	Волосы на лице
+Beard	Борода
+Head Hair & Colors	Волосы и их цвет
+Eyebrows	Брови
+Face	Лицо
+Eyebrows, Lashes & Eyes	Брови, ресницы и глаза
+Makeup & Nails	Макияж и ногти
+Scars	Шрамы
+Tattoos, Piercings & Marks	Татуировки, пирсинг и следы
+Tops, Jackets & Bras	Верх, куртки и бюстгальтеры
+Bottoms, Dresses & Shoes	Низ, платья и обувь
+Saved Presets	Сохранённые пресеты
+NPC Outfits	Наряды NPC
+CBBE: Clear Old Body Shape Morphs	CBBE: убрать старые формы тела
+Body Hair: Shave	Волосы на теле: сбрить
+Remove All	Убрать все
+Variant	Вариант
+Clothing: Cycle Next Worn Variant	Одежда: следующий вариант
+Restore Original Outfit	Вернуть прежний наряд
+Worn Variants & Tools	Варианты и инструменты
+Wardrobe: {} ({style_nm})	Гардероб: {} ({style_nm})
+No worn clothing piece has alternate variants	У надетых вещей нет других вариантов
+Wardrobe body/genital hair synced	Волосы на теле обновлены в гардеробе
+Preserved Wardrobe Appearance Menu edits	Изменения Appearance Menu из гардероба сохранены
+Preserved body/genital hair after Wardrobe	Волосы на теле сохранены после гардероба
+Wardrobe: removed {clean_lbl}	Гардероб: снято {clean_lbl}
+Wardrobe: {clean_lbl}{style_suffix}	Гардероб: {clean_lbl}{style_suffix}
+[Worn] {clean_lbl}	[Надето] {clean_lbl}
+Wardrobe preview restored	Примерка в гардеробе отменена
+Wardrobe: restored {who_name}'s height to Vanilla (1.00x)	Гардероб: рост снова из игры (1.00x), {who_name}
+Wardrobe: {who_name} height set to {mult:.2}x	Гардероб: рост {mult}x, {who_name}
+Wardrobe: restored {who_name}'s head size to Vanilla (100%)	Гардероб: размер головы снова из игры (100%), {who_name}
+Wardrobe: {who_name} head size set to {}%	Гардероб: размер головы {}%, {who_name}
+Wardrobe: restored {who_name}'s breast jiggle to Vanilla (100%)	Гардероб: покачивание груди снова из игры (100%), {who_name}
+Wardrobe: {who_name} breast jiggle set to {}%	Гардероб: покачивание груди {}%, {who_name}
+Wardrobe: {who_name} face set to {}	Гардероб: {who_name}, лицо: {}
+Wardrobe: Reset scale during intimacy ON	Гардероб: обычный размер в сценах близости вкл.
+Wardrobe: Reset scale during intimacy OFF (keeps custom scale)	Гардероб: обычный размер в сценах близости выкл.
+Remove:	Снять:
+Wardrobe: removed {clean}	Гардероб: снято {clean}
+Removed	Снято
+Wardrobe: stripped all clothing	Гардероб: вся одежда снята
+Wardrobe preview: {}	Гардероб, примерка: {}
+Wardrobe: {label}	Гардероб: {label}
+All IDs	Все ID
+Took off: {label}	Снято: {label}
+{} packs	паков: {}
+Close	Закрыть
+From the launcher	Из лаунчера
+Outfit	Наряд
+Preset & persist mode: Full (clothes + body + morphs + hair)	Режим пресетов: полный (одежда, тело, формы, волосы)
+Preset & persist mode: Clothing Only (keeping hair/skin/body/tattoos)	Режим пресетов: только одежда (волосы, кожа, тело и татуировки остаются)
+Preset & persist mode: Body Only (persisting body/morphs/body hair; clothes free for wardrobe)	Режим пресетов: только тело (одежда свободна для гардероба)
+Preset & persist mode: Off (nothing is put back automatically; Wear loads the whole preset)	Режим пресетов: выкл. (само ничего не возвращается; «Надеть» ставит весь пресет)
+This preset is gone (moved or deleted outside the menu)	Этого пресета больше нет (перемещён или удалён не через меню)
+Jason + Lucia	Джейсон и Люсия
+key {}	клавиша {}
+persist: {pin}	держать: {pin}
+Opens this preset: wear, persist across switches/loads, hotkey, rename, move or delete it.	Открывает пресет: надеть, держать при переключении и загрузке, назначить клавишу, переименовать, переместить или удалить.
+Asks for a name, then saves everything: the character, all clothes, and the whole body.	Спрашивает имя и сохраняет всё: персонажа, всю одежду и всё тело.
+Save current look here...	Сохранить облик сюда...
+New folder...	Новая папка...
+Asks for a name, then makes a folder here.	Спрашивает имя и создаёт здесь папку.
+Cycles Full / Clothing Only / Body Only / Off. Full: loads & persists everything. Clothing Only: clothes/accessories only (keeps hair/skin/body/tattoos). Body Only: persists body parts, morphs & body/genital hair while leaving clothes free for the regular wardrobe. Off: nothing is put back automatically (pinned presets, Body Only profile, body hair, anchor, fallback outfit); Wear still loads the whole preset.	Полный / Только одежда / Только тело / Выкл. Полный: ставит и держит всё. Только одежда: волосы, кожа, тело и татуировки не меняются. Только тело: держатся части и формы тела, одежда свободна для гардероба игры. Выкл.: мод ничего не возвращает сам, но «Надеть» по-прежнему ставит весь пресет.
+folder, {}	папка, {}
+A folder of presets.	Папка с пресетами.
+Presets made in the launcher. They change only the clothes.	Пресеты из лаунчера. Они меняют только одежду.
+Rename this folder...	Переименовать папку...
+Closes the menu and asks for a new name.	Закрывает меню и спрашивает новое имя.
+Delete this folder	Удалить папку
+Deletes the folder and every preset in it. Asks once more.	Удаляет папку и все пресеты в ней. Спросит ещё раз.
+No presets here	Здесь нет пресетов
+Save a look first: open the menu and choose Presets.	Сначала сохраните облик: откройте меню и выберите «Пресеты».
+Folders can't go deeper	Глубже папки создавать нельзя
+This preset can't be read	Этот пресет не читается
+Delete {} presets: press Enter again	Удалить ({})? Нажмите Enter ещё раз
+Folder deleted: {}	Папка удалена: {}
+Preset name	Имя пресета
+No look recorded for this offline character yet	Облик этого персонажа ещё не записан
+Preset saved: {}	Пресет сохранён: {}
+Folder	Папка
+Folder name	Имя папки
+Puts these clothes on. Made in the launcher; change or delete it there.	Надевает эту одежду. Создан в лаунчере; там же его можно изменить или удалить.
+Loads everything: the character, all clothes and the whole body.	Ставит всё: персонажа, всю одежду и всё тело.
+Loads everything: the character, all clothes and the whole body. Preset & persist mode is Off, so nothing puts it back automatically later.	Ставит всё: персонажа, всю одежду и всё тело. Режим пресетов выключен, поэтому потом ничего не вернётся само.
+Clothing Only mode: puts on clothes/accessories while keeping current hair, skin, face, body, morphs, and tattoos.	Режим «Только одежда»: надевает одежду и аксессуары, а волосы, кожа, лицо, тело и татуировки остаются.
+Body Only mode: applies body parts, morphs, and body/genital hair while keeping current wardrobe clothes untouched.	Режим «Только тело»: ставит части и формы тела и волосы на теле, а одежда остаётся как есть.
+Wear Preset {}	Надеть пресет {}
+Wear	Надеть
+{} pieces, wearing now	вещей: {}, сейчас надето
+Hotkey	Клавиша
+Choose to go through the five preset hotkeys. The keys themselves are set in the launcher.	Выберите, чтобы перебрать пять клавиш пресетов. Сами клавиши назначаются в лаунчере.
+Persist for character	Держать на персонаже
+Auto-reapplies this preset for Jason or Lucia across character switches, save loads, and forced outfit changes.	Сам надевает этот пресет на Джейсона или Люсию после переключения, загрузки и когда игра меняет наряд.
+Replace with the look now	Записать сюда нынешний облик
+Keeps the name, but saves how this character looks now in it. The old look is lost.	Имя останется, а в пресет запишется то, как персонаж выглядит сейчас. Прежний облик пропадёт.
+Rename...	Переименовать...
+Move to a folder	Переместить в папку
+Puts this preset in another folder.	Переносит пресет в другую папку.
+Delete	Удалить
+Asks once more. A deleted preset can't be brought back.	Спросит ещё раз. Удалённый пресет не вернуть.
+Preset persistence ({}): {pin} (native redirect active)	Держать пресет ({}): {pin} (работает замена персонажа)
+Preset persistence ({}): {pin}	Держать пресет ({}): {pin}
+No folder	Без папки
+Moves the preset here.	Переносит пресет сюда.
+No other folders	Других папок нет
+Make one first: New folder.	Сначала создайте её: «Новая папка».
+Move to	Куда переместить
+Delete: press Enter again	Удалить: нажмите Enter ещё раз
+Preset deleted: {}	Пресет удалён: {}
+The names are too long	Имена слишком длинные
+Preset moved	Пресет перемещён
+No preset has hotkey {}	Ни у одного пресета нет клавиши {}
+Wearing preset (clothing only): {}	Надет пресет (только одежда): {}
+Wearing preset (body only): {}	Надет пресет (только тело): {}
+Staged preset for {who_name}: {} (applies on spawn/switch)	Пресет подготовлен для {who_name}: {} (применится при появлении)
+Applied staged edits for {who_name}	Подготовленные изменения применены: {who_name}
+Restored partner preset: {}	Пресет напарника снова надет: {}
+Restored preset: {}	Пресет снова надет: {}
+Restored {who_name}'s body profile	Профиль тела восстановлен: {who_name}
+Restored body profile (Body Only)	Профиль тела восстановлен (только тело)
+Restored partner body/genital hair	Волосы на теле напарника восстановлены
+Restored body/genital hair	Волосы на теле восстановлены
+Kept partner anti-reset anchor accessory	На напарнике оставлена одна мелочь (от сброса)
+Kept anti-reset anchor accessory	Оставлена одна мелочь (от сброса)
+The clothing list isn't ready yet. Try again in a moment.	Список одежды ещё не готов. Попробуйте чуть позже.
+Removed {worn} earring/piercing piece(s)	Снято серёг и пирсинга: {worn}
+Removed {from_saved} saved earring/piercing piece(s)	Убрано из сохранённого серёг и пирсинга: {from_saved}
+No earrings or piercings to remove	Серёг и пирсинга нет
+Removed stale floating anchor accessory	Убран зависший лишний аксессуар
+Restored outfit after forced fallback	Наряд восстановлен: игра его сбросила
+Type a name first	Сначала введите имя
+Windows keeps that name for itself	Это имя Windows держит для себя
+The names are too long, or the folders too deep	Имена слишком длинные или папки слишком глубокие
+That name is taken	Такое имя уже есть
+the names are too long	имена слишком длинные
+0.50x (Half)	0.50x (вдвое ниже)
+0.75x (Short)	0.75x (низкий)
+0.90x (Slightly short)	0.90x (чуть ниже)
+1.10x (Tall)	1.10x (высокий)
+1.25x (Very tall)	1.25x (очень высокий)
+1.50x (Giant)	1.50x (великан)
+2.00x (2x Max)	2.00x (вдвое выше)
+1.00x (Vanilla)	1.00x (как в игре)
+1.25x (Tall)	1.25x (высокий)
+25% (Pinhead)	25% (с булавку)
+50% (Tiny Head)	50% (крошечная)
+75% (Small)	75% (маленькая)
+125% (Large)	125% (крупная)
+150% (Big Head)	150% (большая)
+200% (Huge Head)	200% (огромная)
+250% (Giant Head)	250% (гигантская)
+300% (Donkey Kong Mode)	300% (как у мультяшки)
+50% (Tiny)	50% (крошечная)
+100% (Vanilla)	100% (как в игре)
+200% (Huge)	200% (огромная)
+250% (Giant)	250% (гигантская)
+Breasts	Грудь
+Glutes	Ягодицы
+Thighs	Бёдра
+Stomach	Живот
+Genitals (Male)	Гениталии (мужские)
+Restore Jiggle to Vanilla (100%)	Вернуть покачивание из игры (100%)
+25% (Very Firm)	25% (очень упруго)
+50% (Firm)	50% (упруго)
+75% (Subtle)	75% (слегка)
+125% (Soft)	125% (мягко)
+150% (Bouncy)	150% (заметно)
+175% (Very Bouncy)	175% (сильно)
+200% (High)	200% (очень сильно)
+250% (Maximum)	250% (максимум)
+0% (Off)	0% (выкл.)
+Pelvis <-> Pelvis	Таз с тазом
+Oral (Mouth <-> Pelvis)	Рот с тазом
+Hand <-> Pelvis	Рука с тазом
+Auto	Авто
+Pelvis ONLY	Только таз
+Oral ONLY	Только рот
+Hand ONLY	Только рука
+Idle (no close contact)	Ожидание (рядом никого)
+Oral (Head -> Partner Pelvis)	Рот к тазу партнёра
+Oral (Partner Head -> Pelvis)	Рот партнёра к тазу
+Hand -> Partner Pelvis	Рука к тазу партнёра
+Partner Hand -> Pelvis	Рука партнёра к тазу
+{} cm	{} см
+{mm} mm	{mm} мм
+0 cm (Default)	0 см (по умолчанию)
+X{:+.0} Y{:+.0} Z{:+.0} cm	X{} Y{} Z{} см
+Breasts & Chest	Грудь и грудная клетка
+Butt & Hips	Ягодицы и бёдра
+Waist, Belly & Abs	Талия, живот и пресс
+Legs & Arms	Ноги и руки
+Torso & Proportions	Торс и пропорции
+Continuous bust size, height, spacing, cleavage, roundness, and chest fullness/muscle.	Размер, высота, расстояние, ложбинка и округлость груди, полнота и мышцы грудной клетки.
+Continuous butt projection, fullness, glute lift, hip width, height, and curves.	Объём, полнота и подтянутость ягодиц, ширина, высота и изгиб бёдер.
+Continuous waist snatch, belly flatness/fullness, abs sculpt, and obliques.	Узкая талия, плоский или полный живот, рельеф пресса и косые мышцы.
+Continuous thigh, calf, upper arm, biceps, triceps, and forearm fullness/muscle.	Полнота и мышцы бёдер, икр, плеч, бицепсов, трицепсов и предплечий.
+Continuous shoulders, back/lats, neck thickness/traps, and head scale.	Плечи, спина, толщина шеи, трапеции и размер головы.
+Breast Size	Размер груди
+Wide)	широко)
+Cleavage	Ложбинка
+Push-Up	пуш-ап
+Breast Roundness	Округлость груди
+Chest Height	Высота груди
+Chest Fullness	Полнота груди
+Volume	Объём
+Chest	Грудь
+Pecs Muscle	Грудные мышцы
+Butt Shape	Форма ягодиц
+Projection	Выступ
+Butt Size	Размер ягодиц
+Fullness	Полнота
+Glute Muscle	Мышцы ягодиц
+Lift	Подтяжка
+Hip Width	Ширина бёдер
+Hip Height	Высота бёдер
+Hip Curves	Изгиб бёдер
+Hip Muscle	Мышцы бёдер
+Waist Width (Neg=Snatched)	Талия (меньше — уже)
+Belly (Neg=Flat, Pos=Full)	Живот (меньше — плоский)
+Abs	Пресс
+Core Sculpt	Рельеф корпуса
+Obliques	Косые мышцы
+Side Abs	Боковой пресс
+Thigh Thickness	Толщина бёдер
+Curves	Изгибы
+Thigh	Бедро
+Quad Muscle	Квадрицепс
+Calf Volume	Объём икр
+Calf Muscle	Мышцы икр
+Upper Arm Fullness	Полнота плеча
+Upper Arm Muscle	Мышцы плеча
+Biceps Peak	Пик бицепса
+Triceps Definition	Рельеф трицепса
+Forearm Fullness	Полнота предплечий
+Forearm Muscle	Мышцы предплечий
+Shoulder Width	Ширина плеч
+Mass	Масса
+Shoulder	Плечо
+Deltoid Muscle	Дельтовидная мышца
+Back Fullness	Полнота спины
+Lats Muscle	Широчайшие мышцы
+Neck Thickness	Толщина шеи
+Neck	Шея
+Traps Muscle	Трапеции
+Head Scale	Размер головы
+CBBE Curvy Hourglass	CBBE: песочные часы
+Classic CBBE silhouette: fuller bust, snatched waist, wide hips & lifted glutes inside GTA VI's clean rig envelope.	Классический силуэт CBBE: пышная грудь, узкая талия, широкие бёдра и подтянутые ягодицы.
+Fit Athletic Six-Pack	Спортивная, с прессом
+Toned athletic physique with defined abs, lifted glutes, lean waist, and sculpted arms/legs.	Подтянутая фигура: рельефный пресс, подтянутые ягодицы, узкая талия, крепкие руки и ноги.
+Bombshell Voluptuous (Uncapped)	Очень пышная (без ограничений)
+Ultra-curvy bombshell proportions pushing GTA VI's extended rig range cleanly without pelvis-shelf distortion.	Очень пышные формы на расширенных пределах ползунков, без искажений таза.
+Slim Petite	Стройная и миниатюрная
+Slender, petite frame with light curves and a narrow waist.	Тонкая, миниатюрная фигура с мягкими изгибами и узкой талией.
+Thick & Soft Curves (Uncapped)	Полная и мягкая (без ограничений)
+Full-figured curvy preset using GTA VI's heavy body channels cleanly.	Полная фигура с пышными формами.
+Fit Fantasy Body v3 (CBBE 3BBB)	Fit Fantasy Body v3 (CBBE 3BBB)
+Calibrated from the CBBE 3BBB Fit Fantasy Body v3 curve envelope.	Повторяет изгибы CBBE 3BBB Fit Fantasy Body v3.
+Athletic Muscular (Jason)	Атлет (Джейсон)
+Broad-shouldered athletic build with defined chest, abs, arms, and back.	Широкие плечи, рельефная грудь, пресс, руки и спина.
+Auto (CBBE/vi_body detected)	Авто: найден
+Auto (standalone)	Авто
+On (always yield body/morphs)	Вкл.
+Off (AM owns sliders)	Выкл.
+Head (Bone Shape)	Голова (кости)
+Jaw & Chin (Mesh)	Челюсть и подбородок
+Cheeks (Mesh)	Щёки
+Nose (Mesh)	Нос
+Lips (Mesh)	Губы
+Eyes (Bones)	Глаза (кости)
+Ears (Bones)	Уши (кости)
+Teeth (Bones)	Зубы (кости)
+Head & Neck (Bones)	Затылок и шея (кости)
+Head width, height, and depth on bm_head (composes with Head Size Scale 25%-300%).	Ширина, высота и глубина головы (складывается с размером головы 25%-300%).
+8 LOD0 head-mesh sliders for jaw & chin with tooth-protection masking.	8 ползунков челюсти и подбородка; зубы защищены.
+3 LOD0 head-mesh sliders for cheek fullness and zygomatic cheekbones.	3 ползунка полноты щёк и скул.
+4 LOD0 head-mesh sliders for nose width, length, tip height, and bridge.	4 ползунка: ширина и длина носа, высота кончика, переносица.
+2 LOD0 head-mesh sliders for lip fullness (seam stays shut) and mouth width.	2 ползунка: полнота губ (губы остаются сомкнутыми) и ширина рта.
+6 skinned bone sliders for eyeball size/position, iris size, and pupil size.	6 ползунков: размер и положение глаз, размер радужки и зрачка.
+6 skinned bone sliders for ear size/position, earlobes, and ear tips.	6 ползунков: размер и положение ушей, мочки, верхушки ушей.
+3 skinned bone sliders for upper & lower teeth position and size.	3 ползунка: положение и размер верхних и нижних зубов.
+3 skinned bone sliders for back of head, throat, and neck sides.	3 ползунка: затылок, горло и бока шеи.
+0% (Vanilla)	0% (как в игре)
+0.0 mm (Vanilla)	0.0 мм (как в игре)
+{mm:+.1} mm	{mm} мм
+{:+.0}% to {:+.0}%	от {}% до {}%
+{:+.1} mm to {:+.1} mm	от {} мм до {} мм
+Head Width	Ширина головы
+Widens or narrows the head bone (bm_head).	Делает голову шире или уже.
+Head Height	Высота головы
+Elongates or shortens the head bone (bm_head).	Делает голову выше или ниже.
+Head Depth	Глубина головы
+Adjusts front-to-back head depth (bm_head).	Меняет голову в направлении от лица к затылку.
+Jaw Size	Размер челюсти
+Overall jaw volume on the LOD0 head mesh (teeth protected).	Общий объём челюсти (зубы защищены).
+Jaw Width	Ширина челюсти
+Widens or tapers the jawline on the LOD0 head mesh.	Делает линию челюсти шире или уже.
+Jaw Forward	Челюсть вперёд
+Moves the jaw forward or back on the LOD0 head mesh.	Двигает челюсть вперёд или назад.
+Jaw Length	Длина челюсти
+Lengthens or raises the lower jaw contour.	Удлиняет или поднимает нижнюю челюсть.
+Chin Size	Размер подбородка
+Scales the chin volume around the pogonion.	Меняет объём подбородка.
+Chin Width	Ширина подбородка
+Broadens or sharpens chin width.	Делает подбородок шире или острее.
+Chin Forward	Подбородок вперёд
+Projects or recesses the chin tip forward.	Выдвигает подбородок вперёд или убирает назад.
+Chin Height	Высота подбородка
+Raises or lowers the chin height.	Поднимает или опускает подбородок.
+Cheek Fullness	Полнота щёк
+Full or hollow mid-cheeks on the LOD0 head mesh.	Полные или впалые щёки.
+Cheekbones Out	Скулы в стороны
+Pushes zygomatic cheekbones wider or narrower.	Делает скулы шире или уже.
+Cheekbone Height	Высота скул
+Raises or lowers cheekbone prominence.	Поднимает или опускает скулы.
+Nose Width	Ширина носа
+Narrows or widens nose alae on the LOD0 head mesh.	Делает крылья носа уже или шире.
+Nose Length (Shorter)	Длина носа (короче)
+Shortens nose tip projection (0 to -6 mm).	Укорачивает кончик носа (от 0 до -6 мм).
+Nose Tip Height	Высота кончика носа
+Turns the nose tip slightly upward or downward.	Немного поднимает или опускает кончик носа.
+Nose Bridge	Переносица
+Raises or recesses the upper nose bridge.	Поднимает или углубляет переносицу.
+Lip Fullness	Полнота губ
+Plumps or thins lips while keeping the lip seam shut.	Делает губы полнее или тоньше; они остаются сомкнутыми.
+Mouth Width	Ширина рта
+Widens or narrows the mouth corners.	Раздвигает или сближает уголки рта.
+Eye Size	Размер глаз
+Scales left & right eyeball bones uniformly.	Меняет размер обоих глаз одинаково.
+Eyes Apart	Расстояние между глазами
+Moves left & right eyes wider apart or closer together.	Раздвигает или сближает глаза.
+Eye Height	Высота глаз
+Raises or lowers both eyes.	Поднимает или опускает оба глаза.
+Eye Depth	Глубина глаз
+Moves eyes forward or deeper set.	Выдвигает глаза вперёд или сажает глубже.
+Iris Size	Размер радужки
+Scales left & right iris bones.	Меняет размер радужки обоих глаз.
+Pupil Size	Размер зрачков
+Dilates or constricts left & right pupil bones.	Расширяет или сужает зрачки обоих глаз.
+Ear Size	Размер ушей
+Scales both ears uniformly.	Меняет размер обоих ушей одинаково.
+Ears Out	Уши в стороны
+Flairs ears outward or tucks closer to the head.	Оттопыривает уши или прижимает к голове.
+Ear Height	Высота ушей
+Raises or lowers both ears.	Поднимает или опускает оба уха.
+Earlobe Size	Размер мочек
+Scales both earlobes.	Меняет размер обеих мочек.
+Ear Tips Height	Высота верхушек ушей
+Raises or lowers the upper ear tips.	Поднимает или опускает верхушки ушей.
+Ear Tips Out	Верхушки ушей в стороны
+Flares or tucks the upper ear tips.	Отводит или прижимает верхушки ушей.
+Raises or lowers upper & lower teeth roots.	Поднимает или опускает верхние и нижние зубы.
+Teeth Forward	Зубы вперёд
+Shifts teeth forward or recessed back.	Двигает зубы вперёд или назад.
+Teeth Size	Размер зубов
+Scales upper & lower teeth roots.	Меняет размер верхних и нижних зубов.
+Back of Head	Затылок
+Adjusts occipital cranium fullness (bm_occipitalis).	Меняет полноту затылка.
+Throat (Adam's Apple)	Горло (кадык)
+Adjusts throat projection (bm_throat2).	Меняет выступ кадыка.
+Neck Sides	Бока шеи
+Widens or narrows neck sides (bm_l/r_mastoid2).	Делает шею по бокам шире или уже.
+Restore Face to Vanilla	Вернуть лицо из игры
+Resets all 38 face sliders (17 LOD0 mesh + 21 face bones) back to Vanilla.	Возвращает все 38 ползунков лица к значениям из игры.
+Sculpted	Рельефное
+Sharp Jaw	Острая челюсть
+Chiseled cheekbones, defined jawline, sharper chin, and subtle nose refinement.	Точёные скулы, чёткая линия челюсти, острый подбородок, чуть тоньше нос.
+Soft	Мягкое
+Doll Face	Кукольное лицо
+Slightly larger eyes, fuller cheeks & lips, softer narrow jaw, petite nose.	Глаза чуть больше, щёки и губы полнее, узкая мягкая челюсть, маленький нос.
+Runway Model	Модель с подиума
+High prominent cheekbones, refined narrow nose, fuller lips, sleek jawline.	Высокие скулы, тонкий нос, полные губы, гладкая линия челюсти.
+Caricature	Карикатура
+Stylized	Стилизация
+Exaggerated playful proportions for screenshots and stylized looks.	Шуточные преувеличенные пропорции для скриншотов.
+T-shirts, shirts, hoodies and other things worn on the upper body.	Футболки, рубашки, худи и другой верх.
+Jackets, coats, vests and capes, worn over a top.	Куртки, пальто, жилеты и плащи поверх другой одежды.
+Pants, shorts, skirts, leggings and tights.	Брюки, шорты, юбки, леггинсы и колготки.
+Pieces that cover the whole body: dresses, swimsuits, costumes. They replace tops and bottoms.	Вещи на всё тело: платья, купальники, костюмы. Заменяют и верх, и низ.
+Bras, underwear, lingerie and socks.	Бюстгальтеры, нижнее бельё и носки.
+Shoes and boots.	Туфли, кроссовки и ботинки.
+Body armor for the torso, arms and legs.	Броня для торса, рук и ног.
+Hats, helmets, bandanas, headphones and wigs.	Шляпы, шлемы, банданы, наушники и парики.
+Sunglasses, glasses and goggles.	Солнечные, обычные и защитные очки.
+Masks and face wraps.	Маски и повязки на лицо.
+Gloves.	Перчатки.
+Necklaces, rings, watches, bracelets, piercings and body chains.	Ожерелья, кольца, часы, браслеты, пирсинг и цепочки на тело.
+Neck ties in every color the game has. Each tie has its own styles; choose one, then its color. They come from NPCs: the mod loads the NPC's clothes the first time you try one on.	Галстуки всех цветов, что есть в игре. У каждого свои варианты: выберите галстук, потом цвет. Они взяты у NPC: при первой примерке мод загружает одежду этого NPC.
+Ties made for a man's body (Jason).	Галстуки для мужского тела (Джейсон).
+Ties made for a woman's body (Lucia).	Галстуки для женского тела (Люсия).
+Ties the game doesn't mark for a man or a woman.	Галстуки, для которых игра не указывает, мужские они или женские.
+Backpacks, straps, loot bags and parachutes.	Рюкзаки, лямки, сумки для добычи и парашюты.
+Belt buckles and things hung on a belt.	Пряжки и то, что вешают на ремень.
+Holsters, gun straps, slings, cameras and lights.	Кобуры, оружейные ремни, камеры и фонари.
+Small things: badges, pins, patches, tags, neckwear (ties have their own section), towels, aprons.	Мелочи: значки, булавки, нашивки, бирки, то, что носят на шее (галстуки отдельно), полотенца, фартуки.
+Parts the game uses behind the scenes: ready-made settings, wounds, mannequins, layers of dirt. Many show nothing on their own.	То, что игра использует для себя: готовые настройки, раны, манекены, слои грязи. Сами по себе часто не видны.
+Pieces of a kind the mod has no section for.	Вещи, для которых у мода нет раздела.
+Kinds you gave your own name.	Виды, которым вы дали своё название.
+Kinds the mod knows nothing about. Try one on and give it a name.	Виды, о которых мод ничего не знает. Примерьте и дайте название.
+The body itself: head, eyes, teeth, upper and lower body, nails, nipples, genitals.	Само тело: голова, глаза, зубы, верх и низ тела, ногти, соски, гениталии.
+All 539 game body morph presets across 13 regions and 40 categories (breast & chest, butt, hips, belly, obliques, back, shoulders, neck, arms, thighs, calves, overall). One preset per category: choosing another replaces it, and presets save them.	Все 539 игровых форм тела: 13 областей и 40 разделов. В каждом разделе действует одна форма: новая заменяет прежнюю. Пресеты их сохраняют.
+Hair on the head, face and body. The style and the color of the same hair are side by side.	Волосы на голове, лице и теле. Причёска и цвет одних и тех же волос стоят рядом.
+Makeup for the face, eyes, lips and body.	Макияж для лица, глаз, губ и тела.
+Skin tone, tan, freckles, dirt, water and other layers on the skin.	Тон кожи, загар, веснушки, грязь, вода и другие слои на коже.
+Blood, bruises, scars, cuts, body paint and wounds drawn on the skin.	Кровь, синяки, шрамы, порезы, краска и раны на коже.
+Tattoos by place: where on the body, then which side.	Татуировки по местам: сначала часть тела, потом сторона.
+Piercings that are part of the body.	Пирсинг, который сделан частью тела.
+Nipples	Соски
+Both shapes and the skin color of nipples. Only for grown-up characters.	Форма и цвет сосков. Только для взрослых персонажей.
+Genitals	Гениталии
+Shapes, hair and hair color. Only for grown-up characters, and only if the lower body has room for them.	Форма, волосы и их цвет. Только для взрослых персонажей и если для них есть место в нижней части тела.
+Shape, grills, plaque and ready-made settings of the teeth.	Форма зубов, грилзы, налёт и готовые настройки.
+Eyeballs give the color. Eye caps are the lids around them.	Цвет задают глазные яблоки. Накладки — это веки вокруг них.
+Head	Голова
+Whole heads: another head is another face.	Головы целиком: другая голова — другое лицо.
+Upper body	Верх тела
+The skin and shape of the torso and arms under the clothes.	Кожа и форма торса и рук под одеждой.
+Lower body	Низ тела
+The skin and shape of the hips and legs under the clothes.	Кожа и форма бёдер и ног под одеждой.
+Fingernails and toenails.	Ногти на руках и ногах.
+Breast & chest	Грудь и грудная клетка
+Breast & chest morph presets: cosmetic volume, volume, weight, muscle, lift, spacing and height.	Формы груди: объём, вес, мышцы, подтяжка, расстояние и высота.
+Butt morph presets: volume, additive volume, weight and muscle.	Формы ягодиц: объём, дополнительный объём, вес и мышцы.
+Obliques (side waist) weight and muscle morph presets.	Вес и мышцы боков.
+Thigh weight, muscle and upper thigh width morph presets.	Вес, мышцы и ширина бёдер.
+Overall	Общее
+Whole-body morph presets: full body, weight, muscle and override.	Формы всего тела: общая, вес, мышцы и замена.
+Hairstyles, hair color, color of the skin under short hair, and hair accessories.	Причёски, цвет волос, цвет кожи под короткими волосами и украшения для волос.
+Eyebrow hair, its color, and eyebrow makeup.	Волосы бровей, их цвет и макияж.
+Eyelashes, their color, and lash makeup.	Ресницы, их цвет и макияж.
+Skin tone	Тон кожи
+The color of all skin. Pick the one that matches the head.	Цвет всей кожи. Выберите тот, что совпадает с головой.
+Tan	Загар
+Suntan, sunburn, spray tan and peeling skin.	Загар, ожог, автозагар и шелушение.
+Wet	Влага
+Water, oil and lotion: makes the skin shiny.	Вода, масло и лосьон: кожа блестит.
+Dirt	Грязь
+Dirt and mud on the skin.	Грязь на коже.
+Pigment	Пигмент
+Freckles, moles, liver spots, mottling and vitiligo.	Веснушки, родинки, пигментные пятна и витилиго.
+Other marks	Другие следы
+Skin layers without a name. A set is the same mark for the head, body and legs.	Слои кожи без названия. Набор — один и тот же след для головы, тела и ног.
+Dead body	Мёртвое тело
+Marks the game puts on dead people.	Следы, которые игра рисует на мёртвых.
+Ready-made settings for other parts. Most show nothing on their own.	Готовые настройки для других частей. Сами по себе часто не видны.
+Open wounds on parts of the body.	Открытые раны на разных частях тела.
+Dirt and paint	Грязь и краска
+Layers of dirt and paint on clothes.	Слои грязи и краски на одежде.
+Any place	Любое место
+Tattoos whose place the mod couldn't find out.	Татуировки, для которых мод не нашёл места.
+Main characters	Главные герои
+The main characters as NPC models.	Главные герои как модели NPC.
+Story characters	Герои сюжета
+Everyone with a name in the story.	Все, у кого в сюжете есть имя.
+Men you meet in the streets, by who they are and how rich they look.	Мужчины с улиц: кто они и насколько богато выглядят.
+Women you meet in the streets, by who they are and how rich they look.	Женщины с улиц: кто они и насколько богато выглядят.
+Workers: men	Работники: мужчины
+Men at work: police, drivers, shop and bar staff, guards.	Мужчины на работе: полиция, водители, продавцы, бармены, охрана.
+Workers: women	Работники: женщины
+Women at work: police, drivers, shop and bar staff, guards.	Женщины на работе: полиция, водители, продавцы, бармены, охрана.
+Gangs: men	Банды: мужчины
+Gang members.	Участники банд.
+Gangs: women	Банды: женщины
+Mission: men	Миссии: мужчины
+Men made for one mission. The name is the game's short name of the mission.	Мужчины для одной миссии. Название — короткое имя миссии в игре.
+Mission: women	Миссии: женщины
+Women made for one mission. The name is the game's short name of the mission.	Женщины для одной миссии. Название — короткое имя миссии в игре.
+People from discoveries, puzzles and secrets, by the game's short names.	Люди из открытий, загадок и секретов, под короткими именами из игры.
+Unnamed: men	Без имени: мужчины
+Men whose names the game doesn't keep. Numbered; those with most outfits come first.	Мужчины, чьих имён в игре нет. Пронумерованы; сначала те, у кого больше нарядов.
+Unnamed: women	Без имени: женщины
+Women whose names the game doesn't keep. Numbered; those with most outfits come first.	Женщины, чьих имён в игре нет. Пронумерованы; сначала те, у кого больше нарядов.
+Unnamed: workers, men	Без имени: работники, мужчины
+Men at work whose names the game doesn't keep.	Мужчины на работе, чьих имён в игре нет.
+Unnamed: workers, women	Без имени: работники, женщины
+Women at work whose names the game doesn't keep.	Женщины на работе, чьих имён в игре нет.
+Unnamed: story men	Без имени: мужчины из сюжета
+Men from story scenes whose names the game doesn't keep.	Мужчины из сцен сюжета, чьих имён в игре нет.
+Unnamed: story women	Без имени: женщины из сюжета
+Women from story scenes whose names the game doesn't keep.	Женщины из сцен сюжета, чьих имён в игре нет.
+Models that fit no other section.	Модели, которые не подошли ни к одному разделу.
+Mammals	Млекопитающие
+Dogs, cats, deer, bears, big cats, dolphins and more.	Собаки, кошки, олени, медведи, крупные кошки, дельфины и другие.
+Birds	Птицы
+All birds. They may not be able to fly while you play them.	Все птицы. Летать, пока вы ими играете, они могут не уметь.
+Fish and sea	Рыбы и морские животные
+Fish and sea animals. They may need water to move.	Рыбы и морские животные. Чтобы двигаться, им может быть нужна вода.
+Reptiles	Рептилии
+Alligators, snakes, turtles and lizards.	Аллигаторы, змеи, черепахи и ящерицы.
+Amphibians	Земноводные
+Frogs and toads.	Лягушки и жабы.
+Crabs	Крабы
+Crabs.	Крабы.
+Insects	Насекомые
+Insects.	Насекомые.
+Wearing preset: {}. Choose to open it.	Надет пресет: {}. Выберите, чтобы открыть его.
+{} (changed)	{} (изменён)
+Last preset put on: {}. Something was changed since. Choose to open it.	Последний надетый пресет: {}. С тех пор что-то изменилось. Выберите, чтобы открыть его.
+Not wearing a saved preset. Last one put on this character: {}. Choose to open it.	Сохранённый пресет не надет. Последний на этом персонаже: {}. Выберите, чтобы открыть его.
+Not wearing a saved preset. Wear one and its folder path shows here.	Сохранённый пресет не надет. Наденьте любой, и здесь появится его папка.
+the model's file can't be read (at most 16 MB)	файл модели не читается (не больше 16 МБ)
+This works only on grown-up people	Это работает только на взрослых людях
+They are in a vehicle	Этот человек в машине
+This person	Этот человек
+This person was not replaced	Этого человека не заменяли
+This person is gone	Этого человека больше нет
+Can't make this character: {e}	Не получилось создать этого персонажа: {e}
+The new character is gone	Нового персонажа больше нет
+The clothes didn't load in time	Одежда не загрузилась вовремя
+Full	Полный
+Clothing Only	Только одежда
+Body Only	Только тело
+Off	Выкл.
+The scan stops after this group	Поиск остановится после этой группы
+the game closed during this group	игра закрылась на этой группе
+The scan is done. Delete scan_state.txt to start over	Поиск закончен. Чтобы начать заново, удалите scan_state.txt
+The clothing list can't be read yet	Список одежды пока не читается
+Scan from model {at} of {}. Ctrl+F8 stops it	Поиск с модели {at} из {}. Ctrl+F8 останавливает
+Scan paused: you are another character now	Поиск на паузе: сейчас вы другой персонаж
+You are back	Вы вернулись
+Scan: {} of {} models, {} pieces seen	Поиск: модель {} из {}, найдено вещей: {}
+This version is not supported	Эта версия не поддерживается
+The game's sets changed. Delete the rescan_ files to start over	Наряды в игре изменились. Чтобы начать заново, удалите файлы rescan_
+All sets are collected	Все наряды собраны
+At most {:.0} min left	Осталось не больше {} мин
+Waiting for a quiet moment	Ждём спокойного момента
+This takes up to 90 s	Это займёт до 90 с
+Then the bar starts	Потом появится полоса
+{}%  {} of {} sets	{}%  {} из {} нарядов
+{} new pieces	новых вещей: {}
+Collecting paused: you are another character now	Сбор на паузе: сейчас вы другой персонаж
+Start?	Начать?
+Single	Одиночные
+Hoodie presets	Пресеты худи
+Left inner	Слева внутри
+Sleeve	Рукав
+Stubble	Щетина
+Cheekbone	Скула
+Wrist	Запястье
+Right inner	Справа внутри
+Forearms	Предплечья
+Weight	Вес
+Right forearm	Правое предплечье
+Ear	Ухо
+Right lower	Справа внизу
+Unsorted	Без раздела
+Liver spots	Пигментные пятна
+Whole	Целиком
+Water	Вода
+Sunburn	Солнечный ожог
+Muscle	Мышцы
+Oil	Масло
+Lip	Губа
+Collar	Воротник
+Peeling skin	Шелушение
+Lotion	Лосьон
+Style	Вариант
+Armpit hair	Волосы в подмышках
+Mottling	Мраморность
+Right back	Справа сзади
+Hip	Бедро
+Left foot	Левая ступня
+Right and left back	Справа и слева сзади
+General	Общее
+Hips	Бёдра
+Muscle width	Ширина мышц
+Mustache	Усы
+Upper arms	Плечи
+Tricep volume	Объём трицепса
+Body hair	Волосы на теле
+Spray tan	Автозагар
+Upper width	Ширина верха
+Doll skin	Кукольная кожа
+Override	Замена
+Cosmetic volume	Косметический объём
+Left front	Слева спереди
+Cameras	Камеры
+Ankle	Лодыжка
+Left outer	Слева снаружи
+Right and left	Справа и слева
+Shape	Форма
+Middle	Середина
+Buckles	Пряжки
+Paired parts	Парные части
+Body paint	Краска на теле
+Ribs	Рёбра
+Body chains	Цепочки на тело
+Whole body	Всё тело
+Capillaries	Капилляры
+Straps	Лямки
+Left lower	Слева внизу
+Old hair	Старые волосы
+Cheek	Щека
+Left back	Слева сзади
+Jaw	Челюсть
+Bicep volume	Объём бицепса
+Calves	Икры
+Ears	Уши
+Upper left ear	Верх левого уха
+Badges	Значки
+Knee	Колено
+Bruise	Синяк
+Forehead	Лоб
+Vitiligo	Витилиго
+Eyeliner	Подводка
+Shoulders	Плечи
+Combined	Вместе
+Cocaine	Кокаин
+Blood	Кровь
+Cuts	Порезы
+Vests	Жилеты
+Right outer	Справа снаружи
+Elbow	Локоть
+Wigs	Парики
+Parachutes	Парашюты
+Cracked skin	Потрескавшаяся кожа
+Suntan	Загар
+Temple	Висок
+Damage	Повреждения
+Chin hair	Волосы на подбородке
+Other clothes	Другая одежда
+Right brow	Правая бровь
+Freckles	Веснушки
+Apron	Фартук
+Neckwear	На шею
+Loadouts	Комплекты
+Mutton chops	Бакенбарды
+Accident	Авария
+Weight width	Ширина от веса
+Left forearm	Левое предплечье
+Hem presets	Пресеты подола
+Aprons	Фартуки
+Chest hair	Волосы на груди
+Drowned skin	Кожа утопленника
+Round volume	Круглый объём
+Mud	Грязь
+Left leg	Левая нога
+Blood loss	Потеря крови
+Abrasions	Ссадины
+Burned skin	Обожжённая кожа
+Fingers	Пальцы
+Blush	Румяна
+Definition	Рельеф
+Right hand	Правая кисть
+Plaque	Налёт
+Eyeshadow	Тени для век
+Right front	Справа спереди
+Cap color	Цвет накладок
+Leg hair	Волосы на ногах
+Bodysuits	Боди
+Right arm	Правая рука
+Blemishes	Пятна
+Upper right ear	Верх правого уха
+Left hand	Левая кисть
+Right leg	Правая нога
+Holsters	Кобуры
+Moles	Родинки
+Loot bags	Сумки для добычи
+Lips	Губы
+Lipstick	Помада
+Backpacks	Рюкзаки
+Brow	Бровь
+Heel presets	Пресеты каблуков
+Lights	Фонари
+Medical	Медицинское
+Glitter	Блёстки
+Fitted	Облегающее
+Tapes	Ленты
+Makeup color	Цвет макияжа
+Foot	Ступня
+Slings	Ремни через плечо
+Left brow	Левая бровь
+Additive volume	Дополнительный объём
+Anklets	Браслеты на ногу
+Whole torso	Весь торс
+Other shape	Другая форма
+Attachments	Насадки
+Right foot	Правая ступня
+Front	Спереди
+Hair color	Цвет волос
+Thumb	Большой палец
+Capes	Плащи
+Special case	Особый случай
+Full face	Всё лицо
+Right calf	Правая икра
+Glasses position	Положение очков
+Chin	Подбородок
+Nose	Нос
+Left calf	Левая икра
+Coats	Пальто
+Leg	Нога
+Gun straps	Оружейные ремни
+Spacing	Расстояние
+Height	Высота
+Left arm	Левая рука
+Eyeballs	Глазные яблоки
+Clothes layer presets	Пресеты слоёв одежды
+Collar size presets	Пресеты воротника
+Pins	Булавки
+Eye caps	Накладки на глаза
+Tags	Бирки
+Hat presets	Пресеты головных уборов
+Group {#}	Группа {#}
+Set {#}	Набор {#}
+Other {#}	Другое {#}
+Sunburn {#}	Солнечный ожог {#}
+Suntan {#}	Загар {#}
+Kind {}	Вид {}
+Woman {#}	Женщина {#}
+Man {#}	Мужчина {#}
+Type to search | Enter/A Select | B Back | F1 / L3+R3 Close	Печатайте для поиска | Enter/A выбрать | B назад | F1 / L3+R3 закрыть
+Enter/A Select | B Back | F1 / L3+R3 Close	Enter/A выбрать | B назад | F1 / L3+R3 закрыть
+Scene / intimacy alignment	Положение в сценах близости
+CBBE / External Body Mod compat	Совместимость с CBBE и модами тела
+Shave / remove genital & body hair	Сбрить волосы на теле и гениталиях
+Shave / Remove All	Сбрить всё
+Search:	Поиск:
+Nothing found	Ничего не найдено
+ON	ВКЛ
+OFF	ВЫКЛ
+On	Вкл.
+fixed	задано
+Enter: start	Enter: начать
+Esc: cancel	Esc: отмена
+Butt / Glutes Jiggle	Покачивание ягодиц
+Belly / Stomach Jiggle	Покачивание живота
+Master / Breasts Jiggle	Общее / грудь
+Forward / Back Offset (Y)	Вперёд/назад (Y)
+Left / Right Offset (X)	Влево/вправо (X)
+0% (Off / Frozen)	0% (выкл.)
+Auto (Pelvis / Oral / Hand)	Авто (по касанию)
+Breast Height (Perk / Sag)	Высота груди
+Breast Spacing (Close / Wide)	Расстояние между грудями
+Teeth Up / Down	Зубы вверх/вниз
+{n} presets	пресетов: {n}
+Save to the wardrobe	Сохранить в гардероб
+Clothes put on with this menu are lost like those taken from people in the street, unless saved. Saved ones hang in the wardrobe at home.	Одежда, надетая через это меню, пропадёт, как и снятая с прохожих, если её не сохранить. Сохранённая висит в гардеробе дома.
+Only for your own character	Только для своего персонажа
+The game keeps clothes for the character you play. Choose Current Player as the target.	Игра хранит одежду того, за кого вы играете. Выберите целью текущего игрока.
+Saved	Сохранено
+Not saved	Не сохранено
+Can't be saved	Нельзя сохранить
+Its pack is missing	Нет её пака
+It hangs in the wardrobe at home. Choose it to take it out of there.	Висит в гардеробе дома. Выберите, чтобы убрать оттуда.
+It hangs in the wardrobe at home.	Висит в гардеробе дома.
+Choose it to save it to the wardrobe at home.	Выберите, чтобы сохранить в гардероб дома.
+The game's wardrobe has no place for things of this kind.	В гардеробе игры нет места для вещей такого вида.
+It comes back to the wardrobe once its pack is installed again. Choose it to forget it.	Вернётся в гардероб, когда пак снова будет установлен. Выберите, чтобы забыть о ней.
+Save everything worn	Сохранить всё надетое
+Saves all clothes this character wears to the wardrobe at home.	Сохраняет всю одежду персонажа в гардероб дома.
+Nothing is worn	Ничего не надето
+Not saved to the wardrobe: {#}	Не сохранено в гардероб: {#}
+Saved to the wardrobe: {#}	Сохранено в гардероб: {#}
+Clothes that aren't saved: {#}. To keep them: Clothes > Save to the wardrobe.	Несохранённых вещей: {#}. Чтобы они не пропали: Одежда > Сохранить в гардероб.

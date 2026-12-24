@@ -63,6 +63,8 @@ pub struct View {
 #[derive(Default)]
 struct Screen {
     movie: Option<Movie>,
+    /// The language the movie was loaded for.
+    lang: usize,
     failed: bool,
     retry_misses: u8,
     want: Option<View>,
@@ -88,8 +90,18 @@ impl Shared {
     pub fn show(&self, g: &Game<'_>, view: View) {
         let Ok(mut s) = self.0.try_borrow_mut() else { return };
         s.want = Some(view);
+        if s.lang != crate::lang::now() {
+            // Another language has other letters. The old movie is only hidden: unloading it can hang the game.
+            if let Some(mut m) = s.movie.take() {
+                m.hide(g);
+                core::mem::forget(m);
+                s.shown = None;
+                s.retry_misses = 0;
+            }
+        }
         if s.movie.is_none() && !s.failed {
-            match g.load_movie(MOVIE) {
+            s.lang = crate::lang::now();
+            match g.load_movie(crate::lang::movie(MOVIE, true)) {
                 Ok(m) => s.movie = Some(m),
                 Err(e) => {
                     viper::log!("screen: {e}");
@@ -159,6 +171,8 @@ impl Screen {
             self.last_cursor = None;
             return;
         };
+        // Widths of the two texts below, in heights of their letters (18 and 17 pixels).
+        let (about, hints) = (crate::lang::lines(v.about.clone(), 1020.0 / 18.0), crate::lang::lines(v.hints.clone(), 760.0 / 17.0));
         let args = [
             MovieArg::Num(size().0 / 1920.0),
             MovieArg::Str(&v.title),
@@ -168,8 +182,8 @@ impl Screen {
             MovieArg::Str(&v.rows),
             MovieArg::Int(v.highlighted),
             MovieArg::Str(&v.style),
-            MovieArg::Str(&v.about),
-            MovieArg::Str(&v.hints),
+            MovieArg::Str(&about),
+            MovieArg::Str(&hints),
         ];
         match m.call(g, "root.wr_set", &args).and_then(|_| m.show(g)) {
             Ok(()) => {

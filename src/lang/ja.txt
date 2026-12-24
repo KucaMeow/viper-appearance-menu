@@ -1,0 +1,1341 @@
+# Appearance Menu in Japanese. English text, a tab, translation. See src/lang.rs.
+Rescan	再スキャン
+You don't need this to play: the list is built in. Use it only if a game update added new clothes.\n\nWHAT HAPPENS\n- You are moved high into the air and can't be hurt. Traffic is turned off.\n- The game loads the clothes of every NPC, one set after another. This takes about 50 minutes.\n- A progress bar stays on screen. What is found is saved all the time.\n- At the end you are put back where you were.\n\nBEFORE YOU START\n- Save your game and finish any mission.\n- Get out of your vehicle and stand in a quiet place.\n- Don't pause or minimise the game while it runs.\n\nTO STOP\n- Choose this row in the menu again. Next time it goes on from there.	プレイには不要です。一覧は最初から入っています。ゲームの更新で新しい服が追加されたときだけ使ってください。\n\n実行中の動き\n- キャラクターは空高く持ち上げられ、傷つくことはありません。車の通行は止まります。\n- ゲームが全NPCの服を1セットずつ読み込みます。約50分かかります。\n- 進行バーが画面に表示され続けます。見つかったものは随時保存されます。\n- 終わると元の場所に戻ります。\n\n始める前に\n- ゲームを保存し、ミッションを終えてください。\n- 乗り物から降りて、静かな場所に立ってください。\n- 実行中は一時停止や最小化をしないでください。\n\n止めるには\n- この行をもう一度選んでください。次回は続きから始まります。
+T-shirts	Tシャツ
+Tank tops	タンクトップ
+Shirts	シャツ
+Sweatshirts	スウェット
+Hoodies	パーカー
+Bodices	コルセット
+Jackets	ジャケット
+Gilets	ベスト
+Base layer tops	インナーシャツ
+Body armor	防弾ベスト
+Torso	胴体
+Arms	腕
+Legs	脚
+Pants	ズボン
+Shorts	ショートパンツ
+Skirts	スカート
+Leggings & tights	レギンスとタイツ
+Dresses	ドレス
+Full body	全身
+Costumes	コスチューム
+Swimsuits	水着
+Lingerie	ランジェリー
+Bras	ブラジャー
+Underwear	下着
+Socks	靴下
+Shoes	靴
+Boots	ブーツ
+Hats	帽子
+Helmets	ヘルメット
+Bandanas	バンダナ
+Sunglasses	サングラス
+Glasses	メガネ
+Goggles	ゴーグル
+Masks	マスク
+Face wraps	フェイスバンダナ
+Headphones	ヘッドホン
+Gloves	手袋
+Watches	腕時計
+Bracelets	ブレスレット
+Left bracelets	左手のブレスレット
+Necklaces	ネックレス
+Rings	指輪
+Piercings	ピアス
+Fingernails	手の爪
+Toenails	足の爪
+Earlobes	耳たぶ
+Towels	タオル
+Grills	グリルズ
+Other	その他
+Unsorted body	未分類の体
+Male lead	主人公（男性）
+Female lead	主人公（女性）
+Type to search	入力して検索
+Left	左
+Right	右
+Upper	上
+Lower	下
+Back	後ろ
+Center	中央
+Knuckles	指の関節
+the model	モデル
+the model's registry row	モデルの登録行
+the textures	テクスチャ
+the catalogue item	カタログの項目
+Save current sliders as CBBE Preset	今のスライダーをCBBEプリセットとして保存
+Return to last page	最後のページに戻る
+none yet	まだありません
+Close menu	メニューを閉じる
+Opens the page you used last again (this session), with the same row highlighted.	今回の起動で最後に使ったページを、同じ行で開き直します。
+Target character	対象キャラクター
+Choose who edits and presets apply to: Current Player, Jason, or Lucia. Live when spawned nearby; staged and auto-applied on spawn/switch when offline.	変更とプリセットを誰に使うかを選びます：現在のプレイヤー、Jason、Lucia。近くにいればすぐに反映され、いなければ登場時か切り替え時に反映されます。
+Current preset	現在のプリセット
+The preset this character wears now, with its folder path.	このキャラクターが今使っているプリセットと、そのフォルダーの場所です。
+Presets	プリセット
+Regular presets save the WHOLE look under a name: clothes, accessories, hair, makeup, tattoos and body parts, and put it all on again later. Not the same as CBBE presets (Body editor > Body sliders), which only hold body-slider shape values and are shared with VI Body Studio.	通常のプリセットは、服、アクセサリー、髪、メイク、タトゥー、体のパーツまで見た目全体を名前付きで保存し、後でそのまま戻します。体形だけを保存してVI Body Studioと共有するCBBEプリセット（体の編集 > 体のスライダー）とは別のものです。
+Favorites	お気に入り
+Your starred clothes, hair, makeup, tattoos and body morphs for this character. Press Tab (KB) or Y/Triangle (controller) while browsing to star any part.	このキャラクターのお気に入りの服、髪、メイク、タトゥー、体形です。一覧でTab（キーボード）またはY/三角（パッド）を押すと追加できます。
+Become any person or animal in the game, or go back to your own character.	ゲーム内のどんな人や動物にも変身できます。自分のキャラクターにも戻れます。
+Clothes	服
+See what you wear, take it off, and try on any clothes or accessories.	着ているものを確認して脱いだり、どんな服やアクセサリーでも試着できます。
+Body editor	体の編集
+Change the body itself: head, shape, hair, makeup, skin, tattoos.	体そのものを変えます：頭、体形、髪、メイク、肌、タトゥー。
+Custom models	自作モデル
+Clothes and body parts from your packs. Needs the mod Custom packs loader. They are listed only here, sorted as the game's own are.	パックの服と体のパーツです。Mod「Custom packs loader」が必要です。ここにだけ表示され、ゲームのものと同じように並びます。
+Put everything back	すべて元に戻す
+Gives this character the clothes and body from before the first change you made here.	ここで最初に変更する前の服と体に、このキャラクターを戻します。
+Settings	設定
+How trying on works, what the lists show, and a tool for debugging.	試着の動作、一覧に出すもの、デバッグ用ツール。
+Wearing now	現在の装着品
+Everything this character wears. Choose a piece to take it off.	このキャラクターが身につけているものすべてです。選ぶと外せます。
+Clothes that fit	合う服
+All clothes and accessories made for a man or a woman, whichever you are now.	今のキャラクターに合わせて、男性用または女性用の服とアクセサリーをすべて表示します。
+Next outfit of this body	この体の次の衣装
+Puts on the next complete outfit the game has for this character. Choose again for another.	ゲームがこのキャラクター用に持つ次の衣装一式を着せます。もう一度選ぶと別の衣装になります。
+All clothing	すべての服
+All clothes in the game by kind. Those made for another body may look wrong.	ゲーム内の全部の服を種類別に表示します。別の体用の服は不自然に見えることがあります。
+All accessories	すべてのアクセサリー
+Hats, glasses, masks, jewelry, bags and gear, by kind.	帽子、メガネ、マスク、アクセサリー、バッグ、装備を種類別に表示します。
+Ready-made outfits	完成衣装
+Complete outfits from the game. One replaces everything you wear.	ゲームの衣装一式です。選ぶと身につけているものがすべて入れ替わります。
+Search everything	全体から検索
+One long list of all clothes. Type a part of a name, color or ID.	すべての服を1つの長い一覧で表示します。名前、色、IDの一部を入力してください。
+By ID	IDで探す
+For people who know the ID of a piece: type it, or browse every piece by ID.	IDを知っている人向けです。直接入力するか、ID順に見ていきます。
+On this body now	今この体にあるもの
+Every part this body is made of. Choose one to swap, restyle, hide or name it.	この体を作っているすべてのパーツです。選んで、交換、スタイル変更、非表示、名前付けができます。
+Body shape	体形
+All 13 body regions and 539 game morph presets. Camera: Right Stick turns & moves up/down, LT/RT (L2/R2) zooms (KB: Ins/Del, Home/End, Num9/Num3).	体の13か所と、ゲームの体形539個すべてです。カメラ：右スティックで回転と上下、LT/RT（L2/R2）でズーム（キーボード：Ins/Del、Home/End、Num9/Num3）。
+Body sliders (Beta)	体のスライダー（ベータ）
+36 real-time continuous native body sliders + CBBE-compatible starter presets. Smooth Left/Right adjustment with zero outfit rebuild; automatically yields if vi_body / CBBE is installed.	リアルタイムで動く36個の体のスライダーと、CBBE対応の初期プリセットです。衣装を読み直さずに左右で滑らかに調整でき、vi_body / CBBEがあれば自動で譲ります。
+Height scale	身長の倍率
+Scale character height cleanly from 0.50x to 2.00x (or restore to exact Vanilla 1.00x) with zero frame flicker — locks CPed::SetMatrix, ApplyScale, and crSkeleton::m_Parent together so body & head stay in lockstep alongside CBBE / bbc-mods.	キャラクターの身長を0.50xから2.00xまで変えます（1.00x：ゲーム標準）。体と頭がちらつかずに一緒に変わり、CBBEやbbc-modsと併用できます。
+Head size scale	頭の倍率
+Scale head size independently from 25% (Pinhead) to 300% (Donkey Kong Mode), or restore to Vanilla (100%). Scales SKEL_Head and all face/eye/hair descendants cleanly after CBBE / vi_body.	頭だけを25%（豆粒頭）から300%（ドンキーコングモード）まで変えるか、元（100%）に戻します。CBBE / vi_bodyの後に反映され、顔、目、髪も一緒に変わります。
+Face sculptor	顔の造形
+38 face sliders: 17 LOD0 head-mesh sliders (jaw, chin, cheeks, nose, lips) + 21 skinned face bones (head shape, eyes, ears, teeth, neck) with cutscene persistence. Works alongside CBBE / vi_body and Head Size Scale!	38個の顔のスライダー：メッシュ17個（あご、あご先、頬、鼻、唇）と骨21個（頭の形、目、耳、歯、首）。カットシーンでも保たれ、CBBE / vi_bodyや頭の倍率と併用できます。
+Jiggle physics (All 5 Zones)	揺れの物理（5か所）
+Tune live dynamic jiggle across ALL 5 body zones (Breasts, Butt/Glutes, Thighs, Belly/Stomach, Male Genitals — 23 verified GTA VI bones) from 0% (Frozen/Off) to 250% (Maximum), with 100% = Vanilla. Uses EMA rest-pose tracking + bounded spring-mass impulse so static CBBE/Wardrobe shapes NEVER stretch.	体の5か所（胸、お尻、太もも、腹、男性器、骨23本）の揺れを0%（固定）から250%（最大）まで設定します。100%：ゲーム標準。CBBEやワードローブの体形は引き伸ばされません。
+Scene	シーン
+intimacy alignment	親密なシーンの位置合わせ
+Auto-align scaled characters cleanly during bbc-mods intimacy (Pelvis / Oral / Hand contact detection) + manual X/Y/Z fine-tune (1 mm, 5 mm, 1 cm or 2 cm steps; ±100 cm, height ±150 cm; plus bindable align_* hotkeys).	bbc-modsの親密なシーンで、大きさを変えたキャラクターを自動で合わせます（骨盤 / 口 / 手の接触）。X/Y/Zの手動微調整も可能です（1 mm、5 mm、1 cm、2 cm刻み、±100 cm、高さ±150 cm、align_*キーに割り当て可）。
+Clear Body Shape morphs (for CBBE)	体形を消去（CBBE用）
+Removes any old MetaPed Body Shape morph pieces (e.g. Overall override, Breast/Butt/Hip morphs from prior presets) currently worn on this character and in saved Body Only profiles so CBBE / vi_body presets never flash or fight them. Keeps all clothes, hair, face, tattoos, and piercings.	以前のプリセットで残ったゲームの体形（全体、胸、お尻、腰など）を、このキャラクターと「体のみ」プロファイルから消し、CBBE / vi_bodyプリセットのちらつきを防ぎます。服、髪、顔、タトゥー、ピアスは残ります。
+Remove earrings & piercings	イヤリングとピアスを外す
+Takes every earring and piercing off this character, and out of its saved Body Only profile and pinned preset so nothing puts them back. For a stuck piece. Put piercings on again from the list afterwards.	このキャラクター、「体のみ」プロファイル、固定したプリセットから、イヤリングとピアスをすべて外して戻らないようにします。外れなくなったとき用です。後で一覧から付け直せます。
+Parts that fit	合うパーツ
+Only the kinds of body parts this body has now, and only those made for a man or a woman, whichever you are.	この体に今ある種類のパーツだけを、今のキャラクターに合わせて男性用または女性用に絞って表示します。
+All body parts	すべての体のパーツ
+Every body part in the game (head, hair, skin, makeup, tattoos, marks). Parts made for another body may look wrong or not show.	ゲーム内のすべての体のパーツ（頭、髪、肌、メイク、タトゥー、跡）です。別の体用のものは不自然に見えたり、見えなかったりします。
+Shave	剃る
+remove genital & body hair	陰毛と体毛をなくす
+Removes genital & body hair immediately and persists shaved state across clothing edits, native Wardrobe, bbc-mods Naked, saves, and character switches.	陰毛と体毛をすぐに消し、着替え、ゲームのワードローブ、bbc-modsの裸モード、ロード、キャラクター切り替えの後も保ちます。
+Reset saved body & genital hair	保存した体毛をリセット
+Clears this character's auto-persisted body/genital hair overrides (re-applied across startup, save loads, and character switches) so game defaults take over again.	このキャラクターに保存された体毛と陰毛の設定（起動、ロード、切り替え時に反映）を消し、ゲーム標準に戻します。
+Moved from the body	体から移したもの
+View and revert any body parts previously moved to Clothes via 'This is clothes' (stored in custom_names.txt), either one by one or all at once.	「これは服」で服に移した体のパーツ（custom_names.txtに保存）を確認し、1つずつ、またはまとめて戻します。
+Random	ランダム
+Become anyone: a random person, animal or other model.	人、動物、その他のモデルからランダムに変身します。
+People	人
+All people: story characters, people in the streets, workers, gangs.	すべての人：ストーリーの人物、街の人、働く人、ギャング。
+Animals	動物
+All animals. Not all of them can move well on land.	すべての動物です。陸上ではうまく動けないものもいます。
+Models that are neither sorted people nor animals.	人にも動物にも分類されていないモデルです。
+Next outfit	次の衣装
+Puts on the next complete outfit the game has for this character.	ゲームがこのキャラクター用に持つ次の衣装一式を着せます。
+Back to my character	自分のキャラクターに戻る
+Turns you back into your own character.	元の自分のキャラクターに戻します。
+Preview before wearing	着る前にプレビュー
+On: you try things on first, and they go away unless you keep them. Off: a choice is worn at once.	オン：まず試着し、残さなければ消えます。オフ：選んだものをすぐに着ます。
+Wardrobe screen	ワードローブ画面
+On: every page of this menu, and choosing pieces, is drawn on the Studio screen (the same look as the slider pages), with a camera on your character. Off: VIper's plain lists.	オン：メニューの全ページと服選びを、スライダーのページと同じくキャラクターを映すカメラ付きのStudio画面で表示します。オフ：シンプルなVIperの一覧を使います。
+Camera in the menu	メニュー中のカメラ
+On: while the menu is open, the camera frames the character. Controller: Right Stick turns & moves up/down, LT/RT (L2/R2) zooms. KB: Ins/Del turn, Home/End zoom, Num9/Num3 or Shift+Home/End up/down.	オン：メニューを開いている間、カメラがキャラクターを映します。パッド：右スティックで回転と上下、LT/RT（L2/R2）でズーム。キーボード：Ins/Delで回転、Home/Endでズーム、Num9/Num3またはShift+Home/Endで上下。
+Only this character's clothes	このキャラクターの服だけ
+On: the lists leave out clothes made for the other main character. Off: they show both.	オン：もう1人の主人公の服を一覧から除きます。オフ：両方表示します。
+Replace the same place	同じ場所のものと入れ替え
+On: a new hat takes the old hat off. Off: pieces are worn on top of each other and may overlap.	オン：新しい帽子をかぶると古い帽子が外れます。オフ：重ねて着るため、突き抜けることがあります。
+Preset & persist mode	プリセットと維持のモード
+Cycles Full / Clothing Only / Body Only / Off. Full: clothes + body. Clothing Only: clothes/accessories only (keeps hair/skin/body/tattoos). Body Only: persists body parts, morphs & body/genital hair while leaving clothes free for the regular wardrobe. Off: nothing is put back automatically (pinned presets, Body Only profile, body hair, anchor, fallback outfit); Wear still loads the whole preset.	全体 / 服のみ / 体のみ / オフを切り替えます。全体：服と体。服のみ：服とアクセサリー（髪、肌、体、タトゥーはそのまま）。体のみ：パーツ、体形、体毛を維持し、服は通常のワードローブに任せます。オフ：何も自動では戻りません（固定したプリセット、「体のみ」プロファイル、体毛、アンカー、予備の衣装）。「着る」は今までどおりプリセット全体を読み込みます。
+Keep lower-body details under clothes	服の下の下半身の細部を残す
+On: stops tights, stockings, underwear, and bottoms from hiding lower-body details (genitals, genital hair, body hair, and female pelvis region 251). Off: game default.	オン：タイツ、ストッキング、下着、ズボンが下半身の細部（性器、体毛、女性の骨盤の251番の部分）を隠しません。オフ：ゲーム標準。
+No body culling under tights & socks	ストッキングや靴下の下の体を隠さない
+On: clears lower-body and toenail hide masks on tights, leggings, socks, underwear, and lingerie so bare legs/skin stay full underneath (may clip on thick opaque leggings/socks). Off: game default.	オン：タイツ、レギンス、靴下、下着、ランジェリーの下でも脚と肌がそのまま残ります（厚い布から突き抜けることがあります）。オフ：ゲーム標準。
+Native Wardrobe integration (Beta)	ゲームのワードローブに組み込む（ベータ）
+On: adds an 'Appearance Menu' tab inside Jason & Lucia's safehouse Wardrobe with body/genital hair controls, non-conflicting body parts & variants, saved presets, Favorites, and NPC outfits. Chains safely alongside bbc-mods (Body Studio / Mandy & Vicki / Naked).	オン：JasonとLuciaの隠れ家のワードローブに「Appearance Menu」タブを追加します：体毛、体のパーツ、競合しないバリエーション、プリセット、お気に入り、NPCの衣装。bbc-mods（Body Studio / Mandy & Vicki / 裸）と併用できます。
+CBBE	CBBE
+External Body Mod compat	外部の体MODとの互換
+Auto: detects vi_body / CBBE / VISF and yields body morphs & base body meshes cleanly with zero hook conflicts. On: always protect external body meshes/morphs. Off: Appearance Menu owns Body Sliders.	自動：vi_body / CBBE / VISFを検出し、体形と体のメッシュを競合なく任せます。オン：常に外部の体を守ります。オフ：Appearance Menuが体のスライダーを扱います。
+Removes worn MetaPed Body Shape morph pieces from this character (and saved Body Only profile) so external CBBE / vi_body presets never flash between morphs.	このキャラクター（と「体のみ」プロファイル）からゲームの体形を消し、CBBE / vi_bodyプリセットのちらつきを防ぎます。
+Takes every earring and piercing off this character, and out of its saved Body Only profile and pinned preset. For a stuck piece.	このキャラクター、「体のみ」プロファイル、固定したプリセットから、イヤリングとピアスをすべて外します。外れなくなったとき用です。
+Keep anchor accessory (anti-reset)	アンカー用アクセサリーを残す
+On: whenever an outfit or bbc-mods Naked wardrobe option leaves 0 wearable items, keeps 1 tiny unobtrusive accessory (a bracelet, anklet or ring; never an earring or piercing) so GTA VI never forces blue jeans + tank top.	オン：衣装やbbc-modsの裸オプションで何も身につけていない状態になると、小さく目立たないアクセサリー（ブレスレット、アンクレット、指輪。イヤリングやピアスは使いません）を残し、ゲームがジーンズとタンクトップを着せるのを防ぎます。
+Persist body & genital hair	体毛と陰毛を維持
+On: automatically keeps your chosen body & genital hair (all 10 kinds, including shaved/removed) across startup, save loads, character switches, wardrobe edits, cutscenes, and bbc-mods Naked — without touching clothes or CBBE meshes.	オン：選んだ体毛と陰毛（剃った状態を含む全10種）を、起動、ロード、キャラクター切り替え、ワードローブ、カットシーン、bbc-modsの裸モードでも保ちます。服とCBBEには触れません。
+Reset scale during intimacy	親密なシーンでは標準サイズ
+On (default): temporarily yields custom Height & Head Scale to 1.00x during bbc-mods / VISF intimacy scenes so props/watches stay aligned, then restores your scale when the scene ends. Off: keep your custom Body & Head Scale even during intimacy scenes.	オン（初期値）：bbc-mods / VISFの親密なシーンでは身長と頭を1.00xに戻して小物の位置を合わせ、終わると設定したサイズに戻します。オフ：設定したサイズのままにします。
+Revert moved-from-body pieces	体から移したものを戻す
+View and move any 'Moved from the body' pieces (from custom_names.txt) back into the Body editor.	「体から移したもの」（custom_names.txt）を確認し、体の編集に戻します。
+Debug: rescan NPC clothes	デバッグ：NPCの服を再スキャン
+Not needed to play. Looks for NPC clothes again after a game update. It explains itself and asks first; choose it again to stop.	プレイには不要です。ゲームの更新後にNPCの服を探し直します。内容を説明し、先に確認します。もう一度選ぶと止まります。
+Special	特殊
+Unnamed	名前なし
+Headwear	頭につけるもの
+Eyewear	目につけるもの
+Face wear	顔につけるもの
+Hands	手
+Jewelry	ジュエリー
+Ties	ネクタイ
+Bags	バッグ
+Belts	ベルト
+Gear	装備
+Extras	追加
+Men	男性
+Women	女性
+Either	共用
+Tops	トップス
+Outerwear	アウター
+Armor	防具
+Bottoms	ボトムス
+Full outfits	衣装一式
+Footwear	履物
+Suspenders	サスペンダー
+Eyes	目
+Teeth	歯
+Nails	爪
+Dress	ワンピース
+Watch	時計
+Patches	ワッペン
+Patch	ワッペン
+Eyelashes	まつげ
+Hair	髪と毛
+Head hair	頭髪
+Hairstyle	髪型
+Color	色
+pony tail	ポニーテール
+pig tail	ツインテール
+Ponytails & pigtails	ポニーテールとツインテール
+Braids & twists	三つ編みとツイスト
+Locs & dreads	ロックスとドレッド
+top knot	高めのお団子
+Buns & updos	お団子とアップ
+Curly & afro	カールとアフロ
+Short & buzzed	短髪と丸刈り
+Medium & bob	ミディアムとボブ
+Long	ロング
+Wavy	ウェーブ
+Straight	ストレート
+Bright colors	派手な色
+Blonde	金髪
+Red & auburn	赤と赤褐色
+Gray & white	グレーと白
+Black & dark	黒と暗い色
+Brown	茶色
+Body parts	体のパーツ
+Makeup	メイク
+Skin	肌
+Marks	跡
+Tattoos	タトゥー
+Wounds	傷
+Mannequin	マネキン
+Old body presets	旧式の体プリセット
+Character presets	キャラクターのプリセット
+Face damage presets	顔の負傷プリセット
+Personality presets	性格のプリセット
+Spine stretch presets	背骨の伸びのプリセット
+no clothing names are loaded yet	服の名前がまだ読み込まれていません
+Unnamed {:08X}	名前なし {}
+~ Outfit {:08X}	~ 衣装 {}
+Tattoo	タトゥー
+Yielded to BBC/VICBBE	BBC/VICBBEに任せる
+bbc-mods safe	bbc-modsと併用可
+{total} saved	保存済み：{total}
+{n} saved	保存済み：{n}
+1 kind	1種類
+{n} kinds	{n}種類
+Vanilla	オリジナル
+{n} active	有効：{n}
+Auto ON	自動 オン
+0 cm (Auto OFF)	0 cm（自動 オフ）
+Bring them back	元の人に戻す
+Undoes a replacement: this person is who they were before.	入れ替えを取り消し、この人を元の姿に戻します。
+Replace this person with any person or animal in the game.	この人をゲーム内のどんな人や動物にも入れ替えます。
+This body	この体
+Parts	パーツ
+Clothing	衣類
+Accessories	アクセサリー
+Outfits	衣装
+Everything	全体
+Type an ID...	IDを入力...
+Closes the menu and asks for an ID (8 letters and digits), an ID and a style, or a name from the game's files.	メニューを閉じて、ID（英数字8文字）、IDとスタイル、またはゲームファイル内の名前を尋ねます。
+Browse all IDs	すべてのIDを見る
+Every piece of clothing and every body part, sorted by ID.	すべての服と体のパーツをID順に表示します。
+Become a random one from all the sections below.	下のすべての区分から、ランダムな誰かに変身します。
+Jason	Jason
+Lucia	Lucia
+Cleared custom model redirect for {who_name}	{who_name}のモデル変更を消しました
+You are yourself again	元の自分に戻りました
+Character redirect cleared — switch character or reload save to restore original look	モデル変更を消しました：キャラクターを切り替えるかセーブを読み直すと元の姿に戻ります
+Model {:016X}|	モデル {}|
+Unnamed: other	名前なし：その他
+Become a random one from this list. With a search: from what it found.	この一覧からランダムな誰かに変身します。検索中は見つかったものから選びます。
+Become this character. Game name: {}  ID {:016X}	このキャラクターに変身します。ゲーム内の名前：{}  ID {}
+There is nobody else to choose	他に選べる人がいません
+Staged model for {who_name} (applies on spawn/switch)	{who_name}のモデルを待機中（登場時か切り替え時に反映）
+Get out of the vehicle first	先に乗り物から降りてください
+Loading the NPC...	NPCを読み込み中...
+Can't become this NPC: {e}	このNPCには変身できません：{e}
+Wearing preset: {}	プリセットを反映：{}
+You are this NPC now	このNPCになりました
+This model has no clothing sets	このモデルには服のセットがありません
+The game refused this set	ゲームがこのセットを拒否しました
+Outfit {} of {n}	衣装 {} / {n}
+This outfit didn't load	この衣装は読み込めませんでした
+All	すべて
+Everything in this section in one list. Type to search by name, color or ID.	この区分のすべてを1つの一覧で表示します。名前、色、IDを入力して検索できます。
+No type	種類なし
+Pieces of this kind whose type the game doesn't say.	ゲームに種類が書かれていないものです。
+Nothing here	何もありません
+No piece matches. Settings may hide some.	合うものがありません。設定で隠れているものがあるかもしれません。
+No match	該当なし
+Nothing here has that in its name, color or ID. Erase letters to see more.	名前、色、IDにその文字を含むものがありません。文字を消すと候補が増えます。
+Can't do this: {e}	できません：{e}
+Become a random one of the results.	見つかった中からランダムに変身します。
+Part of the body: taking it off removes part of the character.	体のパーツ：外すとキャラクターの一部が消えます。
+{} {n} styles	{} スタイル：{n}
+on now {detail}	装着中 {detail}
+Style {}	スタイル {}
+Remove from Favorites	お気に入りから外す
+Add to Favorites	お気に入りに追加
+Star or unstar this part for the current character.	このパーツを現在のキャラクターのお気に入りに追加、または解除します。
+{} pieces	点数：{}
+Take it off. ID {:08X} {:08X}	外します。ID {} {}
+{} parts	パーツ：{}
+Opens the body editor, the same one as in the main menu: hair, skin, shape and the rest.	メインメニューと同じ体の編集を開きます：髪、肌、体形など。
+{moved_n} kinds	{moved_n}種類
+Restore pieces previously moved from Body to Clothes (custom_names.txt) back to their original Body categories.	体から服に移したもの（custom_names.txt）を元の分類に戻します。
+Unknown {:08X}	不明 {}
+not in the list	一覧にありません
+Show me where it is	場所を表示
+Hides this part for a moment, so you see which one it is.	このパーツを少しの間隠して、どれなのか分かるようにします。
+Swap for another	別のものと交換
+{others} of this kind	同じ種類の他のもの：{others}
+Goes through all parts of the same kind one by one. Undone unless you keep one.	同じ種類のパーツを1つずつ順に試します。残さなければ元に戻ります。
+Change its style	スタイルを変更
+{styles} styles	スタイル：{styles}
+Goes through the colors and variants of this same part.	同じパーツの色とバリエーションを順に試します。
+Hide it	隠す
+Takes this part off for good. It can leave a hole in the body. Put everything back undoes it.	このパーツを外したままにします。体に穴が開くことがあります。「すべて元に戻す」で取り消せます。
+Star or unstar this body part or morph for the current character.	このパーツや体形を現在のキャラクターのお気に入りに追加、または解除します。
+Set custom name...	自分で名前を付ける...
+Your own name for this kind of part, used in all lists. Leave it empty to get the usual name back.	この種類のパーツに付ける名前です。すべての一覧で使われます。空にすると元の名前に戻ります。
+This is clothes	これは服
+If this is really clothing: moves every piece of this kind from the body to the clothes.	本当は服の場合：この種類のものをすべて体から服に移します。
+Hidden for a moment	少しの間隠しました
+Shown again	また表示しました
+Custom name	自分で付けた名前
+Custom name removed	自分で付けた名前を消しました
+Custom name: {name}	自分で付けた名前：{name}
+Hidden: {}	非表示：{}
+The game's list doesn't have this piece	ゲームの一覧にこれはありません
+There is nothing else to choose	他に選べるものがありません
+Moved to the clothes	服に移しました
+the clothes didn't load in time	服の読み込みが間に合いませんでした
+{what} ({skipped} pieces don't fit)	{what}（合わないもの：{skipped}）
+Body	体
+Wearing: {}	着用：{}
+Preview: {}	プレビュー：{}
+Preview ended	プレビュー終了
+Clothes and accessories from your packs, in the same sections as the game's own.	自作パックの服とアクセサリーです。ゲームのものと同じ区分で並びます。
+Hair, skin and other body parts from your packs.	自作パックの髪、肌、その他の体のパーツです。
+No packs	パックがありません
+Needs Custom packs loader	Custom packs loaderが必要
+Your own models work only with the mod Custom packs loader, which isn't running. Install it too and start the game again.	自作モデルにはMod「Custom packs loader」が必要ですが、起動していません。これもインストールしてゲームを再起動してください。
+Put a pack (its .rpf and .ttpf) in mods/viper_custom_packs_loader/packs and start the game again.	パック（.rpfと.ttpf）をmods/viper_custom_packs_loader/packsに入れて、ゲームを再起動してください。
+Room for packs	パックの空き
+How many packs with cloth or fur fit into the game: more room, and merging packs into one.	布や毛皮のあるパックがゲームにいくつ入るかを決めます：空きを増やすか、パックを1つにまとめます。
+Pack: {}	パック：{}
+Custom	自作
+{n} styles	スタイル：{n}
+[Favorited]	[お気に入り]
+Enter/A wear  B back  Tab/Y fav  RS turn+height  LT-RT zoom	Enter/A 着る  B 戻る  Tab/Y お気に入り  右スティック 回転+高さ  LT-RT ズーム
+Closes the menu from any page. Shortcut: the menu key (F1) or hold L3 + R3.	どのページからでもメニューを閉じます。ショートカット：メニューキー（F1）、またはL3 + R3長押し。
+Wardrobe closed	ワードローブを閉じました
+{why}, but your clothes can't be put back: {e}	{why}。服を戻せません：{e}
+{}. Undone after {} s unless you keep it.	{}。残さなければ{}秒後に元に戻ります。
+Preview	プレビュー
+Keep it	残す
+{note} Keep it: you wear it from now on.	{note} 残す：これからも着たままになります。
+Next	次へ
+{note} Next: tries on the next one in the list.	{note} 次へ：一覧の次のものを試着します。
+Previous	前へ
+{note} Previous: tries on the one before.	{note} 前へ：1つ前のものを試着します。
+Cancel preview	プレビューをやめる
+{note} Cancel: you look as before.	{note} やめる：前の姿に戻ります。
+Next style	次のスタイル
+Another color or variant of the same piece. {}	同じものの別の色やバリエーションです。{}
+Ends the preview and asks for your own name for this whole section. Leave it empty to get the usual name back.	プレビューを終え、この区分全体に付ける名前を尋ねます。空にすると元の名前に戻ります。
+The preview has ended	プレビューが終わりました
+Preview cancelled	プレビューをやめました
+Cleared staged edits for {who_name}	{who_name}の待機中の変更を消しました
+No staged edits for {who_name}	{who_name}の待機中の変更はありません
+Nothing was changed yet	まだ何も変わっていません
+Your clothes are back	服が元に戻りました
+Keep lower-body details: On ({styles} style, {masks} mask)	下半身の細部：オン（スタイル：{styles}、マスク：{masks}）
+Keep lower-body details: Off (game default restored)	下半身の細部：オフ（ゲーム標準）
+No body culling under tights & socks: On ({styles} style, {masks} mask)	ストッキングや靴下の下の体を隠さない：オン（スタイル：{styles}、マスク：{masks}）
+No body culling under tights & socks: Off (game default restored)	ストッキングや靴下の下の体を隠さない：オフ（ゲーム標準）
+Cleared saved body & genital hair overrides for this character	このキャラクターの保存した体毛を消しました
+No saved body & genital hair for this character	このキャラクターに保存した体毛はありません
+Shaved genital & body hair (persisted)	陰毛と体毛を剃りました（保存済み）
+Genital & body hair shaved (persisted)	陰毛と体毛を剃りました（保存済み）
+Cleared {removed} Body Shape morph(s) for CBBE	CBBE用に消した体形：{removed}
+Cleared {cleared_profile} saved Body Shape morph(s) for CBBE	CBBE用に消した保存済みの体形：{cleared_profile}
+No MetaPed Body Shape morphs worn (already clean for CBBE)	ゲームの体形は使われていません（CBBEの準備ができています）
+No moved-from-body kinds in custom_names.txt	体から移したものはありません
+All body parts are already in their original Body categories.	すべての体のパーツは元の分類にあります。
+Restore ALL ({n}) back to Body	すべて（{n}）を体に戻す
+one click	一括
+Clears every '|clothes' override in custom_names.txt and refreshes the catalog so all moved pieces return to Body.	custom_names.txtの「|clothes」の行をすべて消し、カタログを更新します。移したものはすべて体に戻ります。
+Original Body category	元の体の分類
+Revert {orig_name}	{orig_name}に戻す
+Revert '{custom}' -> {orig_name}	「{custom}」を{orig_name}に戻す
+Moves this kind back from Clothes ('Extras / Moved from the body') to Body.	この種類を服（「追加 / 体から移したもの」）から体に戻します。
+Restored {orig} back to Body	{orig}を体に戻しました
+No moved-from-body kinds to restore	戻す種類がありません
+Restored {count} moved kind(s) back to Body	体に戻した種類：{count}
+Target: {detail}	対象：{detail}
+Focused ({name})	選択中（{name}）
+Current Player (Jason)	現在のプレイヤー（Jason）
+Current Player (Lucia)	現在のプレイヤー（Lucia）
+Current Player	現在のプレイヤー
+{name} (offline, staged)	{name}（不在、待機中）
+{name} (offline)	{name}（不在）
+{name} (companion)	{name}（同行）
+{name} (active)	{name}（操作中）
+Staged for {who_name}: {label} (applies on spawn/switch)	{who_name}の待機中：{label}（登場時か切り替え時に反映）
+Staged removal for {who_name}: {label}	{who_name}の取り外しを待機中：{label}
+Piece {hash:08X}	項目 {hash}
+Added to Favorites: {label}	お気に入りに追加：{label}
+Removed from Favorites: {label}	お気に入りから解除：{label}
+Favorites limit reached ({} per character)	お気に入りの上限です（1人につき{}件）
+All favorites	すべてのお気に入り
+Every starred part for this character in one list. Select to wear; press Tab (KB) or Y/Triangle (controller) to unstar.	このキャラクターのお気に入りを1つの一覧で表示します。選ぶと身につけ、Tab（キーボード）またはY/三角（パッド）で解除します。
+No favorites yet	お気に入りはまだありません
+While browsing clothes, body parts or Body shape, press Tab (KB) or Y/Triangle (controller) to star any part, or use 'Star from currently worn' below.	服、体のパーツ、体形でTab（キーボード）またはY/三角（パッド）を押すか、下の「装着中のものから追加」を使ってください。
+Star from currently worn	装着中のものから追加
+Toggle favorites on any clothing, hair, tattoo or body shape morph this character wears right now.	このキャラクターが今つけている服、髪、タトゥー、体形をお気に入りに追加、または解除します。
+Remove a favorite	お気に入りを1つ外す
+Search your starred parts for this character and choose one to remove it.	このキャラクターのお気に入りから検索し、外すものを選びます。
+Clear all favorites	お気に入りをすべて消す
+Removes every favorite for this character (other characters keep theirs). Asks once more.	このキャラクターのお気に入りをすべて外します（他のキャラクターの分は残ります）。もう一度確認します。
+Star worn parts	装着中のパーツを追加
+Remove favorite	このお気に入りを外す
+Clear {n} favorites: press Enter again	お気に入り{n}件を消す：もう一度Enterを押してください
+Cleared {cleared} favorite(s) for this character	このキャラクターから消したお気に入り：{cleared}
+Nothing worn	何も身につけていません
+No pieces reported on this character.	このキャラクターの装着品が確認できません。
+Toggle favorite. ID {:08X} {:08X}	お気に入りの切り替え。ID {} {}
+Piece {:08X}	アイテム {}
+Choose to remove from Favorites. ID {:08X} {:08X}	選ぶとお気に入りから外します。ID {} {}
+No favorites match	合うお気に入りがありません
+Press Backspace to go back.	Backspaceで戻ります。
+Type an ID	IDを入力
+The game has no clothing with the ID {}	ID {} の服はゲームにありません
+Appearance: Jason	外見：Jason
+Appearance: Lucia	外見：Lucia
+Appearance	外見
+{} (Live via vi_body)	{}（vi_bodyとリアルタイム連動）
+{active_n} edited (Live via vi_body)	変更：{active_n}（vi_bodyとリアルタイム連動）
+Live via vi_body	vi_bodyとリアルタイム連動
+{active_n} active	有効：{active_n}
+Vanilla stock	ゲーム標準
+Starter presets (CBBE-compatible)	初期プリセット（CBBE対応）
+CBBE presets only set the body sliders (the shape of breasts, hips, muscles...): no clothes, hair or face. They are shared with VI Body Studio in the safehouse wardrobe. Regular presets (main menu > Presets) save the whole look instead.	CBBEプリセットは体のスライダー（胸、腰、筋肉など）だけを設定し、服、髪、顔は含みません。隠れ家のワードローブのVI Body Studioと共有されます。通常のプリセット（メインメニュー > プリセット）は見た目全体を保存します。
+CBBE presets only set the body sliders (the shape of breasts, hips, muscles...): no clothes, hair or face. Regular presets (main menu > Presets) save the whole look instead.	CBBEプリセットは体のスライダー（胸、腰、筋肉など）だけを設定し、服、髪、顔は含みません。通常のプリセット（メインメニュー > プリセット）は見た目全体を保存します。
+Uncapped slider range	スライダーの拡張範囲
+Off: safe standard range (-1.0 to +1.0). On: extended BodySlide range (-1.5 to +2.2).	オフ：安全な通常範囲（-1.0～+1.0）。オン：BodySlideの拡張範囲（-1.5～+2.2）。
+{modified}/{count} edited	変更：{modified}/{count}
+Reset all sliders to Stock	すべてのスライダーをリセット
+Clears all continuous body slider overrides for this character and restores vanilla stock shape.	このキャラクターの体のスライダーをすべて消し、ゲームの体形に戻します。
+Body sliders: {who}	体のスライダー：{who}
+Saves only your body slider values as a CBBE preset (mods\\body_studio\\presets\\, also shown in VI Body Studio). For the whole look (clothes, hair, body parts) use main menu > Presets.	体のスライダーだけをCBBEプリセットとして保存します（mods\\body_studio\\presets\\、VI Body Studioにも表示）。見た目全体（服、髪、体）はメインメニュー > プリセットを使ってください。
+CBBE Custom	CBBE 自作
+Active ({tag})	有効（{tag}）
+Active	有効
+Body slider presets ({who})	体のスライダーのプリセット（{who}）
+Range {lo:+.1} to {hi:+.1}. D-Pad tap: ±1, hold: scroll, drag bar; LT/Shift fine, RT/Ctrl fast, LB/RB zoom, R-Click/X reset.	{lo}～{hi}。方向キー：±1、長押し：連続、またはバーをドラッグ。LT/Shift 微調整、RT/Ctrl 高速、LB/RB ズーム、右クリック/X リセット。
+Reset {who}'s body sliders to Stock	{who}の体のスライダーをリセットしました
+Saved CBBE preset: {name} (synced to Wardrobe)	CBBEプリセットを保存：{name}（ワードローブと同期済み）
+Could not write CBBE preset to mods\\body_studio\\presets\\	mods\\body_studio\\presets\\ にCBBEプリセットを書き込めませんでした
+Synced CBBE preset to Body Studio: {}	CBBEプリセットをBody Studioと同期：{}
+Saved preset (CBBE compat is yielding — switch to Off to apply via AM)	プリセットを保存しました（CBBE互換が制御中です。ここから反映するにはオフにしてください）
+Applied CBBE preset: {}	CBBEプリセットを反映：{}
+Saved CBBE preset for {who}: {}	{who}のCBBEプリセットを保存：{}
+Synced starter preset to Body Studio: {}	初期プリセットをBody Studioと同期：{}
+Exported & synced preset to Body Studio: {}	プリセットを書き出してBody Studioと同期：{}
+Applied body preset: {}	体のプリセットを反映：{}
+Saved body preset for {who}: {}	{who}の体のプリセットを保存：{}
+Body Height Scale for {who}: {val_text} (range 0.50x to 2.00x). Left/Right or drag bar to scrub; Shift/LT fine, Ctrl/RT fast, R-Click/X reset.	{who}の身長：{val_text}（0.50x～2.00x）。左右、またはバーをドラッグ。Shift/LT 微調整、Ctrl/RT 高速、右クリック/X リセット。
+Body Height Scale	体の高さ
+ON: temporarily yields Height & Head Scale to 1.00x during bbc-mods / Hot-CofVIe intimacy scenes so attached props stay aligned. OFF: keeps your custom Body & Head Scale during intimacy.	オン：bbc-mods / Hot-CofVIeの親密なシーンでは身長と頭を1.00xに戻し、小物の位置を合わせます。オフ：設定したサイズのままにします。
+Restore Height to Vanilla (1.00x)	元の身長に戻す（1.00x）
+Resets {who}'s height back to exact vanilla natural scale (1.00x) and removes any saved height override.	{who}の身長を元（1.00x）に戻し、保存した身長を消します。
+Set {who}'s height to {label}.	{who}の身長を{label}にします。
+Dump Cloth & Hair State	布と髪の状態を記録
+Log	ログ
+Writes {who}'s cloth simulation, hair collider and scale matrix state to viper_appearance_menu.log (for bug reports).	{who}の布シミュレーション、髪の衝突、倍率をviper_appearance_menu.logに書き込みます（不具合報告用）。
+Dump skeleton parts	骨格パーツを記録
+Writes {who}'s skeleton parts (ids, root bone, bone count) and what the skeleton guard did to viper_appearance_menu.log. The game stops at 1141 bones; the guard leaves out duplicate parts before that (for bug reports).	{who}の骨格パーツ（ID、ルート骨、骨の数）と保護機能の動作をviper_appearance_menu.logに書き込みます。ゲームは骨が1141本になると止まるため、保護機能がその前に重複パーツを除きます（不具合報告用）。
+Height scale: {who}	身長の倍率：{who}
+Reset scale during intimacy: ON (yields to 1.00x during intimacy)	親密なシーンでは標準サイズ：オン（シーン中は1.00x）
+Reset scale during intimacy: OFF (keeps custom scale during intimacy)	親密なシーンでは標準サイズ：オフ（設定したサイズのまま）
+Restored {who}'s height to Vanilla (1.00x)	{who}の身長を元に戻しました（1.00x）
+{who} height: {:.2}x	{who}の身長：{}x
+Dumped {who} cloth & hair physics state to viper_appearance_menu.log	{who}の布と髪の状態をviper_appearance_menu.logに書き込みました
+Dumped {who}'s skeleton parts to viper_appearance_menu.log	{who}の骨格パーツをviper_appearance_menu.logに書き込みました
+Head Size Scale for {who}: {val_text} (25% Pinhead to 300% Donkey Kong Mode). Left/Right or drag bar to scrub; Shift/LT fine, Ctrl/RT fast, R-Click/X reset.	{who}の頭：{val_text}（25% 豆粒頭～300% ドンキーコングモード）。左右、またはバーをドラッグ。Shift/LT 微調整、Ctrl/RT 高速、右クリック/X リセット。
+Head Size Scale	頭の大きさ
+Restore Head Size to Vanilla (100%)	元の頭に戻す（100%）
+Resets {who}'s head size back to exact Vanilla (100%) so it scales seamlessly with body height.	{who}の頭を元の大きさ（100%）に戻します。その後は身長に合わせて変わります。
+Set {who}'s head size to {label}.	{who}の頭を{label}にします。
+Head size scale: {who}	頭の倍率：{who}
+Restored {who}'s head size to Vanilla (100%)	{who}の頭を元に戻しました（100%）
+{who} head size: {}%	{who}の頭：{}%
+Mirror to All Jiggle Parts	すべての場所に適用
+ON: Master Jiggle mirrors identically across all 5 zones (Breasts, Butt/Glutes, Thighs, Belly/Stomach, Male Genitals — 23 bones). OFF: tune each part independently below.	オン：全体スライダーが5か所すべて（胸、お尻、太もも、腹、男性器、骨23本）に効きます。オフ：下で場所ごとに設定します。
+Master	全体の調整
+Breasts Jiggle	胸の揺れ
+Master / Breasts jiggle physics for {who} (0% Off to 250% Maximum; 100% = Vanilla). Left/Right or drag bar to scrub; R-Click/X reset.	{who}の全体 / 胸の揺れ（0% オフ～250% 最大、100%：標準）。左右、またはバーをドラッグ。右クリック/X リセット。
+Butt	お尻
+Glutes Jiggle	お尻の筋肉の揺れ
+Butt / Glutes jiggle physics (0%..250%; detaches from Mirror All when edited).	お尻の揺れ（0%..250%。変更すると全体スライダーから外れます）。
+Thighs Jiggle	太ももの揺れ
+Thighs jiggle physics (0%..250%; detaches from Mirror All when edited).	太ももの揺れ（0%..250%。変更すると全体スライダーから外れます）。
+Belly	腹
+Stomach Jiggle	腹部の揺れ
+Belly / Stomach jiggle physics (0%..250%; detaches from Mirror All when edited).	腹の揺れ（0%..250%。変更すると全体スライダーから外れます）。
+Male Genitals Jiggle	男性器の揺れ
+Male Genitals jiggle physics (0%..250%; detaches from Mirror All when edited).	男性器の揺れ（0%..250%。変更すると全体スライダーから外れます）。
+Restore All Jiggle to Vanilla (100%)	すべての揺れを元に戻す（100%）
+Resets all 5 jiggle zones on {who} back to Vanilla (100%).	{who}の5か所をすべて元（100%）に戻します。
+Set {who}'s master jiggle to {label}.	{who}の全体の揺れを{label}にします。
+Jiggle physics (All Parts): {who}	揺れの物理（全か所）：{who}
+Jiggle: mirroring Master Jiggle to ALL 5 body parts	揺れ：全体スライダーが5か所すべてに効きます
+Jiggle: per-part independent mode active	揺れ：場所ごとに設定します
+Restored {who}'s jiggle to Vanilla (100%)	{who}の揺れを元に戻しました（100%）
+{who} jiggle: {}%	{who}の揺れ：{}%
+Alignment step: {}	位置合わせの刻み：{}
+{who} alignment: {}	{who}の位置合わせ：{}
+Reset {who}'s scene alignment to 0 cm	{who}の位置合わせを0 cmに戻しました
+{active}/38 active	有効：{active}/38
+Preset	プリセット
+{total} sliders	スライダー：{total}
+{cnt}/{total} active	有効：{cnt}/{total}
+Face sculptor: {who}	顔の造形：{who}
+{who} face: {}	{who}の顔：{}
+{} (range {}). Left/Right or drag bar to scrub; Shift/LT fine, Ctrl/RT fast, R-Click/X reset.	{}（範囲 {}）。左右、またはバーをドラッグ。Shift/LT 微調整、Ctrl/RT 高速、右クリック/X リセット。
+Disabled	無効
+Yielding to 1.00x	1.00xに合わせました
+Standby	待機
+{:+.1} cm	{} cm
+Auto-align scaled peds in intimacy	大きさを変えたキャラクターを自動で合わせる
+Status: {auto_status}. Detects live Pelvis<->Pelvis, Oral (Head<->Pelvis), and Hand<->Pelvis contact in vanilla space and smoothly aligns scaled characters (up to +/-{} cm).	状態：{auto_status}。骨盤同士、口（頭と骨盤）、手と骨盤の接触を検出し、大きさを変えたキャラクターを滑らかに合わせます（最大 +/-{} cm）。
+Auto-align contact mode	位置合わせの接触の種類
+Cycles contact anchor detection: Auto (Pelvis / Oral / Hand), Pelvis<->Pelvis, Oral (Mouth<->Pelvis), or Hand<->Pelvis.	検出する接触を切り替えます：自動（骨盤 / 口 / 手）、骨盤同士、口と骨盤、手と骨盤。
+Auto-reset manual alignment on scene end	シーン終了時に手動の位置合わせをリセット
+ON (default): automatically clears manual X/Y/Z alignment back to 0 cm when walking > 1.25 m away after a scene, entering a vehicle, or opening the Wardrobe.	オン（初期値）：シーンの後に1.25 mより離れる、乗り物に乗る、ワードローブを開くと、X/Y/Zの手動の位置合わせを0 cmに戻します。
+Targeting & diagnostic HUD	診断表示
+Shows a live on-screen readout of active auto-align target, partner distance, bone gap (dx/dy/dz mm), applied auto-align offset vs max limit, and manual offset.	位置合わせの目標、相手との距離、骨の間隔（dx/dy/dz、mm）、自動の移動量と上限、手動の移動量を画面に表示します。
+Height Offset (Z)	高さの移動（Z）
+Manual vertical offset for {who} (-150 cm to +150 cm), {step_lbl} per step; hold Shift / LT for 1/5 steps. Stacks additively with Auto-align.	{who}の手動の上下移動（-150 cm～+150 cm）、1回{step_lbl}。Shift / LTを押している間は1/5刻み。自動の位置合わせに加算されます。
+Manual forward/back offset for {who} (-100 cm to +100 cm), {step_lbl} per step; hold Shift / LT for 1/5 steps. Stacks additively with Auto-align.	{who}の手動の前後移動（-100 cm～+100 cm）、1回{step_lbl}。Shift / LTを押している間は1/5刻み。自動の位置合わせに加算されます。
+Manual left/right offset for {who} (-100 cm to +100 cm), {step_lbl} per step; hold Shift / LT for 1/5 steps. Stacks additively with Auto-align.	{who}の手動の左右移動（-100 cm～+100 cm）、1回{step_lbl}。Shift / LTを押している間は1/5刻み。自動の位置合わせに加算されます。
+Reset Manual Alignment to 0 cm	手動の位置合わせを0 cmに戻す
+Clears all manual X/Y/Z alignment offsets for {who}.	{who}のX/Y/Zの手動移動をすべて消します。
+Manual step size	手動の刻み
+How far one press moves the character, in this menu and with the align_* hotkeys: 1 mm, 5 mm (default), 1 cm or 2 cm. Select to cycle; also bindable as align_step.	このメニューとalign_*キーで1回押したときに動く距離です：1 mm、5 mm（初期値）、1 cm、2 cm。選ぶと変わります。align_stepとしてキーにも割り当てられます。
+Scene alignment: {who}	シーンの位置合わせ：{who}
+Auto-align scaled peds in intimacy: ON	キャラクターの自動位置合わせ：オン
+Auto-align scaled peds in intimacy: OFF	キャラクターの自動位置合わせ：オフ
+Auto-align contact mode: {}	位置合わせの接触の種類：{}
+Auto-reset alignment on scene end: ON	シーン終了時に位置合わせをリセット：オン
+Auto-reset alignment on scene end: OFF	シーン終了時に位置合わせをリセット：オフ
+Auto-align targeting HUD: ON	位置合わせの表示：オン
+Auto-align targeting HUD: OFF	位置合わせの表示：オフ
+Face Sculptor  ›  {who}	顔の造形  ›  {who}
+Body Sliders  ›  {who}	体のスライダー  ›  {who}
+Body Scale  ›  {who}	体の高さ  ›  {who}
+Head Size  ›  {who}	頭の大きさ  ›  {who}
+5-Zone Jiggle  ›  {who}	揺れ、5か所  ›  {who}
+Intimacy & Scene Alignment  ›  {who}	親密なシーンの位置合わせ  ›  {who}
+Left/Right, D-Pad or Left Stick: ±1 (hold to scroll) | LT Fine / RT Fast | LB/RB Zoom | X Reset | B Back	左右、方向キー、左スティック：±1（長押し：連続） | LT 微調整 / RT 高速 | LB/RB ズーム | X リセット | B 戻る
+[Worn]	[装着中]
+{worn_tag}{} ({} styles)	{worn_tag}{}（スタイル：{}）
+Remove	外す
+Strip All Clothing (Naked)	服をすべて脱ぐ（裸）
+Worn Pieces (Remove)	装着中のもの（外す）
+Remove All Body & Genital Hair	体毛と陰毛をすべてなくす
+Body & Genital Hair	体毛と陰毛
+Reset Scale in Intimacy: ON (click to Keep)	親密なシーンでは標準サイズ：オン（選ぶと設定したサイズのまま）
+Reset Scale in Intimacy: OFF (Keeping Scale)	親密なシーンでは標準サイズ：オフ（サイズを維持）
+Height Scale	キャラクターの身長
+Face Sculptor	顔の調整
+Breast Jiggle Physics	胸の揺れの物理
+Facial hair	ひげ
+Beard	あごひげ
+Head Hair & Colors	髪と色
+Eyebrows	眉
+Face	顔
+Eyebrows, Lashes & Eyes	眉、まつげ、目
+Makeup & Nails	メイクと爪
+Scars	傷跡
+Tattoos, Piercings & Marks	タトゥー、ピアス、跡
+Tops, Jackets & Bras	トップス、ジャケット、ブラジャー
+Bottoms, Dresses & Shoes	ボトムス、ドレス、靴
+Saved Presets	保存したプリセット
+NPC Outfits	NPCの衣装
+CBBE: Clear Old Body Shape Morphs	CBBE：古い体形を消す
+Body Hair: Shave	体毛：剃る
+Remove All	すべて外す
+Variant	バリエーション
+Clothing: Cycle Next Worn Variant	服：次のバリエーション
+Restore Original Outfit	元の衣装に戻す
+Worn Variants & Tools	装着中のバリエーションとツール
+Wardrobe: {} ({style_nm})	ワードローブ：{}（{style_nm}）
+No worn clothing piece has alternate variants	装着中のものに他のバリエーションはありません
+Wardrobe body/genital hair synced	ワードローブの体毛を同期しました
+Preserved Wardrobe Appearance Menu edits	ワードローブの後もAppearance Menuの変更を保ちました
+Preserved body/genital hair after Wardrobe	ワードローブの後も体毛を保ちました
+Wardrobe: removed {clean_lbl}	ワードローブ：{clean_lbl}を外しました
+Wardrobe: {clean_lbl}{style_suffix}	ワードローブ：{clean_lbl}{style_suffix}
+[Worn] {clean_lbl}	[装着中] {clean_lbl}
+Wardrobe preview restored	ワードローブのプレビューを元に戻しました
+Wardrobe: restored {who_name}'s height to Vanilla (1.00x)	ワードローブ：{who_name}の身長を元に戻しました（1.00x）
+Wardrobe: {who_name} height set to {mult:.2}x	ワードローブ：{who_name}の身長を{mult}xにしました
+Wardrobe: restored {who_name}'s head size to Vanilla (100%)	ワードローブ：{who_name}の頭を元に戻しました（100%）
+Wardrobe: {who_name} head size set to {}%	ワードローブ：{who_name}の頭を{}%にしました
+Wardrobe: restored {who_name}'s breast jiggle to Vanilla (100%)	ワードローブ：{who_name}の胸の揺れを元に戻しました（100%）
+Wardrobe: {who_name} breast jiggle set to {}%	ワードローブ：{who_name}の胸の揺れを{}%にしました
+Wardrobe: {who_name} face set to {}	ワードローブ：{who_name}の顔を{}にしました
+Wardrobe: Reset scale during intimacy ON	ワードローブ：親密なシーンでは標準サイズ オン
+Wardrobe: Reset scale during intimacy OFF (keeps custom scale)	ワードローブ：親密なシーンでは標準サイズ オフ（設定したサイズのまま）
+Remove:	外す：
+Wardrobe: removed {clean}	ワードローブ：{clean}を外しました
+Removed	外しました
+Wardrobe: stripped all clothing	ワードローブ：服をすべて脱ぎました
+Wardrobe preview: {}	ワードローブのプレビュー：{}
+Wardrobe: {label}	ワードローブ：{label}
+All IDs	すべてのID
+Took off: {label}	外しました：{label}
+{} packs	パック：{}
+Close	閉じる
+From the launcher	ランチャーのもの
+Outfit	衣装
+Preset & persist mode: Full (clothes + body + morphs + hair)	プリセットのモード：全体（服 + 体 + 体形 + 髪）
+Preset & persist mode: Clothing Only (keeping hair/skin/body/tattoos)	プリセットのモード：服のみ（髪、肌、体、タトゥーはそのまま）
+Preset & persist mode: Body Only (persisting body/morphs/body hair; clothes free for wardrobe)	プリセットのモード：体のみ（体、体形、体毛を維持。服はワードローブに任せる）
+Preset & persist mode: Off (nothing is put back automatically; Wear loads the whole preset)	プリセットのモード：オフ（自動では戻らない。「着る」はプリセット全体を読み込む）
+This preset is gone (moved or deleted outside the menu)	このプリセットはもうありません（メニューの外で移動または削除されました）
+Jason + Lucia	Jason + Lucia
+key {}	キー {}
+persist: {pin}	維持：{pin}
+Opens this preset: wear, persist across switches/loads, hotkey, rename, move or delete it.	このプリセットを開きます：着る、維持、ショートカット、名前変更、移動、削除。
+Asks for a name, then saves everything: the character, all clothes, and the whole body.	名前を尋ねてから、すべてを保存します：キャラクター、全部の服、体全体。
+Save current look here...	今の見た目をここに保存...
+New folder...	新しいフォルダー...
+Asks for a name, then makes a folder here.	名前を尋ねてから、ここにフォルダーを作ります。
+Cycles Full / Clothing Only / Body Only / Off. Full: loads & persists everything. Clothing Only: clothes/accessories only (keeps hair/skin/body/tattoos). Body Only: persists body parts, morphs & body/genital hair while leaving clothes free for the regular wardrobe. Off: nothing is put back automatically (pinned presets, Body Only profile, body hair, anchor, fallback outfit); Wear still loads the whole preset.	全体 / 服のみ / 体のみ / オフを切り替えます。全体：すべてを読み込んで維持します。服のみ：服とアクセサリー（髪、肌、体、タトゥーはそのまま）。体のみ：パーツ、体形、体毛を維持し、服は通常のワードローブに任せます。オフ：何も自動では戻りません（固定したプリセット、「体のみ」プロファイル、体毛、アンカー、予備の衣装）。「着る」は今までどおりプリセット全体を読み込みます。
+folder, {}	フォルダー、{}
+A folder of presets.	プリセットのフォルダーです。
+Presets made in the launcher. They change only the clothes.	ランチャーで作ったプリセットです。服だけが変わります。
+Rename this folder...	このフォルダーの名前を変更...
+Closes the menu and asks for a new name.	メニューを閉じて、新しい名前を尋ねます。
+Delete this folder	このフォルダーを削除
+Deletes the folder and every preset in it. Asks once more.	フォルダーと中のプリセットをすべて削除します。もう一度確認します。
+No presets here	ここにプリセットはありません
+Save a look first: open the menu and choose Presets.	先に見た目を保存してください：メニューを開いてプリセットを選びます。
+Folders can't go deeper	フォルダーをこれ以上深くできません
+This preset can't be read	このプリセットは読み込めません
+Delete {} presets: press Enter again	プリセット{}件を削除：もう一度Enterを押してください
+Folder deleted: {}	フォルダーを削除しました：{}
+Preset name	プリセットの名前
+No look recorded for this offline character yet	不在のこのキャラクターの見た目はまだ分かりません
+Preset saved: {}	プリセットを保存しました：{}
+Folder	フォルダー
+Folder name	フォルダーの名前
+Puts these clothes on. Made in the launcher; change or delete it there.	この服を着せます。ランチャーで作られたものなので、変更や削除もランチャーで行ってください。
+Loads everything: the character, all clothes and the whole body.	すべてを読み込みます：キャラクター、全部の服、体全体。
+Loads everything: the character, all clothes and the whole body. Preset & persist mode is Off, so nothing puts it back automatically later.	すべてを読み込みます：キャラクター、全部の服、体全体。維持がオフなので、後で自動的には戻りません。
+Clothing Only mode: puts on clothes/accessories while keeping current hair, skin, face, body, morphs, and tattoos.	服のみモード：服とアクセサリーを着せ、髪、肌、顔、体、体形、タトゥーはそのままにします。
+Body Only mode: applies body parts, morphs, and body/genital hair while keeping current wardrobe clothes untouched.	体のみモード：服には触れず、パーツ、体形、体毛を反映します。
+Wear Preset {}	プリセット {} を着る
+Wear	着る
+{} pieces, wearing now	点数：{}、装着中
+Hotkey	ショートカットキー
+Choose to go through the five preset hotkeys. The keys themselves are set in the launcher.	選ぶたびに5つのプリセット用ショートカットが切り替わります。実際のキーはランチャーで設定します。
+Persist for character	キャラクターに維持
+Auto-reapplies this preset for Jason or Lucia across character switches, save loads, and forced outfit changes.	キャラクター切り替え、ロード、強制的な着替えの後、このプリセットをJasonまたはLuciaに自動で反映し直します。
+Replace with the look now	今の見た目で上書き
+Keeps the name, but saves how this character looks now in it. The old look is lost.	名前はそのままで、このキャラクターの今の見た目を保存します。古い見た目は失われます。
+Rename...	名前を変更...
+Move to a folder	フォルダーに移動
+Puts this preset in another folder.	このプリセットを別のフォルダーに入れます。
+Delete	削除
+Asks once more. A deleted preset can't be brought back.	もう一度確認します。削除したプリセットは元に戻せません。
+Preset persistence ({}): {pin} (native redirect active)	プリセットの維持（{}）：{pin}（ゲーム内の差し替えが有効）
+Preset persistence ({}): {pin}	プリセットの維持（{}）：{pin}
+No folder	フォルダーなし
+Moves the preset here.	プリセットをここに移します。
+No other folders	他のフォルダーがありません
+Make one first: New folder.	先に作ってください：新しいフォルダー。
+Move to	移動先
+Delete: press Enter again	削除：もう一度Enterを押してください
+Preset deleted: {}	プリセットを削除しました：{}
+The names are too long	名前が長すぎます
+Preset moved	プリセットを移動しました
+No preset has hotkey {}	ショートカット {} のプリセットはありません
+Wearing preset (clothing only): {}	プリセットを反映（服のみ）：{}
+Wearing preset (body only): {}	プリセットを反映（体のみ）：{}
+Staged preset for {who_name}: {} (applies on spawn/switch)	{who_name}のプリセットを待機中：{}（登場時か切り替え時に反映）
+Applied staged edits for {who_name}	{who_name}の待機中の変更を反映しました
+Restored partner preset: {}	同行者のプリセットを戻しました：{}
+Restored preset: {}	プリセットを戻しました：{}
+Restored {who_name}'s body profile	{who_name}の体のプロファイルを戻しました
+Restored body profile (Body Only)	体のプロファイルを戻しました（体のみ）
+Restored partner body/genital hair	同行者の体毛を戻しました
+Restored body/genital hair	体毛と陰毛を戻しました
+Kept partner anti-reset anchor accessory	同行者のアンカー用アクセサリーを残しました
+Kept anti-reset anchor accessory	アンカー用アクセサリーを残しました
+The clothing list isn't ready yet. Try again in a moment.	服の一覧がまだ準備できていません。少し待ってからやり直してください。
+Removed {worn} earring/piercing piece(s)	外したイヤリングとピアス：{worn}
+Removed {from_saved} saved earring/piercing piece(s)	保存から消したイヤリングとピアス：{from_saved}
+No earrings or piercings to remove	外すイヤリングやピアスはありません
+Removed stale floating anchor accessory	宙に浮いていた古いアンカー用アクセサリーを外しました
+Restored outfit after forced fallback	強制的な着替えの後、衣装を戻しました
+Type a name first	先に名前を入力してください
+Windows keeps that name for itself	その名前はWindowsが使うため付けられません
+The names are too long, or the folders too deep	名前が長すぎるか、フォルダーが深すぎます
+That name is taken	その名前はすでに使われています
+the names are too long	名前が長すぎる
+0.50x (Half)	0.50x（半分）
+0.75x (Short)	0.75x（低い）
+0.90x (Slightly short)	0.90x（少し低い）
+1.10x (Tall)	1.10x（高い）
+1.25x (Very tall)	1.25x（とても高い）
+1.50x (Giant)	1.50x（巨人）
+2.00x (2x Max)	2.00x（2倍、最大）
+1.00x (Vanilla)	1.00x（元のまま）
+1.25x (Tall)	1.25x（長身）
+25% (Pinhead)	25%（豆粒頭）
+50% (Tiny Head)	50%（極小の頭）
+75% (Small)	75%（小さい）
+125% (Large)	125%（大きい）
+150% (Big Head)	150%（大頭）
+200% (Huge Head)	200%（とても大きい頭）
+250% (Giant Head)	250%（巨大な頭）
+300% (Donkey Kong Mode)	300%（ドンキーコングモード）
+50% (Tiny)	50%（極小）
+100% (Vanilla)	100%（元のまま）
+200% (Huge)	200%（とても大きい）
+250% (Giant)	250%（巨大）
+Breasts	胸
+Glutes	臀部
+Thighs	太もも
+Stomach	腹部
+Genitals (Male)	性器（男性）
+Restore Jiggle to Vanilla (100%)	揺れを元に戻す（100%）
+25% (Very Firm)	25%（とても硬め）
+50% (Firm)	50%（硬め）
+75% (Subtle)	75%（控えめ）
+125% (Soft)	125%（柔らかめ）
+150% (Bouncy)	150%（よく弾む）
+175% (Very Bouncy)	175%（とてもよく弾む）
+200% (High)	200%（強い）
+250% (Maximum)	250%（最大）
+0% (Off)	0%（オフ）
+Pelvis <-> Pelvis	骨盤 - 骨盤
+Oral (Mouth <-> Pelvis)	口 - 骨盤
+Hand <-> Pelvis	手 - 骨盤
+Auto	自動
+Pelvis ONLY	骨盤のみ
+Oral ONLY	口のみ
+Hand ONLY	手のみ
+Idle (no close contact)	待機中（近い接触なし）
+Oral (Head -> Partner Pelvis)	口（頭 - 相手の骨盤）
+Oral (Partner Head -> Pelvis)	口（相手の頭 - 骨盤）
+Hand -> Partner Pelvis	手 - 相手の骨盤
+Partner Hand -> Pelvis	相手の手 - 骨盤
+{} cm	{} cm
+{mm} mm	{mm} mm
+0 cm (Default)	0 cm（初期値）
+X{:+.0} Y{:+.0} Z{:+.0} cm	X{} Y{} Z{} cm
+Breasts & Chest	胸と胸部
+Butt & Hips	お尻と腰
+Waist, Belly & Abs	ウエスト、腹、腹筋
+Legs & Arms	脚と腕
+Torso & Proportions	胴体と比率
+Continuous bust size, height, spacing, cleavage, roundness, and chest fullness/muscle.	胸の大きさ、高さ、間隔、谷間、丸み。胸部のボリュームと筋肉。
+Continuous butt projection, fullness, glute lift, hip width, height, and curves.	お尻の突き出し、ボリューム、張り。腰の幅、高さ、曲線。
+Continuous waist snatch, belly flatness/fullness, abs sculpt, and obliques.	細いウエスト、平らまたはふくよかな腹、腹筋と腹斜筋。
+Continuous thigh, calf, upper arm, biceps, triceps, and forearm fullness/muscle.	太もも、ふくらはぎ、腕、二頭筋、三頭筋、前腕のボリュームと筋肉。
+Continuous shoulders, back/lats, neck thickness/traps, and head scale.	肩、背中、首の太さ、僧帽筋、頭の倍率。
+Breast Size	胸の大きさ
+Wide)	広い)
+Cleavage	胸の谷間
+Push-Up	プッシュアップ
+Breast Roundness	胸の丸み
+Chest Height	胸部の高さ
+Chest Fullness	胸部のボリューム
+Volume	体積
+Chest	胸部
+Pecs Muscle	胸の筋肉
+Butt Shape	お尻の形
+Projection	突き出し
+Butt Size	お尻の大きさ
+Fullness	ボリューム
+Glute Muscle	お尻の筋肉
+Lift	張り
+Hip Width	腰の幅
+Hip Height	腰の高さ
+Hip Curves	腰の曲線
+Hip Muscle	腰の筋肉
+Waist Width (Neg=Snatched)	ウエストの幅（減らすと細く）
+Belly (Neg=Flat, Pos=Full)	腹（減らすと平ら、増やすとふくよか）
+Abs	腹筋
+Core Sculpt	体幹の筋肉の見え方
+Obliques	腹斜筋
+Side Abs	脇腹の筋肉
+Thigh Thickness	太ももの太さ
+Curves	曲線
+Thigh	太もも
+Quad Muscle	大腿四頭筋
+Calf Volume	ふくらはぎの体積
+Calf Muscle	ふくらはぎの筋肉
+Upper Arm Fullness	腕のボリューム
+Upper Arm Muscle	腕の筋肉
+Biceps Peak	二頭筋の山
+Triceps Definition	三頭筋の見え方
+Forearm Fullness	前腕のボリューム
+Forearm Muscle	前腕の筋肉
+Shoulder Width	肩幅
+Mass	質量
+Shoulder	肩
+Deltoid Muscle	三角筋
+Back Fullness	背中のボリューム
+Lats Muscle	広背筋
+Neck Thickness	首の太さ
+Neck	首
+Traps Muscle	僧帽筋
+Head Scale	頭の拡大率
+CBBE Curvy Hourglass	CBBE 砂時計型
+Classic CBBE silhouette: fuller bust, snatched waist, wide hips & lifted glutes inside GTA VI's clean rig envelope.	豊かな胸、細いウエスト、広い腰、引き上がったお尻の定番CBBE体形。
+Fit Athletic Six-Pack	引き締まった腹筋
+Toned athletic physique with defined abs, lifted glutes, lean waist, and sculpted arms/legs.	割れた腹筋、引き上がったお尻、細いウエスト、彫刻のような腕と脚の引き締まった体。
+Bombshell Voluptuous (Uncapped)	グラマラス（拡張）
+Ultra-curvy bombshell proportions pushing GTA VI's extended rig range cleanly without pelvis-shelf distortion.	骨盤を崩さず、ゲームの拡張範囲で作ったとても曲線的な比率。
+Slim Petite	細身で小柄
+Slender, petite frame with light curves and a narrow waist.	控えめな曲線と細いウエストの、細身で小柄な体。
+Thick & Soft Curves (Uncapped)	ふくよかで柔らかい曲線（拡張）
+Full-figured curvy preset using GTA VI's heavy body channels cleanly.	ゲームの「heavy」体形を使った、ふくよかで曲線的なプリセット。
+Fit Fantasy Body v3 (CBBE 3BBB)	Fit Fantasy Body v3 (CBBE 3BBB)
+Calibrated from the CBBE 3BBB Fit Fantasy Body v3 curve envelope.	CBBE 3BBB Fit Fantasy Body v3の曲線に合わせたもの。
+Athletic Muscular (Jason)	筋肉質なアスリート（Jason）
+Broad-shouldered athletic build with defined chest, abs, arms, and back.	広い肩と、はっきりした胸、腹筋、腕、背中を持つ体格。
+Auto (CBBE/vi_body detected)	自動（CBBE/vi_bodyを検出）
+Auto (standalone)	自動（単独）
+On (always yield body/morphs)	オン（体と体形を常に任せる）
+Off (AM owns sliders)	オフ（AMがスライダーを扱う）
+Head (Bone Shape)	頭（骨）
+Jaw & Chin (Mesh)	あごとあご先（メッシュ）
+Cheeks (Mesh)	頬（メッシュ）
+Nose (Mesh)	鼻（メッシュ）
+Lips (Mesh)	唇（メッシュ）
+Eyes (Bones)	目（骨）
+Ears (Bones)	耳（骨）
+Teeth (Bones)	歯（骨）
+Head & Neck (Bones)	頭と首（骨）
+Head width, height, and depth on bm_head (composes with Head Size Scale 25%-300%).	頭の幅、高さ、奥行き（bm_head。頭の倍率25%-300%と組み合わさります）。
+8 LOD0 head-mesh sliders for jaw & chin with tooth-protection masking.	あごとあご先のメッシュのスライダー8個。歯は守られます。
+3 LOD0 head-mesh sliders for cheek fullness and zygomatic cheekbones.	頬と頬骨のメッシュのスライダー3個。
+4 LOD0 head-mesh sliders for nose width, length, tip height, and bridge.	鼻の幅、長さ、鼻先、鼻筋のメッシュのスライダー4個。
+2 LOD0 head-mesh sliders for lip fullness (seam stays shut) and mouth width.	唇の厚み（閉じたまま）と口の幅のメッシュのスライダー2個。
+6 skinned bone sliders for eyeball size/position, iris size, and pupil size.	目、虹彩、瞳孔の大きさと位置の骨のスライダー6個。
+6 skinned bone sliders for ear size/position, earlobes, and ear tips.	耳、耳たぶ、耳の先の大きさと位置の骨のスライダー6個。
+3 skinned bone sliders for upper & lower teeth position and size.	上下の歯の位置と大きさの骨のスライダー3個。
+3 skinned bone sliders for back of head, throat, and neck sides.	後頭部、のど、首の側面の骨のスライダー3個。
+0% (Vanilla)	0%（元のまま）
+0.0 mm (Vanilla)	0.0 mm（元のまま）
+{mm:+.1} mm	{mm} mm
+{:+.0}% to {:+.0}%	{}%～{}%
+{:+.1} mm to {:+.1} mm	{} mm～{} mm
+Head Width	頭の幅
+Widens or narrows the head bone (bm_head).	頭を広く、または狭くします（bm_head）。
+Head Height	頭の高さ
+Elongates or shortens the head bone (bm_head).	頭を長く、または短くします（bm_head）。
+Head Depth	頭の奥行き
+Adjusts front-to-back head depth (bm_head).	頭の前後の奥行きを調整します（bm_head）。
+Jaw Size	あごの大きさ
+Overall jaw volume on the LOD0 head mesh (teeth protected).	あご全体の体積です（歯は守られます）。
+Jaw Width	あごの幅
+Widens or tapers the jawline on the LOD0 head mesh.	あごのラインを広く、または細くします。
+Jaw Forward	あごを前へ
+Moves the jaw forward or back on the LOD0 head mesh.	あごを前後に動かします。
+Jaw Length	あごの長さ
+Lengthens or raises the lower jaw contour.	下あごの輪郭を伸ばす、または引き上げます。
+Chin Size	あご先の大きさ
+Scales the chin volume around the pogonion.	あご先の体積を調整します。
+Chin Width	あご先の幅
+Broadens or sharpens chin width.	あご先を広く、または細くとがらせます。
+Chin Forward	あご先を前へ
+Projects or recesses the chin tip forward.	あご先を前後に動かします。
+Chin Height	あご先の高さ
+Raises or lowers the chin height.	あご先を上げ下げします。
+Cheek Fullness	頬のボリューム
+Full or hollow mid-cheeks on the LOD0 head mesh.	ふっくらした頬、またはこけた頬にします。
+Cheekbones Out	頬骨を外へ
+Pushes zygomatic cheekbones wider or narrower.	頬骨を離す、または寄せます。
+Cheekbone Height	頬骨の高さ
+Raises or lowers cheekbone prominence.	頬骨を上げ下げします。
+Nose Width	鼻の幅
+Narrows or widens nose alae on the LOD0 head mesh.	小鼻を狭く、または広くします。
+Nose Length (Shorter)	鼻の長さ（短く）
+Shortens nose tip projection (0 to -6 mm).	鼻先を短くします（0～-6 mm）。
+Nose Tip Height	鼻先の高さ
+Turns the nose tip slightly upward or downward.	鼻先を少し上または下に向けます。
+Nose Bridge	鼻筋
+Raises or recesses the upper nose bridge.	鼻筋の上の部分を高く、または低くします。
+Lip Fullness	唇の厚み
+Plumps or thins lips while keeping the lip seam shut.	閉じたままの唇を厚く、または薄くします。
+Mouth Width	口の幅
+Widens or narrows the mouth corners.	口角を離す、または寄せます。
+Eye Size	目の大きさ
+Scales left & right eyeball bones uniformly.	両目の大きさを同じように変えます。
+Eyes Apart	目の間隔
+Moves left & right eyes wider apart or closer together.	両目を離す、または近づけます。
+Eye Height	目の高さ
+Raises or lowers both eyes.	両目を上げ下げします。
+Eye Depth	目の奥行き
+Moves eyes forward or deeper set.	目を前へ、または奥へ動かします。
+Iris Size	虹彩の大きさ
+Scales left & right iris bones.	両方の虹彩の大きさを変えます。
+Pupil Size	瞳孔の大きさ
+Dilates or constricts left & right pupil bones.	両方の瞳孔を開く、または縮めます。
+Ear Size	耳の大きさ
+Scales both ears uniformly.	両耳の大きさを同じように変えます。
+Ears Out	耳を外へ
+Flairs ears outward or tucks closer to the head.	耳を広げる、または頭に近づけます。
+Ear Height	耳の高さ
+Raises or lowers both ears.	両耳を上げ下げします。
+Earlobe Size	耳たぶの大きさ
+Scales both earlobes.	両方の耳たぶの大きさを変えます。
+Ear Tips Height	耳の先の高さ
+Raises or lowers the upper ear tips.	耳の上の先を上げ下げします。
+Ear Tips Out	耳の先を外へ
+Flares or tucks the upper ear tips.	耳の上の先を広げる、または近づけます。
+Raises or lowers upper & lower teeth roots.	上下の歯を上げ下げします。
+Teeth Forward	歯を前へ
+Shifts teeth forward or recessed back.	歯を前後に動かします。
+Teeth Size	歯の大きさ
+Scales upper & lower teeth roots.	上下の歯の大きさを変えます。
+Back of Head	後頭部
+Adjusts occipital cranium fullness (bm_occipitalis).	頭の後ろのふくらみを調整します（bm_occipitalis）。
+Throat (Adam's Apple)	のど（のどぼとけ）
+Adjusts throat projection (bm_throat2).	のどの出っ張りを調整します（bm_throat2）。
+Neck Sides	首の側面
+Widens or narrows neck sides (bm_l/r_mastoid2).	首の側面を広く、または細くします（bm_l/r_mastoid2）。
+Restore Face to Vanilla	元の顔に戻す
+Resets all 38 face sliders (17 LOD0 mesh + 21 face bones) back to Vanilla.	38個の顔のスライダー（メッシュ17 + 骨21）をすべて元に戻します。
+Sculpted	彫りの深い顔
+Sharp Jaw	シャープなあご
+Chiseled cheekbones, defined jawline, sharper chin, and subtle nose refinement.	くっきりした頬骨とあごのライン、鋭いあご先、少し整った鼻。
+Soft	柔らかい顔
+Doll Face	人形の顔
+Slightly larger eyes, fuller cheeks & lips, softer narrow jaw, petite nose.	少し大きな目、ふっくらした頬と唇、柔らかく細いあご、小さな鼻。
+Runway Model	ランウェイモデル
+High prominent cheekbones, refined narrow nose, fuller lips, sleek jawline.	高い頬骨、細い鼻、ふっくらした唇、すっきりしたあご。
+Caricature	カリカチュア
+Stylized	デフォルメ
+Exaggerated playful proportions for screenshots and stylized looks.	スクリーンショットや個性的な見た目向けの、誇張した楽しい比率。
+T-shirts, shirts, hoodies and other things worn on the upper body.	Tシャツ、シャツ、スウェットなど、上半身用の服。
+Jackets, coats, vests and capes, worn over a top.	上に羽織るジャケット、コート、ベスト、マント。
+Pants, shorts, skirts, leggings and tights.	ズボン、ショートパンツ、スカート、レギンス、タイツ。
+Pieces that cover the whole body: dresses, swimsuits, costumes. They replace tops and bottoms.	全身を覆う服：ドレス、水着、コスチューム。トップスとボトムスの両方と入れ替わります。
+Bras, underwear, lingerie and socks.	ブラジャー、下着、ランジェリー、靴下。
+Shoes and boots.	靴とブーツ。
+Body armor for the torso, arms and legs.	胴体、腕、脚の防具。
+Hats, helmets, bandanas, headphones and wigs.	帽子、ヘルメット、バンダナ、ヘッドホン、かつら。
+Sunglasses, glasses and goggles.	サングラス、メガネ、ゴーグル。
+Masks and face wraps.	マスクとフェイスバンダナ。
+Gloves.	手袋。
+Necklaces, rings, watches, bracelets, piercings and body chains.	ネックレス、指輪、腕時計、ブレスレット、ピアス、ボディチェーン。
+Neck ties in every color the game has. Each tie has its own styles; choose one, then its color. They come from NPCs: the mod loads the NPC's clothes the first time you try one on.	ゲームにある全色のネクタイです。それぞれにスタイルがあるので、1本選んでから色を選んでください。NPCのものなので、初めて試着するときにMODがその服を読み込みます。
+Ties made for a man's body (Jason).	男性の体（Jason）用のネクタイ。
+Ties made for a woman's body (Lucia).	女性の体（Lucia）用のネクタイ。
+Ties the game doesn't mark for a man or a woman.	ゲームが男女どちらとも決めていないネクタイ。
+Backpacks, straps, loot bags and parachutes.	バックパック、ストラップ、戦利品バッグ、パラシュート。
+Belt buckles and things hung on a belt.	バックルと、ベルトに付けるもの。
+Holsters, gun straps, slings, cameras and lights.	ホルスター、武器ストラップ、スリング、カメラ、ライト。
+Small things: badges, pins, patches, tags, neckwear (ties have their own section), towels, aprons.	小物：バッジ、ピン、ワッペン、タグ、首飾り（ネクタイは別の区分）、タオル、エプロン。
+Parts the game uses behind the scenes: ready-made settings, wounds, mannequins, layers of dirt. Many show nothing on their own.	ゲームが内部で使うもの：用意された設定、傷、マネキン、汚れのレイヤー。単独では何も見えないものが多くあります。
+Pieces of a kind the mod has no section for.	MODに区分がない種類のもの。
+Kinds you gave your own name.	自分で名前を付けた種類。
+Kinds the mod knows nothing about. Try one on and give it a name.	MODがまったく知らない種類です。試着して名前を付けてください。
+The body itself: head, eyes, teeth, upper and lower body, nails, nipples, genitals.	体そのもの：頭、目、歯、上半身と下半身、爪、乳首、性器。
+All 539 game body morph presets across 13 regions and 40 categories (breast & chest, butt, hips, belly, obliques, back, shoulders, neck, arms, thighs, calves, overall). One preset per category: choosing another replaces it, and presets save them.	ゲームの体形539個を、13か所40分類（胸、お尻、腰、腹、腹斜筋、背中、肩、首、腕、太もも、ふくらはぎ、全体）に分けたものです。1分類につき1つで、別のものを選ぶと入れ替わり、プリセットに保存されます。
+Hair on the head, face and body. The style and the color of the same hair are side by side.	頭、顔、体の毛です。同じ髪のスタイルと色は隣り合っています。
+Makeup for the face, eyes, lips and body.	顔、目、唇、体のメイク。
+Skin tone, tan, freckles, dirt, water and other layers on the skin.	肌の色、日焼け、そばかす、汚れ、水など、肌の上のレイヤー。
+Blood, bruises, scars, cuts, body paint and wounds drawn on the skin.	血、あざ、傷跡、切り傷、ボディペイント、肌に描かれた傷。
+Tattoos by place: where on the body, then which side.	場所別のタトゥー：まず体のどこか、次にどちら側か。
+Piercings that are part of the body.	体の一部になっているピアス。
+Nipples	乳首
+Both shapes and the skin color of nipples. Only for grown-up characters.	乳首の形と色。成人キャラクター専用。
+Genitals	性器
+Shapes, hair and hair color. Only for grown-up characters, and only if the lower body has room for them.	形、体毛、体毛の色。成人キャラクター専用で、下半身が対応している場合だけ使えます。
+Shape, grills, plaque and ready-made settings of the teeth.	歯の形、グリルズ、歯石、用意された設定。
+Eyeballs give the color. Eye caps are the lids around them.	眼球が目の色を決めます。目のカバーはその周りのまぶたです。
+Head	頭
+Whole heads: another head is another face.	頭全体です。頭が変わると顔も変わります。
+Upper body	上半身
+The skin and shape of the torso and arms under the clothes.	服の下の胴体と腕の肌と形。
+Lower body	下半身
+The skin and shape of the hips and legs under the clothes.	服の下の腰と脚の肌と形。
+Fingernails and toenails.	手と足の爪。
+Breast & chest	胸まわり
+Breast & chest morph presets: cosmetic volume, volume, weight, muscle, lift, spacing and height.	胸の体形：見た目の体積、体積、重さ、筋肉、張り、間隔、高さ。
+Butt morph presets: volume, additive volume, weight and muscle.	お尻の体形：体積、追加の体積、重さ、筋肉。
+Obliques (side waist) weight and muscle morph presets.	腹斜筋（ウエストの脇）の体形：重さと筋肉。
+Thigh weight, muscle and upper thigh width morph presets.	太ももの体形：重さ、筋肉、上部の幅。
+Overall	全体の体形
+Whole-body morph presets: full body, weight, muscle and override.	体全体の体形：ふくよかな体、重さ、筋肉、上書き。
+Hairstyles, hair color, color of the skin under short hair, and hair accessories.	髪型、髪の色、短い髪の下の肌の色、髪飾り。
+Eyebrow hair, its color, and eyebrow makeup.	眉毛、その色とメイク。
+Eyelashes, their color, and lash makeup.	まつげ、その色とメイク。
+Skin tone	肌の色
+The color of all skin. Pick the one that matches the head.	全身の肌の色です。頭に合うものを選んでください。
+Tan	日焼け
+Suntan, sunburn, spray tan and peeling skin.	日焼け、日焼けの炎症、スプレータン、めくれた皮。
+Wet	濡れ
+Water, oil and lotion: makes the skin shiny.	水、オイル、ローション：肌が光ります。
+Dirt	汚れ
+Dirt and mud on the skin.	肌についた汚れと泥。
+Pigment	色素
+Freckles, moles, liver spots, mottling and vitiligo.	そばかす、ほくろ、シミ、まだら、白斑。
+Other marks	その他の跡
+Skin layers without a name. A set is the same mark for the head, body and legs.	名前のない肌のレイヤーです。1セットは、頭、体、脚に使う同じ跡です。
+Dead body	死体
+Marks the game puts on dead people.	ゲームが死者に付ける跡。
+Ready-made settings for other parts. Most show nothing on their own.	他のパーツの用意された設定です。ほとんどは単独では何も見えません。
+Open wounds on parts of the body.	体のパーツの開いた傷。
+Dirt and paint	汚れとペンキ
+Layers of dirt and paint on clothes.	服についた汚れとペンキのレイヤー。
+Any place	場所を問わない
+Tattoos whose place the mod couldn't find out.	MODが場所を特定できなかったタトゥー。
+Main characters	主人公たち
+The main characters as NPC models.	主人公たちのNPCモデル。
+Story characters	ストーリーの人物
+Everyone with a name in the story.	ストーリーに名前が出る全員。
+Men you meet in the streets, by who they are and how rich they look.	街で見かける男性を、立場と裕福さで分けています。
+Women you meet in the streets, by who they are and how rich they look.	街で見かける女性を、立場と裕福さで分けています。
+Workers: men	働く人：男性
+Men at work: police, drivers, shop and bar staff, guards.	働く男性：警官、運転手、店員、バーテンダー、警備員。
+Workers: women	働く人：女性
+Women at work: police, drivers, shop and bar staff, guards.	働く女性：警官、運転手、店員、バーテンダー、警備員。
+Gangs: men	ギャング：男性
+Gang members.	ギャングの一員。
+Gangs: women	ギャング：女性
+Mission: men	ミッション：男性
+Men made for one mission. The name is the game's short name of the mission.	1つのミッション用に作られた男性です。名前はゲーム内のミッションの略称です。
+Mission: women	ミッション：女性
+Women made for one mission. The name is the game's short name of the mission.	1つのミッション用に作られた女性です。名前はゲーム内のミッションの略称です。
+People from discoveries, puzzles and secrets, by the game's short names.	発見、謎解き、秘密に出てくる人たちを、ゲーム内の略称で表示します。
+Unnamed: men	名前なし：男性
+Men whose names the game doesn't keep. Numbered; those with most outfits come first.	ゲームに名前がない男性です。番号順で、衣装の多い人が先です。
+Unnamed: women	名前なし：女性
+Women whose names the game doesn't keep. Numbered; those with most outfits come first.	ゲームに名前がない女性です。番号順で、衣装の多い人が先です。
+Unnamed: workers, men	名前なし：働く人、男性
+Men at work whose names the game doesn't keep.	ゲームに名前がない働く男性。
+Unnamed: workers, women	名前なし：働く人、女性
+Women at work whose names the game doesn't keep.	ゲームに名前がない働く女性。
+Unnamed: story men	名前なし：ストーリーの男性
+Men from story scenes whose names the game doesn't keep.	ストーリーの場面に出る、ゲームに名前がない男性。
+Unnamed: story women	名前なし：ストーリーの女性
+Women from story scenes whose names the game doesn't keep.	ストーリーの場面に出る、ゲームに名前がない女性。
+Models that fit no other section.	他の区分に入らないモデル。
+Mammals	哺乳類
+Dogs, cats, deer, bears, big cats, dolphins and more.	犬、猫、鹿、熊、大型のネコ科、イルカなど。
+Birds	鳥
+All birds. They may not be able to fly while you play them.	すべての鳥です。操作中は飛べないことがあります。
+Fish and sea	魚と海
+Fish and sea animals. They may need water to move.	魚と海の動物です。水がないと動けないものもいます。
+Reptiles	爬虫類
+Alligators, snakes, turtles and lizards.	ワニ、ヘビ、カメ、トカゲ。
+Amphibians	両生類
+Frogs and toads.	カエルとヒキガエル。
+Crabs	カニ
+Crabs.	カニの仲間。
+Insects	昆虫
+Insects.	昆虫の仲間。
+Wearing preset: {}. Choose to open it.	使用中のプリセット：{}。選ぶと開きます。
+{} (changed)	{}（変更あり）
+Last preset put on: {}. Something was changed since. Choose to open it.	最後に使ったプリセット：{}。その後に変更があります。選ぶと開きます。
+Not wearing a saved preset. Last one put on this character: {}. Choose to open it.	保存したプリセットは使っていません。このキャラクターで最後に使ったもの：{}。選ぶと開きます。
+Not wearing a saved preset. Wear one and its folder path shows here.	保存したプリセットは使っていません。1つ着ると、ここにフォルダーが表示されます。
+the model's file can't be read (at most 16 MB)	モデルファイルを読み込めません（最大16 MB）
+This works only on grown-up people	成人にしか使えません
+They are in a vehicle	乗り物に乗っています
+This person	この人
+This person was not replaced	この人は入れ替えられていません
+This person is gone	この人はもういません
+Can't make this character: {e}	このキャラクターを作れません：{e}
+The new character is gone	新しいキャラクターがいなくなりました
+The clothes didn't load in time	服の読み込みが間に合いませんでした
+Full	全体モード
+Clothing Only	服のみ
+Body Only	体のみ
+Off	オフ
+The scan stops after this group	このグループが終わるとスキャンを止めます
+the game closed during this group	このグループの途中でゲームが終了しました
+The scan is done. Delete scan_state.txt to start over	スキャンが終わりました。最初からやり直すにはscan_state.txtを削除してください
+The clothing list can't be read yet	服の一覧がまだ読み込めません
+Scan from model {at} of {}. Ctrl+F8 stops it	モデル {at} / {} からスキャンします。Ctrl+F8で停止
+Scan paused: you are another character now	スキャン一時停止：今は別のキャラクターです
+You are back	戻りました
+Scan: {} of {} models, {} pieces seen	スキャン：モデル {} / {}、見つかった数：{}
+This version is not supported	このバージョンには対応していません
+The game's sets changed. Delete the rescan_ files to start over	ゲームのセットが変わりました。最初からやり直すにはrescan_のファイルを削除してください
+All sets are collected	すべてのセットを集めました
+At most {:.0} min left	残り最大{}分
+Waiting for a quiet moment	落ち着くのを待っています
+This takes up to 90 s	最大90秒かかります
+Then the bar starts	その後バーが動き始めます
+{}%  {} of {} sets	{}%  セット {} / {}
+{} new pieces	新しいもの：{}
+Collecting paused: you are another character now	収集を一時停止：今は別のキャラクターです
+Start?	始めますか？
+Single	単体
+Hoodie presets	パーカーのプリセット
+Left inner	左の内側
+Sleeve	袖
+Stubble	無精ひげ
+Cheekbone	頬骨
+Wrist	手首
+Right inner	右の内側
+Forearms	前腕
+Weight	重さ
+Right forearm	右前腕
+Ear	耳
+Right lower	右下
+Unsorted	未分類
+Liver spots	シミ
+Whole	丸ごと
+Water	水
+Sunburn	日焼けの炎症
+Muscle	筋肉
+Oil	オイル
+Lip	唇
+Collar	襟
+Peeling skin	めくれた皮
+Lotion	ローション
+Style	スタイル
+Armpit hair	わき毛
+Mottling	まだら
+Right back	右後ろ
+Hip	腰
+Left foot	左足先
+Right and left back	左右の後ろ
+General	いろいろ
+Hips	腰
+Muscle width	筋肉の幅
+Mustache	口ひげ
+Upper arms	上腕
+Tricep volume	三頭筋の体積
+Body hair	体毛
+Spray tan	スプレータン
+Upper width	上部の幅
+Doll skin	人形の肌
+Override	上書き
+Cosmetic volume	見た目の体積
+Left front	左前
+Cameras	カメラ
+Ankle	足首
+Left outer	左の外側
+Right and left	左右
+Shape	形
+Middle	中間
+Buckles	バックル
+Paired parts	対になるパーツ
+Body paint	ボディペイント
+Ribs	あばら
+Body chains	ボディチェーン
+Whole body	ふくよかな体
+Capillaries	毛細血管
+Straps	ストラップ
+Left lower	左下
+Old hair	旧式の髪
+Cheek	頬
+Left back	左後ろ
+Jaw	あご
+Bicep volume	二頭筋の体積
+Calves	ふくらはぎ
+Ears	耳
+Upper left ear	左耳の上
+Badges	バッジ
+Knee	ひざ
+Bruise	あざ
+Forehead	額
+Vitiligo	白斑
+Eyeliner	アイライナー
+Shoulders	肩
+Combined	組み合わせ
+Cocaine	コカイン
+Blood	血
+Cuts	切り傷
+Vests	袖なしベスト
+Right outer	右の外側
+Elbow	ひじ
+Wigs	かつら
+Parachutes	パラシュート
+Cracked skin	ひび割れた肌
+Suntan	日焼けの色
+Temple	こめかみ
+Damage	損傷
+Chin hair	あご先のひげ
+Other clothes	その他の服
+Right brow	右眉
+Freckles	そばかす
+Apron	エプロン
+Neckwear	首飾り
+Loadouts	装備一式
+Mutton chops	もみあげ
+Accident	事故
+Weight width	重さの幅
+Left forearm	左前腕
+Hem presets	すそのプリセット
+Aprons	エプロン
+Chest hair	胸毛
+Drowned skin	溺死の肌
+Round volume	丸みの体積
+Mud	泥
+Left leg	左脚
+Blood loss	失血
+Abrasions	すり傷
+Burned skin	やけどの肌
+Fingers	指
+Blush	チーク
+Definition	筋肉の見え方
+Right hand	右手
+Plaque	歯石
+Eyeshadow	アイシャドウ
+Right front	右前
+Cap color	髪の下地の色
+Leg hair	すね毛
+Bodysuits	ボディスーツ
+Right arm	右腕
+Blemishes	肌荒れ
+Upper right ear	右耳の上
+Left hand	左手
+Right leg	右脚
+Holsters	ホルスター
+Moles	ほくろ
+Loot bags	戦利品バッグ
+Lips	唇
+Lipstick	口紅
+Backpacks	バックパック
+Brow	眉
+Heel presets	かかとのプリセット
+Lights	ライト
+Medical	医療
+Glitter	ラメ
+Fitted	体にぴったり
+Tapes	テープ
+Makeup color	メイクの色
+Foot	足先
+Slings	スリング
+Left brow	左眉
+Additive volume	追加の体積
+Anklets	アンクレット
+Whole torso	胴体全体
+Other shape	別の形
+Attachments	取り付け品
+Right foot	右足先
+Front	前
+Hair color	髪の色
+Thumb	親指
+Capes	マント
+Special case	特別な場合
+Full face	顔全体
+Right calf	右ふくらはぎ
+Glasses position	メガネの位置
+Chin	あご先
+Nose	鼻
+Left calf	左ふくらはぎ
+Coats	コート
+Leg	脚
+Gun straps	武器ストラップ
+Spacing	間隔
+Height	高さ
+Left arm	左腕
+Eyeballs	眼球
+Clothes layer presets	重ね着のプリセット
+Collar size presets	襟の大きさのプリセット
+Pins	ピン
+Eye caps	目のカバー
+Tags	タグ
+Hat presets	帽子のプリセット
+Group {#}	グループ {#}
+Set {#}	セット {#}
+Other {#}	その他 {#}
+Sunburn {#}	日焼けの炎症 {#}
+Suntan {#}	日焼けの色 {#}
+Kind {}	種類 {}
+Woman {#}	女性 {#}
+Man {#}	男性 {#}
+Type to search | Enter/A Select | B Back | F1 / L3+R3 Close	入力して検索 | Enter/A 選ぶ | B 戻る | F1 / L3+R3 閉じる
+Enter/A Select | B Back | F1 / L3+R3 Close	Enter/A 選ぶ | B 戻る | F1 / L3+R3 閉じる
+Scene / intimacy alignment	親密なシーンの位置合わせツール
+CBBE / External Body Mod compat	CBBE / 外部の体MODとの互換
+Shave / remove genital & body hair	剃る / 陰毛と体毛をなくす
+Shave / Remove All	剃る / すべてなくす
+Search:	検索：
+Nothing found	見つかりません
+ON	オン
+OFF	オフ
+On	オン
+fixed	固定
+Enter: start	Enter：開始
+Esc: cancel	Esc：やめる
+Butt / Glutes Jiggle	お尻 / 臀部の揺れ
+Belly / Stomach Jiggle	腹 / 腹部の揺れ
+Master / Breasts Jiggle	全体 / 胸の揺れ
+Forward / Back Offset (Y)	前 / 後ろの移動（Y）
+Left / Right Offset (X)	左 / 右の移動（X）
+0% (Off / Frozen)	0%（オフ / 固定）
+Auto (Pelvis / Oral / Hand)	自動（骨盤 / 口 / 手）
+Breast Height (Perk / Sag)	胸の高さ（高い / 下がった）
+Breast Spacing (Close / Wide)	胸の間隔（寄せる / 離す）
+Teeth Up / Down	歯 上 / 下
+{n} presets	プリセット：{n}
+Save to the wardrobe	ワードローブに保存
+Clothes put on with this menu are lost like those taken from people in the street, unless saved. Saved ones hang in the wardrobe at home.	このメニューで着た服は、通行人から取った服と同じく、保存しないと失われます。保存した服は自宅のワードローブにあります。
+Only for your own character	自分のキャラクターのみ
+The game keeps clothes for the character you play. Choose Current Player as the target.	ゲームは操作中のキャラクターの服だけを保管します。対象に現在のプレイヤーを選んでください。
+Saved	保存済み
+Not saved	未保存
+Can't be saved	保存できません
+Its pack is missing	パックがありません
+It hangs in the wardrobe at home. Choose it to take it out of there.	自宅のワードローブにあります。選ぶと取り出します。
+It hangs in the wardrobe at home.	自宅のワードローブにあります。
+Choose it to save it to the wardrobe at home.	選ぶと自宅のワードローブに保存します。
+The game's wardrobe has no place for things of this kind.	ゲームのワードローブにはこの種類の物を入れる場所がありません。
+It comes back to the wardrobe once its pack is installed again. Choose it to forget it.	パックを入れ直すとワードローブに戻ります。選ぶと忘れます。
+Save everything worn	着ている物をすべて保存
+Saves all clothes this character wears to the wardrobe at home.	着ている服をすべて自宅のワードローブに保存します。
+Nothing is worn	何も着ていません
+Not saved to the wardrobe: {#}	ワードローブに保存できなかった数：{#}
+Saved to the wardrobe: {#}	ワードローブに保存した数：{#}
+Clothes that aren't saved: {#}. To keep them: Clothes > Save to the wardrobe.	未保存の服：{#}。残すには：服 > ワードローブに保存。

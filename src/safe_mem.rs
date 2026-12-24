@@ -261,6 +261,8 @@ mod tests {
         assert!(!valid_range(0, 8));
         assert!(!valid_range(0xFFFF, 4));
         assert!(!valid_range(usize::MAX - 2, 8));
+        // Without the guard nothing is read at all.
+        assert!(install());
         let x: u64 = 0x1122_3344_5566_7788;
         let ptr = &x as *const u64 as usize;
         assert_eq!(try_read::<u64>(ptr), Some(x));

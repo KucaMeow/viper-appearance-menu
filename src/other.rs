@@ -119,7 +119,7 @@ impl Wardrobe {
             self.other = Some(who);
             return Ok(());
         };
-        let _ = g.notify(why);
+        let _ = g.notify(&crate::lang::tr(why));
         Err(Error::Refused(why))
     }
 

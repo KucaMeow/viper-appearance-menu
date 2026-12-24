@@ -1,0 +1,1341 @@
+# Appearance Menu in Simplified Chinese. English text, a tab, translation. See src/lang.rs.
+Rescan	重新扫描
+You don't need this to play: the list is built in. Use it only if a game update added new clothes.\n\nWHAT HAPPENS\n- You are moved high into the air and can't be hurt. Traffic is turned off.\n- The game loads the clothes of every NPC, one set after another. This takes about 50 minutes.\n- A progress bar stays on screen. What is found is saved all the time.\n- At the end you are put back where you were.\n\nBEFORE YOU START\n- Save your game and finish any mission.\n- Get out of your vehicle and stand in a quiet place.\n- Don't pause or minimise the game while it runs.\n\nTO STOP\n- Choose this row in the menu again. Next time it goes on from there.	正常游玩不需要它：列表已经内置。只有游戏更新加入了新衣服时才使用。\n\n会发生什么\n- 你会被带到高空，不会受伤。车流会关闭。\n- 游戏会一套接一套地加载所有 NPC 的衣服，大约需要 50 分钟。\n- 屏幕上始终显示进度条。找到的内容会随时保存。\n- 结束后你会回到原来的地方。\n\n开始之前\n- 保存游戏，完成正在进行的任务。\n- 离开载具，站在安静的地方。\n- 运行期间不要暂停或最小化游戏。\n\n如何停止\n- 再次选择这一行。下次会从那里继续。
+T-shirts	T恤
+Tank tops	背心
+Shirts	衬衫
+Sweatshirts	卫衣
+Hoodies	连帽衫
+Bodices	束身衣
+Jackets	夹克
+Gilets	马甲
+Base layer tops	打底衫
+Body armor	防弹背心
+Torso	躯干
+Arms	手臂
+Legs	腿部
+Pants	裤子
+Shorts	短裤
+Skirts	裙子
+Leggings & tights	打底裤和连裤袜
+Dresses	连衣裙
+Full body	全身
+Costumes	特殊服装
+Swimsuits	泳装
+Lingerie	情趣内衣
+Bras	文胸
+Underwear	内衣裤
+Socks	袜子
+Shoes	鞋子
+Boots	靴子
+Hats	帽子
+Helmets	头盔
+Bandanas	头巾
+Sunglasses	太阳镜
+Glasses	眼镜
+Goggles	护目镜
+Masks	面具
+Face wraps	面巾
+Headphones	耳机
+Gloves	手套
+Watches	手表
+Bracelets	手链
+Left bracelets	左手手链
+Necklaces	项链
+Rings	戒指
+Piercings	穿孔饰品
+Fingernails	手指甲
+Toenails	脚趾甲
+Earlobes	耳垂
+Towels	毛巾
+Grills	牙套饰品
+Other	其他
+Unsorted body	未分类的身体部件
+Male lead	主角（男）
+Female lead	主角（女）
+Type to search	输入文字搜索
+Left	左
+Right	右
+Upper	上
+Lower	下
+Back	后
+Center	中间
+Knuckles	指关节
+the model	模型
+the model's registry row	模型的注册行
+the textures	贴图
+the catalogue item	目录条目
+Save current sliders as CBBE Preset	将当前滑块保存为 CBBE 预设
+Return to last page	回到上次的页面
+none yet	暂无
+Close menu	关闭菜单
+Opens the page you used last again (this session), with the same row highlighted.	重新打开本次运行中最后使用的页面，并停在同一行。
+Target character	目标角色
+Choose who edits and presets apply to: Current Player, Jason, or Lucia. Live when spawned nearby; staged and auto-applied on spawn/switch when offline.	选择更改和预设用于谁：当前玩家、Jason 或 Lucia。角色在附近时立即生效；否则先等待，在角色出现或切换角色时生效。
+Current preset	当前预设
+The preset this character wears now, with its folder path.	该角色现在使用的预设，以及它的文件夹路径。
+Presets	预设
+Regular presets save the WHOLE look under a name: clothes, accessories, hair, makeup, tattoos and body parts, and put it all on again later. Not the same as CBBE presets (Body editor > Body sliders), which only hold body-slider shape values and are shared with VI Body Studio.	普通预设会用一个名字保存整个造型：衣服、配饰、头发、妆容、纹身和身体部件，以后可以全部恢复。它和 CBBE 预设（身体编辑器 > 身体滑块）不同，后者只包含体型，并与 VI Body Studio 共用。
+Favorites	收藏
+Your starred clothes, hair, makeup, tattoos and body morphs for this character. Press Tab (KB) or Y/Triangle (controller) while browsing to star any part.	该角色收藏的衣服、头发、妆容、纹身和体型。在任意列表中按 Tab（键盘）或 Y/三角（手柄）即可收藏。
+Become any person or animal in the game, or go back to your own character.	变成游戏中的任何人或动物，或者变回自己的角色。
+Clothes	衣服
+See what you wear, take it off, and try on any clothes or accessories.	查看身上的穿着、脱下它们，并试穿任何衣服或配饰。
+Body editor	身体编辑器
+Change the body itself: head, shape, hair, makeup, skin, tattoos.	改变身体本身：头部、体型、头发、妆容、皮肤、纹身。
+Custom models	自定义模型
+Clothes and body parts from your packs. Needs the mod Custom packs loader. They are listed only here, sorted as the game's own are.	你的包中的服装和身体部件。需要模组 Custom packs loader。它们只显示在这里，排列方式与游戏自带的相同。
+Put everything back	全部还原
+Gives this character the clothes and body from before the first change you made here.	把该角色的衣服和身体恢复到你在这里第一次更改之前的样子。
+Settings	设置
+How trying on works, what the lists show, and a tool for debugging.	试穿的方式、列表显示的内容，以及一个调试工具。
+Wearing now	当前穿着
+Everything this character wears. Choose a piece to take it off.	该角色身上的所有东西。选择一件即可脱下。
+Clothes that fit	适合的衣服
+All clothes and accessories made for a man or a woman, whichever you are now.	根据你现在的角色，显示所有男款或女款的衣服和配饰。
+Next outfit of this body	这个身体的下一套服装
+Puts on the next complete outfit the game has for this character. Choose again for another.	穿上游戏为该角色准备的下一套完整服装。再次选择可换另一套。
+All clothing	所有衣服
+All clothes in the game by kind. Those made for another body may look wrong.	按类型显示游戏中的每一件衣服。为其他身体制作的衣服可能显示不正常。
+All accessories	所有配饰
+Hats, glasses, masks, jewelry, bags and gear, by kind.	帽子、眼镜、面具、首饰、包和装备，按类型排列。
+Ready-made outfits	成套服装
+Complete outfits from the game. One replaces everything you wear.	游戏中的完整服装。每一套都会替换你身上的所有东西。
+Search everything	搜索全部
+One long list of all clothes. Type a part of a name, color or ID.	把所有衣服放在一个长列表里。输入名称、颜色或 ID 的一部分即可搜索。
+By ID	按 ID 查找
+For people who know the ID of a piece: type it, or browse every piece by ID.	适合知道物品 ID 的人：直接输入，或按 ID 浏览全部。
+On this body now	这个身体现有的部件
+Every part this body is made of. Choose one to swap, restyle, hide or name it.	组成这个身体的每个部件。选择一个可以更换、改变样式、隐藏或命名。
+Body shape	体型
+All 13 body regions and 539 game morph presets. Camera: Right Stick turns & moves up/down, LT/RT (L2/R2) zooms (KB: Ins/Del, Home/End, Num9/Num3).	全部 13 个身体区域和游戏的 539 个体型。镜头：右摇杆旋转和升降，LT/RT（L2/R2）缩放（键盘：Ins/Del、Home/End、Num9/Num3）。
+Body sliders (Beta)	身体滑块（测试版）
+36 real-time continuous native body sliders + CBBE-compatible starter presets. Smooth Left/Right adjustment with zero outfit rebuild; automatically yields if vi_body / CBBE is installed.	36 个实时身体滑块和兼容 CBBE 的初始预设。左右平滑调节，无需重新加载服装；安装了 vi_body / CBBE 时会自动让位。
+Height scale	身高比例
+Scale character height cleanly from 0.50x to 2.00x (or restore to exact Vanilla 1.00x) with zero frame flicker — locks CPed::SetMatrix, ApplyScale, and crSkeleton::m_Parent together so body & head stay in lockstep alongside CBBE / bbc-mods.	将角色身高从 0.50x 改到 2.00x（1.00x：游戏原样）。身体和头部一起变化，不会闪烁；可与 CBBE 和 bbc-mods 同时使用。
+Head size scale	头部比例
+Scale head size independently from 25% (Pinhead) to 300% (Donkey Kong Mode), or restore to Vanilla (100%). Scales SKEL_Head and all face/eye/hair descendants cleanly after CBBE / vi_body.	只改变头部大小，从 25%（针头大小）到 300%（大金刚模式），或恢复原样（100%）。在 CBBE / vi_body 之后生效，脸、眼睛和头发会一起变化。
+Face sculptor	面部塑形
+38 face sliders: 17 LOD0 head-mesh sliders (jaw, chin, cheeks, nose, lips) + 21 skinned face bones (head shape, eyes, ears, teeth, neck) with cutscene persistence. Works alongside CBBE / vi_body and Head Size Scale!	38 个面部滑块：17 个网格滑块（下颌、下巴、脸颊、鼻子、嘴唇）和 21 个骨骼滑块（头型、眼睛、耳朵、牙齿、脖子）。过场动画中也会保留，可与 CBBE / vi_body 和头部比例同时使用。
+Jiggle physics (All 5 Zones)	晃动物理（5 个区域）
+Tune live dynamic jiggle across ALL 5 body zones (Breasts, Butt/Glutes, Thighs, Belly/Stomach, Male Genitals — 23 verified GTA VI bones) from 0% (Frozen/Off) to 250% (Maximum), with 100% = Vanilla. Uses EMA rest-pose tracking + bounded spring-mass impulse so static CBBE/Wardrobe shapes NEVER stretch.	设置 5 个身体区域（胸部、臀部、大腿、腹部、男性生殖器，共 23 根骨骼）的晃动程度，从 0%（不动）到 250%（最大）；100%：游戏原样。CBBE 和衣柜的体型不会被拉伸。
+Scene	场景
+intimacy alignment	亲密场景对齐
+Auto-align scaled characters cleanly during bbc-mods intimacy (Pelvis / Oral / Hand contact detection) + manual X/Y/Z fine-tune (1 mm, 5 mm, 1 cm or 2 cm steps; ±100 cm, height ±150 cm; plus bindable align_* hotkeys).	在 bbc-mods 的亲密场景中自动对齐改变过大小的角色（骨盆 / 嘴 / 手接触），并可手动微调 X/Y/Z（每步 1 mm、5 mm、1 cm 或 2 cm；±100 cm，高度 ±150 cm；align_* 按键可自定义）。
+Clear Body Shape morphs (for CBBE)	清除体型（用于 CBBE）
+Removes any old MetaPed Body Shape morph pieces (e.g. Overall override, Breast/Butt/Hip morphs from prior presets) currently worn on this character and in saved Body Only profiles so CBBE / vi_body presets never flash or fight them. Keeps all clothes, hair, face, tattoos, and piercings.	从该角色及其“仅身体”档案中清除以前预设留下的游戏体型（例如整体、胸部、臀部、髋部），避免 CBBE / vi_body 预设闪烁。衣服、头发、脸、纹身和穿孔饰品都会保留。
+Remove earrings & piercings	摘下耳环和穿孔饰品
+Takes every earring and piercing off this character, and out of its saved Body Only profile and pinned preset so nothing puts them back. For a stuck piece. Put piercings on again from the list afterwards.	从该角色、“仅身体”档案和固定的预设中摘下所有耳环和穿孔饰品，不让它们再次出现。用于摘不掉的物品。之后可以从列表中重新佩戴。
+Parts that fit	适合的部件
+Only the kinds of body parts this body has now, and only those made for a man or a woman, whichever you are.	只显示这个身体现有的部件类型，并根据你现在的角色只显示男款或女款。
+All body parts	所有身体部件
+Every body part in the game (head, hair, skin, makeup, tattoos, marks). Parts made for another body may look wrong or not show.	游戏中的每个身体部件（头部、头发、皮肤、妆容、纹身、痕迹）。为其他身体制作的部件可能显示不正常，或根本不显示。
+Shave	剃毛
+remove genital & body hair	去除私密和身体毛发
+Removes genital & body hair immediately and persists shaved state across clothing edits, native Wardrobe, bbc-mods Naked, saves, and character switches.	立即去除私密和身体毛发，并在换衣服、使用游戏衣柜、bbc-mods 裸体模式、读档和切换角色后保持这样。
+Reset saved body & genital hair	重置保存的毛发
+Clears this character's auto-persisted body/genital hair overrides (re-applied across startup, save loads, and character switches) so game defaults take over again.	清除该角色保存的身体和私密毛发设置（在启动、读档和切换角色时生效），恢复游戏默认。
+Moved from the body	从身体移出的部件
+View and revert any body parts previously moved to Clothes via 'This is clothes' (stored in custom_names.txt), either one by one or all at once.	查看并撤销用“这是衣服”移到衣服中的身体部件（保存在 custom_names.txt），可以逐个或一次全部撤销。
+Random	随机
+Become anyone: a random person, animal or other model.	随机变成任意人物、动物或其他模型。
+People	人物
+All people: story characters, people in the streets, workers, gangs.	所有人物：剧情角色、街头路人、工作人员、帮派成员。
+Animals	动物
+All animals. Not all of them can move well on land.	所有动物。并非每一种都能在陆地上正常行动。
+Models that are neither sorted people nor animals.	未归入人物或动物的模型。
+Next outfit	下一套服装
+Puts on the next complete outfit the game has for this character.	穿上游戏为该角色准备的下一套完整服装。
+Back to my character	变回我的角色
+Turns you back into your own character.	把你变回自己的角色。
+Preview before wearing	穿上前先预览
+On: you try things on first, and they go away unless you keep them. Off: a choice is worn at once.	开：先试穿，不保留就会消失。关：选中后立即穿上。
+Wardrobe screen	衣柜界面
+On: every page of this menu, and choosing pieces, is drawn on the Studio screen (the same look as the slider pages), with a camera on your character. Off: VIper's plain lists.	开：所有菜单页面和物品选择都显示在 Studio 界面上（和滑块页面一样），并有镜头对准你的角色。关：使用简单的 VIper 列表。
+Camera in the menu	菜单镜头
+On: while the menu is open, the camera frames the character. Controller: Right Stick turns & moves up/down, LT/RT (L2/R2) zooms. KB: Ins/Del turn, Home/End zoom, Num9/Num3 or Shift+Home/End up/down.	开：菜单打开时镜头对准角色。手柄：右摇杆旋转和升降，LT/RT（L2/R2）缩放。键盘：Ins/Del 旋转，Home/End 缩放，Num9/Num3 或 Shift+Home/End 升降。
+Only this character's clothes	只显示该角色的衣服
+On: the lists leave out clothes made for the other main character. Off: they show both.	开：列表中不显示另一位主角的衣服。关：两位的都显示。
+Replace the same place	替换同一位置的物品
+On: a new hat takes the old hat off. Off: pieces are worn on top of each other and may overlap.	开：戴上新帽子会摘下旧帽子。关：物品会叠穿，可能互相穿透。
+Preset & persist mode	预设和保持模式
+Cycles Full / Clothing Only / Body Only / Off. Full: clothes + body. Clothing Only: clothes/accessories only (keeps hair/skin/body/tattoos). Body Only: persists body parts, morphs & body/genital hair while leaving clothes free for the regular wardrobe. Off: nothing is put back automatically (pinned presets, Body Only profile, body hair, anchor, fallback outfit); Wear still loads the whole preset.	依次切换 完整 / 仅衣服 / 仅身体 / 关。完整：衣服和身体。仅衣服：衣服和配饰（保留头发、皮肤、身体、纹身）。仅身体：保持部件、体型和毛发，衣服交给普通衣柜。关：什么都不会自动恢复（固定的预设、“仅身体”档案、毛发、锚点、备用服装）；“穿上”仍会加载整个预设。
+Keep lower-body details under clothes	在衣服下保留下半身细节
+On: stops tights, stockings, underwear, and bottoms from hiding lower-body details (genitals, genital hair, body hair, and female pelvis region 251). Off: game default.	开：连裤袜、长袜、内衣裤和裤子不会隐藏下半身细节（生殖器、毛发、女性骨盆的 251 号区域）。关：游戏原样。
+No body culling under tights & socks	不隐藏长袜和袜子下的身体
+On: clears lower-body and toenail hide masks on tights, leggings, socks, underwear, and lingerie so bare legs/skin stay full underneath (may clip on thick opaque leggings/socks). Off: game default.	开：连裤袜、打底裤、袜子、内衣裤下的腿和皮肤保持完整（可能会从厚布料中透出）。关：游戏原样。
+Native Wardrobe integration (Beta)	融入游戏衣柜（测试版）
+On: adds an 'Appearance Menu' tab inside Jason & Lucia's safehouse Wardrobe with body/genital hair controls, non-conflicting body parts & variants, saved presets, Favorites, and NPC outfits. Chains safely alongside bbc-mods (Body Studio / Mandy & Vicki / Naked).	开：在 Jason 和 Lucia 藏身处的衣柜中加入“Appearance Menu”标签页：毛发、身体部件、无冲突的款式、预设、收藏和 NPC 服装。可与 bbc-mods（Body Studio / Mandy & Vicki / 裸体）同时使用。
+CBBE	CBBE
+External Body Mod compat	兼容外部身体 MOD
+Auto: detects vi_body / CBBE / VISF and yields body morphs & base body meshes cleanly with zero hook conflicts. On: always protect external body meshes/morphs. Off: Appearance Menu owns Body Sliders.	自动：检测到 vi_body / CBBE / VISF 时，把体型和身体网格交给它们，避免冲突。开：始终保护外部身体。关：由 Appearance Menu 管理身体滑块。
+Removes worn MetaPed Body Shape morph pieces from this character (and saved Body Only profile) so external CBBE / vi_body presets never flash between morphs.	从该角色（及其“仅身体”档案）中清除游戏体型，避免 CBBE / vi_body 预设闪烁。
+Takes every earring and piercing off this character, and out of its saved Body Only profile and pinned preset. For a stuck piece.	从该角色、“仅身体”档案和固定的预设中摘下所有耳环和穿孔饰品。用于摘不掉的物品。
+Keep anchor accessory (anti-reset)	保留一件锚点配饰
+On: whenever an outfit or bbc-mods Naked wardrobe option leaves 0 wearable items, keeps 1 tiny unobtrusive accessory (a bracelet, anklet or ring; never an earring or piercing) so GTA VI never forces blue jeans + tank top.	开：当某套服装或 bbc-mods 的裸体选项让角色身上什么都不剩时，保留一件小而不显眼的配饰（手链、脚链或戒指；绝不会是耳环或穿孔饰品），防止游戏强制换上牛仔裤和背心。
+Persist body & genital hair	保持身体和私密毛发
+On: automatically keeps your chosen body & genital hair (all 10 kinds, including shaved/removed) across startup, save loads, character switches, wardrobe edits, cutscenes, and bbc-mods Naked — without touching clothes or CBBE meshes.	开：在启动、读档、切换角色、衣柜、过场动画和 bbc-mods 裸体模式中保持所选的身体和私密毛发（全部 10 种，包括剃光），不影响衣服和 CBBE。
+Reset scale during intimacy	亲密场景中使用正常比例
+On (default): temporarily yields custom Height & Head Scale to 1.00x during bbc-mods / VISF intimacy scenes so props/watches stay aligned, then restores your scale when the scene ends. Off: keep your custom Body & Head Scale even during intimacy scenes.	开（默认）：在 bbc-mods / VISF 的亲密场景中，身高和头部恢复为 1.00x，让道具对齐，结束后再恢复你的比例。关：始终使用你的比例。
+Revert moved-from-body pieces	还原从身体移出的部件
+View and move any 'Moved from the body' pieces (from custom_names.txt) back into the Body editor.	查看“从身体移出的部件”（custom_names.txt）中的物品，并把它们放回身体编辑器。
+Debug: rescan NPC clothes	调试：重新扫描 NPC 衣服
+Not needed to play. Looks for NPC clothes again after a game update. It explains itself and asks first; choose it again to stop.	正常游玩不需要。在游戏更新后重新查找 NPC 的衣服。会先说明全部内容并询问；再次选择即可停止。
+Special	特殊
+Unnamed	无名称
+Headwear	头部佩戴
+Eyewear	眼部佩戴
+Face wear	面部佩戴
+Hands	手部
+Jewelry	首饰
+Ties	领带
+Bags	包
+Belts	腰带
+Gear	装备
+Extras	附加
+Men	男性
+Women	女性
+Either	通用
+Tops	上装
+Outerwear	外套类
+Armor	护甲
+Bottoms	下装
+Full outfits	全套服装
+Footwear	鞋类
+Suspenders	背带
+Eyes	眼睛
+Teeth	牙齿
+Nails	指甲
+Dress	连衣裙
+Watch	手表
+Patches	补丁贴
+Patch	补丁贴
+Eyelashes	睫毛
+Hair	头发和毛发
+Head hair	头发
+Hairstyle	发型
+Color	颜色
+pony tail	马尾
+pig tail	双马尾
+Ponytails & pigtails	马尾和双马尾
+Braids & twists	辫子和扭辫
+Locs & dreads	脏辫和发绺
+top knot	高丸子头
+Buns & updos	发髻和盘发
+Curly & afro	卷发和爆炸头
+Short & buzzed	短发和寸头
+Medium & bob	中长发和波波头
+Long	长发
+Wavy	波浪
+Straight	直发
+Bright colors	鲜艳颜色
+Blonde	金色
+Red & auburn	红色和赤褐色
+Gray & white	灰色和白色
+Black & dark	黑色和深色
+Brown	棕色
+Body parts	身体部件
+Makeup	妆容
+Skin	皮肤
+Marks	痕迹
+Tattoos	纹身
+Wounds	伤口
+Mannequin	假人模特
+Old body presets	旧版身体预设
+Character presets	角色预设
+Face damage presets	面部损伤预设
+Personality presets	性格预设
+Spine stretch presets	脊柱拉伸预设
+no clothing names are loaded yet	衣服名称尚未加载
+Unnamed {:08X}	无名称 {}
+~ Outfit {:08X}	~ 服装 {}
+Tattoo	纹身
+Yielded to BBC/VICBBE	交给 BBC/VICBBE
+bbc-mods safe	可与 bbc-mods 同用
+{total} saved	已保存：{total}
+{n} saved	已保存：{n}
+1 kind	1 种
+{n} kinds	{n} 种
+Vanilla	原样
+{n} active	启用：{n}
+Auto ON	自动 开
+0 cm (Auto OFF)	0 cm（自动 关）
+Bring them back	换回来
+Undoes a replacement: this person is who they were before.	撤销替换：这个人恢复原来的身份。
+Replace this person with any person or animal in the game.	把这个人换成游戏中的任何人或动物。
+This body	这个身体
+Parts	部件
+Clothing	衣物
+Accessories	配饰
+Outfits	服装
+Everything	全部
+Type an ID...	输入 ID...
+Closes the menu and asks for an ID (8 letters and digits), an ID and a style, or a name from the game's files.	关闭菜单，然后要求输入 ID（8 位字母和数字）、ID 加样式，或游戏文件中的名称。
+Browse all IDs	浏览所有 ID
+Every piece of clothing and every body part, sorted by ID.	按 ID 顺序显示每件衣服和每个身体部件。
+Become a random one from all the sections below.	从下面所有分区中随机变成一个角色。
+Jason	Jason
+Lucia	Lucia
+Cleared custom model redirect for {who_name}	已清除 {who_name} 的模型更换
+You are yourself again	你变回了自己
+Character redirect cleared — switch character or reload save to restore original look	已清除模型更换：切换角色或重新读档即可恢复原来的外观
+Model {:016X}|	模型 {}|
+Unnamed: other	无名称：其他
+Become a random one from this list. With a search: from what it found.	随机变成这个列表中的一个角色。搜索时从搜索结果中选择。
+Become this character. Game name: {}  ID {:016X}	变成这个角色。游戏中的名称：{}  ID {}
+There is nobody else to choose	没有其他人可选
+Staged model for {who_name} (applies on spawn/switch)	{who_name} 的模型正在等待（出现或切换时生效）
+Get out of the vehicle first	请先离开载具
+Loading the NPC...	正在加载 NPC...
+Can't become this NPC: {e}	无法变成这个 NPC：{e}
+Wearing preset: {}	已穿上预设：{}
+You are this NPC now	你现在是这个 NPC
+This model has no clothing sets	这个模型没有服装套组
+The game refused this set	游戏拒绝了这个套组
+Outfit {} of {n}	服装 {} / {n}
+This outfit didn't load	这套服装没有加载成功
+All	全部显示
+Everything in this section in one list. Type to search by name, color or ID.	把这个分区的所有内容放在一个列表中。可输入名称、颜色或 ID 搜索。
+No type	无类型
+Pieces of this kind whose type the game doesn't say.	游戏没有说明类型的物品。
+Nothing here	这里什么都没有
+No piece matches. Settings may hide some.	没有适合的物品。设置可能隐藏了一些。
+No match	没有匹配项
+Nothing here has that in its name, color or ID. Erase letters to see more.	这里没有名称、颜色或 ID 包含这些字符的内容。删除几个字符可看到更多。
+Can't do this: {e}	无法完成：{e}
+Become a random one of the results.	从搜索结果中随机变成一个。
+Part of the body: taking it off removes part of the character.	身体部件：摘下它会让角色缺少一部分。
+{} {n} styles	{} 样式：{n}
+on now {detail}	已穿 {detail}
+Style {}	样式 {}
+Remove from Favorites	取消收藏
+Add to Favorites	加入收藏
+Star or unstar this part for the current character.	为当前角色收藏或取消收藏这个部件。
+{} pieces	物品：{}
+Take it off. ID {:08X} {:08X}	脱下。ID {} {}
+{} parts	部件：{}
+Opens the body editor, the same one as in the main menu: hair, skin, shape and the rest.	打开身体编辑器，与主菜单中的相同：头发、皮肤、体型等。
+{moved_n} kinds	{moved_n} 种
+Restore pieces previously moved from Body to Clothes (custom_names.txt) back to their original Body categories.	把从身体移到衣服的物品（custom_names.txt）放回原来的分类。
+Unknown {:08X}	未知 {}
+not in the list	不在列表中
+Show me where it is	显示它的位置
+Hides this part for a moment, so you see which one it is.	暂时隐藏这个部件，让你看清是哪一个。
+Swap for another	换成另一个
+{others} of this kind	同类的其他部件：{others}
+Goes through all parts of the same kind one by one. Undone unless you keep one.	逐个试用同类的所有部件。如果不保留，会恢复原样。
+Change its style	更改样式
+{styles} styles	样式：{styles}
+Goes through the colors and variants of this same part.	逐个查看同一部件的颜色和款式。
+Hide it	隐藏
+Takes this part off for good. It can leave a hole in the body. Put everything back undoes it.	永久摘下这个部件，身体上可能会出现空洞。“全部还原”可以撤销。
+Star or unstar this body part or morph for the current character.	为当前角色收藏或取消收藏这个部件或体型。
+Set custom name...	自己命名...
+Your own name for this kind of part, used in all lists. Leave it empty to get the usual name back.	你为这类部件起的名称，所有列表都会使用。留空则恢复原名。
+This is clothes	这是衣服
+If this is really clothing: moves every piece of this kind from the body to the clothes.	如果它其实是衣服：把这一类的所有物品从身体移到衣服。
+Hidden for a moment	已暂时隐藏
+Shown again	已重新显示
+Custom name	自定名称
+Custom name removed	已删除自定名称
+Custom name: {name}	自定名称：{name}
+Hidden: {}	已隐藏：{}
+The game's list doesn't have this piece	游戏列表中没有这个物品
+There is nothing else to choose	没有其他可选的内容
+Moved to the clothes	已移到衣服
+the clothes didn't load in time	衣服没有及时加载
+{what} ({skipped} pieces don't fit)	{what}（不适合的物品：{skipped}）
+Body	身体
+Wearing: {}	已穿上：{}
+Preview: {}	预览：{}
+Preview ended	预览结束
+Clothes and accessories from your packs, in the same sections as the game's own.	你的资源包中的衣服和配饰，分区与游戏自带的相同。
+Hair, skin and other body parts from your packs.	你的资源包中的头发、皮肤和其他身体部件。
+No packs	没有资源包
+Needs Custom packs loader	需要 Custom packs loader
+Your own models work only with the mod Custom packs loader, which isn't running. Install it too and start the game again.	自定义模型只能与模组 Custom packs loader 一起使用，但它没有运行。请一并安装它，然后重新启动游戏。
+Put a pack (its .rpf and .ttpf) in mods/viper_custom_packs_loader/packs and start the game again.	把资源包（.rpf 和 .ttpf）放入 mods/viper_custom_packs_loader/packs，然后重新启动游戏。
+Room for packs	资源包空间
+How many packs with cloth or fur fit into the game: more room, and merging packs into one.	决定游戏能容纳多少个带布料或毛皮的资源包：可以增加空间，也可以把资源包合并成一个。
+Pack: {}	资源包：{}
+Custom	自定义
+{n} styles	样式：{n}
+[Favorited]	[收藏]
+Enter/A wear  B back  Tab/Y fav  RS turn+height  LT-RT zoom	Enter/A 穿上  B 返回  Tab/Y 收藏  右摇杆 旋转+高度  LT-RT 缩放
+Closes the menu from any page. Shortcut: the menu key (F1) or hold L3 + R3.	在任意页面关闭菜单。快捷方式：菜单键（F1），或按住 L3 + R3。
+Wardrobe closed	衣柜已关闭
+{why}, but your clothes can't be put back: {e}	{why}，但无法还原你的衣服：{e}
+{}. Undone after {} s unless you keep it.	{}。如果不保留，{} 秒后会恢复原样。
+Preview	预览
+Keep it	保留
+{note} Keep it: you wear it from now on.	{note} 保留：从现在起一直穿着。
+Next	下一个
+{note} Next: tries on the next one in the list.	{note} 下一个：试穿列表中的下一件。
+Previous	上一个
+{note} Previous: tries on the one before.	{note} 上一个：试穿前一件。
+Cancel preview	取消预览
+{note} Cancel: you look as before.	{note} 取消：恢复之前的样子。
+Next style	下一个样式
+Another color or variant of the same piece. {}	同一物品的另一种颜色或款式。{}
+Ends the preview and asks for your own name for this whole section. Leave it empty to get the usual name back.	结束预览，并为整个分区输入你自己的名称。留空则恢复原名。
+The preview has ended	预览已结束
+Preview cancelled	已取消预览
+Cleared staged edits for {who_name}	已清除 {who_name} 的等待中更改
+No staged edits for {who_name}	{who_name} 没有等待中的更改
+Nothing was changed yet	还没有任何更改
+Your clothes are back	衣服已还原
+Keep lower-body details: On ({styles} style, {masks} mask)	下半身细节：开（样式：{styles}，遮罩：{masks}）
+Keep lower-body details: Off (game default restored)	下半身细节：关（游戏原样）
+No body culling under tights & socks: On ({styles} style, {masks} mask)	不隐藏长袜和袜子下的身体：开（样式：{styles}，遮罩：{masks}）
+No body culling under tights & socks: Off (game default restored)	不隐藏长袜和袜子下的身体：关（游戏原样）
+Cleared saved body & genital hair overrides for this character	已清除该角色保存的毛发
+No saved body & genital hair for this character	该角色没有保存的毛发
+Shaved genital & body hair (persisted)	已剃除私密和身体毛发（已保存）
+Genital & body hair shaved (persisted)	已剃除私密和身体毛发（已保存）
+Cleared {removed} Body Shape morph(s) for CBBE	已为 CBBE 清除的体型：{removed}
+Cleared {cleared_profile} saved Body Shape morph(s) for CBBE	已为 CBBE 清除的保存体型：{cleared_profile}
+No MetaPed Body Shape morphs worn (already clean for CBBE)	没有使用游戏体型（CBBE 已就绪）
+No moved-from-body kinds in custom_names.txt	custom_names.txt 中没有从身体移出的类型
+All body parts are already in their original Body categories.	所有身体部件都已在原来的分类中。
+Restore ALL ({n}) back to Body	全部（{n}）放回身体
+one click	一次完成
+Clears every '|clothes' override in custom_names.txt and refreshes the catalog so all moved pieces return to Body.	删除 custom_names.txt 中所有“|clothes”条目并刷新目录：所有移出的物品都会回到身体。
+Original Body category	原来的身体分类
+Revert {orig_name}	放回 {orig_name}
+Revert '{custom}' -> {orig_name}	把“{custom}”放回 {orig_name}
+Moves this kind back from Clothes ('Extras / Moved from the body') to Body.	把这一类从衣服（“附加 / 从身体移出的部件”）放回身体。
+Restored {orig} back to Body	已把 {orig} 放回身体
+No moved-from-body kinds to restore	没有需要放回的类型
+Restored {count} moved kind(s) back to Body	已放回身体的类型：{count}
+Target: {detail}	目标：{detail}
+Focused ({name})	已选择（{name}）
+Current Player (Jason)	当前玩家（Jason）
+Current Player (Lucia)	当前玩家（Lucia）
+Current Player	当前玩家
+{name} (offline, staged)	{name}（不在场，等待中）
+{name} (offline)	{name}（不在场）
+{name} (companion)	{name}（同伴）
+{name} (active)	{name}（使用中）
+Staged for {who_name}: {label} (applies on spawn/switch)	{who_name} 等待中：{label}（出现或切换时生效）
+Staged removal for {who_name}: {label}	{who_name} 等待脱下：{label}
+Piece {hash:08X}	物品 {hash}
+Added to Favorites: {label}	已加入收藏：{label}
+Removed from Favorites: {label}	已取消收藏：{label}
+Favorites limit reached ({} per character)	收藏已达上限（每个角色 {} 个）
+All favorites	所有收藏
+Every starred part for this character in one list. Select to wear; press Tab (KB) or Y/Triangle (controller) to unstar.	把该角色的所有收藏放在一个列表中。选择即可穿上；按 Tab（键盘）或 Y/三角（手柄）取消收藏。
+No favorites yet	还没有收藏
+While browsing clothes, body parts or Body shape, press Tab (KB) or Y/Triangle (controller) to star any part, or use 'Star from currently worn' below.	在衣服、身体部件或体型上按 Tab（键盘）或 Y/三角（手柄）即可收藏，也可以使用下面的“从当前穿着中收藏”。
+Star from currently worn	从当前穿着中收藏
+Toggle favorites on any clothing, hair, tattoo or body shape morph this character wears right now.	收藏或取消收藏该角色现在的衣服、头发、纹身或体型。
+Remove a favorite	移除一个收藏
+Search your starred parts for this character and choose one to remove it.	在该角色的收藏中搜索，并选择要移除的一个。
+Clear all favorites	清空所有收藏
+Removes every favorite for this character (other characters keep theirs). Asks once more.	移除该角色的所有收藏（其他角色的不受影响）。会再次询问。
+Star worn parts	收藏当前部件
+Remove favorite	移除这个收藏
+Clear {n} favorites: press Enter again	清空 {n} 个收藏：请再按一次 Enter
+Cleared {cleared} favorite(s) for this character	已从该角色移除的收藏：{cleared}
+Nothing worn	身上没有任何东西
+No pieces reported on this character.	没有检测到该角色身上的物品。
+Toggle favorite. ID {:08X} {:08X}	切换收藏。ID {} {}
+Piece {:08X}	物品 {}
+Choose to remove from Favorites. ID {:08X} {:08X}	选择即可取消收藏。ID {} {}
+No favorites match	没有匹配的收藏
+Press Backspace to go back.	按 Backspace 返回。
+Type an ID	输入 ID
+The game has no clothing with the ID {}	游戏中没有 ID 为 {} 的衣服
+Appearance: Jason	外观：Jason
+Appearance: Lucia	外观：Lucia
+Appearance	外观
+{} (Live via vi_body)	{}（与 vi_body 实时联动）
+{active_n} edited (Live via vi_body)	已修改：{active_n}（与 vi_body 实时联动）
+Live via vi_body	与 vi_body 实时联动
+{active_n} active	启用：{active_n}
+Vanilla stock	游戏原样
+Starter presets (CBBE-compatible)	初始预设（兼容 CBBE）
+CBBE presets only set the body sliders (the shape of breasts, hips, muscles...): no clothes, hair or face. They are shared with VI Body Studio in the safehouse wardrobe. Regular presets (main menu > Presets) save the whole look instead.	CBBE 预设只设置身体滑块（胸部、髋部、肌肉等），不含衣服、头发或脸，并与藏身处衣柜中的 VI Body Studio 共用。普通预设（主菜单 > 预设）会保存整个造型。
+CBBE presets only set the body sliders (the shape of breasts, hips, muscles...): no clothes, hair or face. Regular presets (main menu > Presets) save the whole look instead.	CBBE 预设只设置身体滑块（胸部、髋部、肌肉等），不含衣服、头发或脸。普通预设（主菜单 > 预设）会保存整个造型。
+Uncapped slider range	滑块扩展范围
+Off: safe standard range (-1.0 to +1.0). On: extended BodySlide range (-1.5 to +2.2).	关：安全的普通范围（-1.0 到 +1.0）。开：BodySlide 扩展范围（-1.5 到 +2.2）。
+{modified}/{count} edited	已修改：{modified}/{count}
+Reset all sliders to Stock	重置所有滑块
+Clears all continuous body slider overrides for this character and restores vanilla stock shape.	清除该角色的所有身体滑块，恢复游戏体型。
+Body sliders: {who}	身体滑块：{who}
+Saves only your body slider values as a CBBE preset (mods\\body_studio\\presets\\, also shown in VI Body Studio). For the whole look (clothes, hair, body parts) use main menu > Presets.	只把身体滑块保存为 CBBE 预设（mods\\body_studio\\presets\\，在 VI Body Studio 中也能看到）。要保存整个造型（衣服、头发、身体），请使用主菜单 > 预设。
+CBBE Custom	CBBE 自定义
+Active ({tag})	启用（{tag}）
+Active	启用
+Body slider presets ({who})	身体滑块预设（{who}）
+Range {lo:+.1} to {hi:+.1}. D-Pad tap: ±1, hold: scroll, drag bar; LT/Shift fine, RT/Ctrl fast, LB/RB zoom, R-Click/X reset.	{lo} 到 {hi}。方向键：±1，按住：连续，或拖动滑条；LT/Shift 微调，RT/Ctrl 快速，LB/RB 缩放，右键/X 重置。
+Reset {who}'s body sliders to Stock	已重置 {who} 的身体滑块
+Saved CBBE preset: {name} (synced to Wardrobe)	已保存 CBBE 预设：{name}（已与衣柜同步）
+Could not write CBBE preset to mods\\body_studio\\presets\\	无法将 CBBE 预设写入 mods\\body_studio\\presets\\
+Synced CBBE preset to Body Studio: {}	已将 CBBE 预设同步到 Body Studio：{}
+Saved preset (CBBE compat is yielding — switch to Off to apply via AM)	预设已保存（CBBE 兼容正在接管控制，要从这里应用请将其关闭）
+Applied CBBE preset: {}	已应用 CBBE 预设：{}
+Saved CBBE preset for {who}: {}	已为 {who} 保存 CBBE 预设：{}
+Synced starter preset to Body Studio: {}	已将初始预设同步到 Body Studio：{}
+Exported & synced preset to Body Studio: {}	已导出预设并同步到 Body Studio：{}
+Applied body preset: {}	已应用身体预设：{}
+Saved body preset for {who}: {}	已为 {who} 保存身体预设：{}
+Body Height Scale for {who}: {val_text} (range 0.50x to 2.00x). Left/Right or drag bar to scrub; Shift/LT fine, Ctrl/RT fast, R-Click/X reset.	{who} 的身高：{val_text}（0.50x 到 2.00x）。左右或拖动滑条；Shift/LT 微调，Ctrl/RT 快速，右键/X 重置。
+Body Height Scale	身高
+ON: temporarily yields Height & Head Scale to 1.00x during bbc-mods / Hot-CofVIe intimacy scenes so attached props stay aligned. OFF: keeps your custom Body & Head Scale during intimacy.	开：在 bbc-mods / Hot-CofVIe 的亲密场景中，身高和头部恢复为 1.00x，让道具对齐。关：保持你的比例。
+Restore Height to Vanilla (1.00x)	恢复原来的身高（1.00x）
+Resets {who}'s height back to exact vanilla natural scale (1.00x) and removes any saved height override.	把 {who} 恢复到自然身高（1.00x），并清除保存的身高。
+Set {who}'s height to {label}.	把 {who} 的身高设为 {label}。
+Dump Cloth & Hair State	记录布料和头发状态
+Log	日志
+Writes {who}'s cloth simulation, hair collider and scale matrix state to viper_appearance_menu.log (for bug reports).	把 {who} 的布料模拟、头发碰撞和比例写入 viper_appearance_menu.log（用于报告错误）。
+Dump skeleton parts	记录骨架部件
+Writes {who}'s skeleton parts (ids, root bone, bone count) and what the skeleton guard did to viper_appearance_menu.log. The game stops at 1141 bones; the guard leaves out duplicate parts before that (for bug reports).	把 {who} 的骨架部件（ID、根骨骼、骨骼数量）和保护功能的操作写入 viper_appearance_menu.log。游戏在骨骼达到 1141 根时会停止；保护功能会提前去掉重复部件（用于报告错误）。
+Height scale: {who}	身高比例：{who}
+Reset scale during intimacy: ON (yields to 1.00x during intimacy)	亲密场景中使用正常比例：开（场景中为 1.00x）
+Reset scale during intimacy: OFF (keeps custom scale during intimacy)	亲密场景中使用正常比例：关（保持你的比例）
+Restored {who}'s height to Vanilla (1.00x)	已恢复 {who} 原来的身高（1.00x）
+{who} height: {:.2}x	{who} 的身高：{}x
+Dumped {who} cloth & hair physics state to viper_appearance_menu.log	已将 {who} 的布料和头发状态写入 viper_appearance_menu.log
+Dumped {who}'s skeleton parts to viper_appearance_menu.log	已将 {who} 的骨架部件写入 viper_appearance_menu.log
+Head Size Scale for {who}: {val_text} (25% Pinhead to 300% Donkey Kong Mode). Left/Right or drag bar to scrub; Shift/LT fine, Ctrl/RT fast, R-Click/X reset.	{who} 的头部：{val_text}（25% 针头大小 到 300% 大金刚模式）。左右或拖动滑条；Shift/LT 微调，Ctrl/RT 快速，右键/X 重置。
+Head Size Scale	头部大小
+Restore Head Size to Vanilla (100%)	恢复原来的头部（100%）
+Resets {who}'s head size back to exact Vanilla (100%) so it scales seamlessly with body height.	把 {who} 的头部恢复到原来的大小（100%），之后随身高变化。
+Set {who}'s head size to {label}.	把 {who} 的头部设为 {label}。
+Head size scale: {who}	头部比例：{who}
+Restored {who}'s head size to Vanilla (100%)	已恢复 {who} 原来的头部（100%）
+{who} head size: {}%	{who} 的头部：{}%
+Mirror to All Jiggle Parts	应用到所有区域
+ON: Master Jiggle mirrors identically across all 5 zones (Breasts, Butt/Glutes, Thighs, Belly/Stomach, Male Genitals — 23 bones). OFF: tune each part independently below.	开：总滑块控制全部 5 个区域（胸部、臀部、大腿、腹部、男性生殖器，共 23 根骨骼）。关：在下面分别设置每个区域。
+Master	总控制
+Breasts Jiggle	胸部晃动
+Master / Breasts jiggle physics for {who} (0% Off to 250% Maximum; 100% = Vanilla). Left/Right or drag bar to scrub; R-Click/X reset.	{who} 的总体 / 胸部晃动（0% 关闭 到 250% 最大；100%：原样）。左右或拖动滑条；右键/X 重置。
+Butt	屁股
+Glutes Jiggle	臀肌晃动
+Butt / Glutes jiggle physics (0%..250%; detaches from Mirror All when edited).	臀部晃动（0%..250%；更改后与总滑块脱离）。
+Thighs Jiggle	大腿晃动
+Thighs jiggle physics (0%..250%; detaches from Mirror All when edited).	大腿晃动（0%..250%；更改后与总滑块脱离）。
+Belly	肚子
+Stomach Jiggle	腹部晃动
+Belly / Stomach jiggle physics (0%..250%; detaches from Mirror All when edited).	肚子晃动（0%..250%；更改后与总滑块脱离）。
+Male Genitals Jiggle	男性生殖器晃动
+Male Genitals jiggle physics (0%..250%; detaches from Mirror All when edited).	男性生殖器晃动（0%..250%；更改后与总滑块脱离）。
+Restore All Jiggle to Vanilla (100%)	全部晃动恢复原样（100%）
+Resets all 5 jiggle zones on {who} back to Vanilla (100%).	把 {who} 的 5 个区域全部恢复原样（100%）。
+Set {who}'s master jiggle to {label}.	把 {who} 的总体晃动设为 {label}。
+Jiggle physics (All Parts): {who}	晃动物理（所有区域）：{who}
+Jiggle: mirroring Master Jiggle to ALL 5 body parts	晃动：总滑块控制全部 5 个区域
+Jiggle: per-part independent mode active	晃动：每个区域单独设置
+Restored {who}'s jiggle to Vanilla (100%)	已恢复 {who} 原来的晃动（100%）
+{who} jiggle: {}%	{who} 的晃动：{}%
+Alignment step: {}	对齐步长：{}
+{who} alignment: {}	{who} 的对齐：{}
+Reset {who}'s scene alignment to 0 cm	{who} 的对齐已恢复为 0 cm
+{active}/38 active	启用：{active}/38
+Preset	预设
+{total} sliders	滑块：{total}
+{cnt}/{total} active	启用：{cnt}/{total}
+Face sculptor: {who}	面部塑形：{who}
+{who} face: {}	{who} 的脸：{}
+{} (range {}). Left/Right or drag bar to scrub; Shift/LT fine, Ctrl/RT fast, R-Click/X reset.	{}（范围 {}）。左右或拖动滑条；Shift/LT 微调，Ctrl/RT 快速，右键/X 重置。
+Disabled	已停用
+Yielding to 1.00x	已统一为 1.00x
+Standby	待命
+{:+.1} cm	{} cm
+Auto-align scaled peds in intimacy	自动对齐改变过大小的角色
+Status: {auto_status}. Detects live Pelvis<->Pelvis, Oral (Head<->Pelvis), and Hand<->Pelvis contact in vanilla space and smoothly aligns scaled characters (up to +/-{} cm).	状态：{auto_status}。检测骨盆对骨盆、嘴（头对骨盆）和手对骨盆的接触，并平滑对齐改变过大小的角色（最多 +/-{} cm）。
+Auto-align contact mode	对齐接触类型
+Cycles contact anchor detection: Auto (Pelvis / Oral / Hand), Pelvis<->Pelvis, Oral (Mouth<->Pelvis), or Hand<->Pelvis.	切换要检测的接触：自动（骨盆 / 嘴 / 手）、骨盆对骨盆、嘴对骨盆或手对骨盆。
+Auto-reset manual alignment on scene end	场景结束时重置手动对齐
+ON (default): automatically clears manual X/Y/Z alignment back to 0 cm when walking > 1.25 m away after a scene, entering a vehicle, or opening the Wardrobe.	开（默认）：场景结束后走开超过 1.25 m、进入载具或打开衣柜时，手动 X/Y/Z 对齐恢复为 0 cm。
+Targeting & diagnostic HUD	诊断显示
+Shows a live on-screen readout of active auto-align target, partner distance, bone gap (dx/dy/dz mm), applied auto-align offset vs max limit, and manual offset.	在屏幕上显示对齐目标、与对方的距离、骨骼间距（dx/dy/dz，单位 mm）、自动偏移及其上限，以及手动偏移。
+Height Offset (Z)	高度偏移（Z）
+Manual vertical offset for {who} (-150 cm to +150 cm), {step_lbl} per step; hold Shift / LT for 1/5 steps. Stacks additively with Auto-align.	{who} 的手动上下偏移（-150 cm 到 +150 cm），每步 {step_lbl}；按住 Shift / LT 为 1/5 步。会叠加在自动对齐上。
+Manual forward/back offset for {who} (-100 cm to +100 cm), {step_lbl} per step; hold Shift / LT for 1/5 steps. Stacks additively with Auto-align.	{who} 的手动前后偏移（-100 cm 到 +100 cm），每步 {step_lbl}；按住 Shift / LT 为 1/5 步。会叠加在自动对齐上。
+Manual left/right offset for {who} (-100 cm to +100 cm), {step_lbl} per step; hold Shift / LT for 1/5 steps. Stacks additively with Auto-align.	{who} 的手动左右偏移（-100 cm 到 +100 cm），每步 {step_lbl}；按住 Shift / LT 为 1/5 步。会叠加在自动对齐上。
+Reset Manual Alignment to 0 cm	手动对齐恢复为 0 cm
+Clears all manual X/Y/Z alignment offsets for {who}.	清除 {who} 的所有手动 X/Y/Z 偏移。
+Manual step size	手动步长
+How far one press moves the character, in this menu and with the align_* hotkeys: 1 mm, 5 mm (default), 1 cm or 2 cm. Select to cycle; also bindable as align_step.	在这个菜单中或用 align_* 按键每按一次，角色移动的距离：1 mm、5 mm（默认）、1 cm 或 2 cm。选择即可更改；也可以将 align_step 绑定到按键。
+Scene alignment: {who}	场景对齐：{who}
+Auto-align scaled peds in intimacy: ON	自动对齐角色：开
+Auto-align scaled peds in intimacy: OFF	自动对齐角色：关
+Auto-align contact mode: {}	对齐接触类型：{}
+Auto-reset alignment on scene end: ON	场景结束时重置对齐：开
+Auto-reset alignment on scene end: OFF	场景结束时重置对齐：关
+Auto-align targeting HUD: ON	对齐显示：开
+Auto-align targeting HUD: OFF	对齐显示：关
+Face Sculptor  ›  {who}	面部塑形  ›  {who}
+Body Sliders  ›  {who}	身体滑块  ›  {who}
+Body Scale  ›  {who}	身高  ›  {who}
+Head Size  ›  {who}	头部大小  ›  {who}
+5-Zone Jiggle  ›  {who}	晃动，5 个区域  ›  {who}
+Intimacy & Scene Alignment  ›  {who}	亲密场景对齐  ›  {who}
+Left/Right, D-Pad or Left Stick: ±1 (hold to scroll) | LT Fine / RT Fast | LB/RB Zoom | X Reset | B Back	左右、方向键或左摇杆：±1（按住：连续） | LT 微调 / RT 快速 | LB/RB 缩放 | X 重置 | B 返回
+[Worn]	[已穿]
+{worn_tag}{} ({} styles)	{worn_tag}{}（样式：{}）
+Remove	脱下
+Strip All Clothing (Naked)	脱掉所有衣服（裸体）
+Worn Pieces (Remove)	当前穿着的物品（脱下）
+Remove All Body & Genital Hair	去除所有身体和私密毛发
+Body & Genital Hair	身体和私密毛发
+Reset Scale in Intimacy: ON (click to Keep)	亲密场景中使用正常比例：开（选择可保持你的比例）
+Reset Scale in Intimacy: OFF (Keeping Scale)	亲密场景中使用正常比例：关（保持比例）
+Height Scale	角色身高
+Face Sculptor	面部雕塑
+Breast Jiggle Physics	胸部晃动物理
+Facial hair	面部毛发
+Beard	胡须
+Head Hair & Colors	头发和颜色
+Eyebrows	眉毛
+Face	脸
+Eyebrows, Lashes & Eyes	眉毛、睫毛和眼睛
+Makeup & Nails	妆容和指甲
+Scars	疤痕
+Tattoos, Piercings & Marks	纹身、穿孔饰品和痕迹
+Tops, Jackets & Bras	上装、夹克和文胸
+Bottoms, Dresses & Shoes	下装、连衣裙和鞋子
+Saved Presets	已保存的预设
+NPC Outfits	NPC 服装
+CBBE: Clear Old Body Shape Morphs	CBBE：清除旧体型
+Body Hair: Shave	身体毛发：剃除
+Remove All	全部移除
+Variant	款式
+Clothing: Cycle Next Worn Variant	衣服：下一个款式
+Restore Original Outfit	恢复原来的服装
+Worn Variants & Tools	当前款式和工具
+Wardrobe: {} ({style_nm})	衣柜：{}（{style_nm}）
+No worn clothing piece has alternate variants	当前穿着的物品都没有其他款式
+Wardrobe body/genital hair synced	已同步衣柜中的毛发
+Preserved Wardrobe Appearance Menu edits	使用衣柜后已保留 Appearance Menu 的更改
+Preserved body/genital hair after Wardrobe	使用衣柜后已保留毛发
+Wardrobe: removed {clean_lbl}	衣柜：已脱下 {clean_lbl}
+Wardrobe: {clean_lbl}{style_suffix}	衣柜：{clean_lbl}{style_suffix}
+[Worn] {clean_lbl}	[已穿] {clean_lbl}
+Wardrobe preview restored	已撤销衣柜预览
+Wardrobe: restored {who_name}'s height to Vanilla (1.00x)	衣柜：已恢复 {who_name} 原来的身高（1.00x）
+Wardrobe: {who_name} height set to {mult:.2}x	衣柜：{who_name} 的身高设为 {mult}x
+Wardrobe: restored {who_name}'s head size to Vanilla (100%)	衣柜：已恢复 {who_name} 原来的头部（100%）
+Wardrobe: {who_name} head size set to {}%	衣柜：{who_name} 的头部设为 {}%
+Wardrobe: restored {who_name}'s breast jiggle to Vanilla (100%)	衣柜：已恢复 {who_name} 原来的胸部晃动（100%）
+Wardrobe: {who_name} breast jiggle set to {}%	衣柜：{who_name} 的胸部晃动设为 {}%
+Wardrobe: {who_name} face set to {}	衣柜：{who_name} 的脸设为 {}
+Wardrobe: Reset scale during intimacy ON	衣柜：亲密场景中使用正常比例 开
+Wardrobe: Reset scale during intimacy OFF (keeps custom scale)	衣柜：亲密场景中使用正常比例 关（保持你的比例）
+Remove:	脱下：
+Wardrobe: removed {clean}	衣柜：已脱下 {clean}
+Removed	已脱下
+Wardrobe: stripped all clothing	衣柜：已脱掉所有衣服
+Wardrobe preview: {}	衣柜预览：{}
+Wardrobe: {label}	衣柜：{label}
+All IDs	所有 ID
+Took off: {label}	已脱下：{label}
+{} packs	资源包：{}
+Close	关闭
+From the launcher	来自启动器
+Outfit	服装
+Preset & persist mode: Full (clothes + body + morphs + hair)	预设模式：完整（衣服 + 身体 + 体型 + 头发）
+Preset & persist mode: Clothing Only (keeping hair/skin/body/tattoos)	预设模式：仅衣服（保留头发、皮肤、身体、纹身）
+Preset & persist mode: Body Only (persisting body/morphs/body hair; clothes free for wardrobe)	预设模式：仅身体（保持身体、体型和毛发；衣服交给衣柜）
+Preset & persist mode: Off (nothing is put back automatically; Wear loads the whole preset)	预设模式：关（不会自动恢复；“穿上”会加载整个预设）
+This preset is gone (moved or deleted outside the menu)	这个预设已不存在（在菜单外被移动或删除）
+Jason + Lucia	Jason + Lucia
+key {}	按键 {}
+persist: {pin}	保持：{pin}
+Opens this preset: wear, persist across switches/loads, hotkey, rename, move or delete it.	打开这个预设：穿上、保持、快捷键、重命名、移动或删除。
+Asks for a name, then saves everything: the character, all clothes, and the whole body.	先输入名称，然后保存一切：角色、所有衣服和整个身体。
+Save current look here...	把当前造型保存到这里...
+New folder...	新建文件夹...
+Asks for a name, then makes a folder here.	先输入名称，然后在这里新建文件夹。
+Cycles Full / Clothing Only / Body Only / Off. Full: loads & persists everything. Clothing Only: clothes/accessories only (keeps hair/skin/body/tattoos). Body Only: persists body parts, morphs & body/genital hair while leaving clothes free for the regular wardrobe. Off: nothing is put back automatically (pinned presets, Body Only profile, body hair, anchor, fallback outfit); Wear still loads the whole preset.	依次切换 完整 / 仅衣服 / 仅身体 / 关。完整：加载并保持一切。仅衣服：衣服和配饰（保留头发、皮肤、身体、纹身）。仅身体：保持部件、体型和毛发，衣服交给普通衣柜。关：什么都不会自动恢复（固定的预设、“仅身体”档案、毛发、锚点、备用服装）；“穿上”仍会加载整个预设。
+folder, {}	文件夹，{}
+A folder of presets.	存放预设的文件夹。
+Presets made in the launcher. They change only the clothes.	在启动器中制作的预设。只改变衣服。
+Rename this folder...	重命名这个文件夹...
+Closes the menu and asks for a new name.	关闭菜单，并要求输入新名称。
+Delete this folder	删除这个文件夹
+Deletes the folder and every preset in it. Asks once more.	删除文件夹及其中的所有预设。会再次询问。
+No presets here	这里没有预设
+Save a look first: open the menu and choose Presets.	请先保存一个造型：打开菜单，选择“预设”。
+Folders can't go deeper	文件夹不能再深了
+This preset can't be read	无法读取这个预设
+Delete {} presets: press Enter again	删除 {} 个预设：请再按一次 Enter
+Folder deleted: {}	已删除文件夹：{}
+Preset name	预设名称
+No look recorded for this offline character yet	还不知道这个不在场角色的造型
+Preset saved: {}	已保存预设：{}
+Folder	文件夹
+Folder name	文件夹名称
+Puts these clothes on. Made in the launcher; change or delete it there.	穿上这些衣服。它是在启动器中制作的，请在那里更改或删除。
+Loads everything: the character, all clothes and the whole body.	加载一切：角色、所有衣服和整个身体。
+Loads everything: the character, all clothes and the whole body. Preset & persist mode is Off, so nothing puts it back automatically later.	加载一切：角色、所有衣服和整个身体。保持功能已关闭，之后不会自动恢复。
+Clothing Only mode: puts on clothes/accessories while keeping current hair, skin, face, body, morphs, and tattoos.	仅衣服模式：穿上衣服和配饰，保留头发、皮肤、脸、身体、体型和纹身。
+Body Only mode: applies body parts, morphs, and body/genital hair while keeping current wardrobe clothes untouched.	仅身体模式：应用部件、体型和毛发，不改变衣服。
+Wear Preset {}	穿上预设 {}
+Wear	穿上
+{} pieces, wearing now	物品：{}，正在穿着
+Hotkey	快捷键
+Choose to go through the five preset hotkeys. The keys themselves are set in the launcher.	选择可在五个预设快捷键之间切换。具体按键在启动器中设置。
+Persist for character	在角色上保持
+Auto-reapplies this preset for Jason or Lucia across character switches, save loads, and forced outfit changes.	在切换角色、读档和强制换装后，自动为 Jason 或 Lucia 重新应用这个预设。
+Replace with the look now	用当前造型替换
+Keeps the name, but saves how this character looks now in it. The old look is lost.	名称不变，但保存该角色当前的造型。旧造型会丢失。
+Rename...	重命名...
+Move to a folder	移到文件夹
+Puts this preset in another folder.	把这个预设放入另一个文件夹。
+Delete	删除
+Asks once more. A deleted preset can't be brought back.	会再次询问。删除的预设无法恢复。
+Preset persistence ({}): {pin} (native redirect active)	预设保持（{}）：{pin}（游戏内重定向已启用）
+Preset persistence ({}): {pin}	预设保持（{}）：{pin}
+No folder	不放入文件夹
+Moves the preset here.	把预设移到这里。
+No other folders	没有其他文件夹
+Make one first: New folder.	请先创建一个：新建文件夹。
+Move to	移动到
+Delete: press Enter again	删除：请再按一次 Enter
+Preset deleted: {}	已删除预设：{}
+The names are too long	名称太长
+Preset moved	预设已移动
+No preset has hotkey {}	没有使用快捷键 {} 的预设
+Wearing preset (clothing only): {}	已穿上预设（仅衣服）：{}
+Wearing preset (body only): {}	已应用预设（仅身体）：{}
+Staged preset for {who_name}: {} (applies on spawn/switch)	{who_name} 的预设正在等待：{}（出现或切换时生效）
+Applied staged edits for {who_name}	已为 {who_name} 应用等待中的更改
+Restored partner preset: {}	已恢复同伴的预设：{}
+Restored preset: {}	已恢复预设：{}
+Restored {who_name}'s body profile	已恢复 {who_name} 的身体档案
+Restored body profile (Body Only)	已恢复身体档案（仅身体）
+Restored partner body/genital hair	已恢复同伴的毛发
+Restored body/genital hair	已恢复身体和私密毛发
+Kept partner anti-reset anchor accessory	已保留同伴的锚点配饰
+Kept anti-reset anchor accessory	已保留锚点配饰
+The clothing list isn't ready yet. Try again in a moment.	衣服列表还没准备好。请稍后再试。
+Removed {worn} earring/piercing piece(s)	已摘下的耳环和穿孔饰品：{worn}
+Removed {from_saved} saved earring/piercing piece(s)	已从保存中移除的耳环和穿孔饰品：{from_saved}
+No earrings or piercings to remove	没有可摘下的耳环或穿孔饰品
+Removed stale floating anchor accessory	已移除悬在空中的旧锚点配饰
+Restored outfit after forced fallback	强制换装后已恢复服装
+Type a name first	请先输入名称
+Windows keeps that name for itself	这个名称被 Windows 保留
+The names are too long, or the folders too deep	名称太长或文件夹太深
+That name is taken	这个名称已被使用
+the names are too long	名称过长
+0.50x (Half)	0.50x（一半）
+0.75x (Short)	0.75x（矮）
+0.90x (Slightly short)	0.90x（稍矮）
+1.10x (Tall)	1.10x（高）
+1.25x (Very tall)	1.25x（很高）
+1.50x (Giant)	1.50x（巨人）
+2.00x (2x Max)	2.00x（2 倍，最大）
+1.00x (Vanilla)	1.00x（原样）
+1.25x (Tall)	1.25x（高个子）
+25% (Pinhead)	25%（针头大小）
+50% (Tiny Head)	50%（极小的头）
+75% (Small)	75%（小）
+125% (Large)	125%（大）
+150% (Big Head)	150%（大头）
+200% (Huge Head)	200%（超大的头）
+250% (Giant Head)	250%（巨大的头）
+300% (Donkey Kong Mode)	300%（大金刚模式）
+50% (Tiny)	50%（极小）
+100% (Vanilla)	100%（原样）
+200% (Huge)	200%（超大）
+250% (Giant)	250%（巨大）
+Breasts	胸部
+Glutes	臀肌
+Thighs	大腿
+Stomach	腹部
+Genitals (Male)	生殖器（男）
+Restore Jiggle to Vanilla (100%)	恢复原来的晃动（100%）
+25% (Very Firm)	25%（非常紧实）
+50% (Firm)	50%（紧实）
+75% (Subtle)	75%（轻微）
+125% (Soft)	125%（柔软）
+150% (Bouncy)	150%（有弹性）
+175% (Very Bouncy)	175%（弹性很强）
+200% (High)	200%（强烈）
+250% (Maximum)	250%（最大）
+0% (Off)	0%（关闭）
+Pelvis <-> Pelvis	骨盆 - 骨盆
+Oral (Mouth <-> Pelvis)	嘴 - 骨盆
+Hand <-> Pelvis	手 - 骨盆
+Auto	自动
+Pelvis ONLY	仅骨盆
+Oral ONLY	仅嘴
+Hand ONLY	仅手
+Idle (no close contact)	空闲（没有近距离接触）
+Oral (Head -> Partner Pelvis)	嘴（头 - 对方骨盆）
+Oral (Partner Head -> Pelvis)	嘴（对方的头 - 骨盆）
+Hand -> Partner Pelvis	手 - 对方骨盆
+Partner Hand -> Pelvis	对方的手 - 骨盆
+{} cm	{} cm
+{mm} mm	{mm} mm
+0 cm (Default)	0 cm（默认）
+X{:+.0} Y{:+.0} Z{:+.0} cm	X{} Y{} Z{} cm
+Breasts & Chest	乳房和胸膛
+Butt & Hips	臀部和髋部
+Waist, Belly & Abs	腰、腹部和腹肌
+Legs & Arms	腿和手臂
+Torso & Proportions	躯干和比例
+Continuous bust size, height, spacing, cleavage, roundness, and chest fullness/muscle.	乳房的大小、高度、间距、乳沟和圆润度；胸膛的丰满度和肌肉。
+Continuous butt projection, fullness, glute lift, hip width, height, and curves.	臀部的翘度、丰满度和紧实度；髋部的宽度、高度和曲线。
+Continuous waist snatch, belly flatness/fullness, abs sculpt, and obliques.	细腰、平坦或丰满的腹部、腹肌和腹斜肌。
+Continuous thigh, calf, upper arm, biceps, triceps, and forearm fullness/muscle.	大腿、小腿、手臂、二头肌、三头肌和前臂的丰满度和肌肉。
+Continuous shoulders, back/lats, neck thickness/traps, and head scale.	肩膀、背部、脖子粗细、斜方肌和头部比例。
+Breast Size	乳房大小
+Wide)	宽)
+Cleavage	乳沟
+Push-Up	聚拢
+Breast Roundness	乳房圆润度
+Chest Height	胸膛高度
+Chest Fullness	胸膛丰满度
+Volume	体积
+Chest	胸膛
+Pecs Muscle	胸肌
+Butt Shape	臀部形状
+Projection	翘度
+Butt Size	臀部大小
+Fullness	丰满度
+Glute Muscle	臀部肌肉
+Lift	紧实度
+Hip Width	髋部宽度
+Hip Height	髋部高度
+Hip Curves	髋部曲线
+Hip Muscle	髋部肌肉
+Waist Width (Neg=Snatched)	腰部宽度（减小则更细）
+Belly (Neg=Flat, Pos=Full)	腹部（减小则平坦，增大则丰满）
+Abs	腹肌
+Core Sculpt	核心肌肉清晰度
+Obliques	腹斜肌
+Side Abs	侧腹肌
+Thigh Thickness	大腿粗细
+Curves	曲线
+Thigh	大腿
+Quad Muscle	股四头肌
+Calf Volume	小腿体积
+Calf Muscle	小腿肌肉
+Upper Arm Fullness	手臂丰满度
+Upper Arm Muscle	手臂肌肉
+Biceps Peak	二头肌峰
+Triceps Definition	三头肌清晰度
+Forearm Fullness	前臂丰满度
+Forearm Muscle	前臂肌肉
+Shoulder Width	肩宽
+Mass	体量
+Shoulder	肩膀
+Deltoid Muscle	三角肌
+Back Fullness	背部丰满度
+Lats Muscle	背阔肌
+Neck Thickness	脖子粗细
+Neck	脖子
+Traps Muscle	斜方肌
+Head Scale	头部缩放
+CBBE Curvy Hourglass	CBBE 沙漏型
+Classic CBBE silhouette: fuller bust, snatched waist, wide hips & lifted glutes inside GTA VI's clean rig envelope.	经典 CBBE 身形：丰满的胸部、细腰、宽髋和翘臀。
+Fit Athletic Six-Pack	运动型腹肌
+Toned athletic physique with defined abs, lifted glutes, lean waist, and sculpted arms/legs.	健美身材：清晰的腹肌、翘臀、纤细的腰、线条分明的手臂和腿。
+Bombshell Voluptuous (Uncapped)	性感丰满（扩展）
+Ultra-curvy bombshell proportions pushing GTA VI's extended rig range cleanly without pelvis-shelf distortion.	在游戏扩展范围内的高曲线比例，不会让骨盆变形。
+Slim Petite	苗条娇小
+Slender, petite frame with light curves and a narrow waist.	苗条娇小的身材，曲线柔和，腰身纤细。
+Thick & Soft Curves (Uncapped)	丰满柔软曲线（扩展）
+Full-figured curvy preset using GTA VI's heavy body channels cleanly.	使用游戏“heavy”体型的丰满曲线预设。
+Fit Fantasy Body v3 (CBBE 3BBB)	Fit Fantasy Body v3 (CBBE 3BBB)
+Calibrated from the CBBE 3BBB Fit Fantasy Body v3 curve envelope.	按照 CBBE 3BBB Fit Fantasy Body v3 的曲线制作。
+Athletic Muscular (Jason)	健壮肌肉型（Jason）
+Broad-shouldered athletic build with defined chest, abs, arms, and back.	宽肩身材，胸部、腹肌、手臂和背部线条清晰。
+Auto (CBBE/vi_body detected)	自动（检测到 CBBE/vi_body）
+Auto (standalone)	自动（独立运行）
+On (always yield body/morphs)	开（始终让出身体和体型）
+Off (AM owns sliders)	关（由 AM 管理滑块）
+Head (Bone Shape)	头部（骨骼）
+Jaw & Chin (Mesh)	下颌和下巴（网格）
+Cheeks (Mesh)	脸颊（网格）
+Nose (Mesh)	鼻子（网格）
+Lips (Mesh)	嘴唇（网格）
+Eyes (Bones)	眼睛（骨骼）
+Ears (Bones)	耳朵（骨骼）
+Teeth (Bones)	牙齿（骨骼）
+Head & Neck (Bones)	头部和脖子（骨骼）
+Head width, height, and depth on bm_head (composes with Head Size Scale 25%-300%).	头部的宽度、高度和深度（bm_head；与头部比例 25%-300% 叠加）。
+8 LOD0 head-mesh sliders for jaw & chin with tooth-protection masking.	下颌和下巴的 8 个网格滑块；牙齿受保护。
+3 LOD0 head-mesh sliders for cheek fullness and zygomatic cheekbones.	脸颊和颧骨的 3 个网格滑块。
+4 LOD0 head-mesh sliders for nose width, length, tip height, and bridge.	鼻子宽度、长度、鼻尖和鼻梁的 4 个网格滑块。
+2 LOD0 head-mesh sliders for lip fullness (seam stays shut) and mouth width.	嘴唇丰满度（保持闭合）和嘴宽的 2 个网格滑块。
+6 skinned bone sliders for eyeball size/position, iris size, and pupil size.	眼睛、虹膜和瞳孔大小与位置的 6 个骨骼滑块。
+6 skinned bone sliders for ear size/position, earlobes, and ear tips.	耳朵、耳垂和耳尖大小与位置的 6 个骨骼滑块。
+3 skinned bone sliders for upper & lower teeth position and size.	上下牙齿位置和大小的 3 个骨骼滑块。
+3 skinned bone sliders for back of head, throat, and neck sides.	后脑、喉部和颈侧的 3 个骨骼滑块。
+0% (Vanilla)	0%（原样）
+0.0 mm (Vanilla)	0.0 mm（原样）
+{mm:+.1} mm	{mm} mm
+{:+.0}% to {:+.0}%	{}% 到 {}%
+{:+.1} mm to {:+.1} mm	{} mm 到 {} mm
+Head Width	头部宽度
+Widens or narrows the head bone (bm_head).	加宽或收窄头部（bm_head）。
+Head Height	头部高度
+Elongates or shortens the head bone (bm_head).	拉长或缩短头部（bm_head）。
+Head Depth	头部深度
+Adjusts front-to-back head depth (bm_head).	调整头部的前后深度（bm_head）。
+Jaw Size	下颌大小
+Overall jaw volume on the LOD0 head mesh (teeth protected).	下颌的整体体积（牙齿受保护）。
+Jaw Width	下颌宽度
+Widens or tapers the jawline on the LOD0 head mesh.	加宽或收窄下颌线。
+Jaw Forward	下颌前移
+Moves the jaw forward or back on the LOD0 head mesh.	向前或向后移动下颌。
+Jaw Length	下颌长度
+Lengthens or raises the lower jaw contour.	拉长或提升下颌轮廓。
+Chin Size	下巴大小
+Scales the chin volume around the pogonion.	调整下巴的体积。
+Chin Width	下巴宽度
+Broadens or sharpens chin width.	加宽下巴或让它变尖。
+Chin Forward	下巴前移
+Projects or recesses the chin tip forward.	向前或向后移动下巴尖。
+Chin Height	下巴高度
+Raises or lowers the chin height.	抬高或降低下巴。
+Cheek Fullness	脸颊丰满度
+Full or hollow mid-cheeks on the LOD0 head mesh.	让脸颊饱满或凹陷。
+Cheekbones Out	颧骨外扩
+Pushes zygomatic cheekbones wider or narrower.	让颧骨分开或靠拢。
+Cheekbone Height	颧骨高度
+Raises or lowers cheekbone prominence.	抬高或降低颧骨。
+Nose Width	鼻子宽度
+Narrows or widens nose alae on the LOD0 head mesh.	收窄或加宽鼻翼。
+Nose Length (Shorter)	鼻子长度（更短）
+Shortens nose tip projection (0 to -6 mm).	缩短鼻尖（0 到 -6 mm）。
+Nose Tip Height	鼻尖高度
+Turns the nose tip slightly upward or downward.	让鼻尖略微向上或向下。
+Nose Bridge	鼻梁
+Raises or recesses the upper nose bridge.	抬高或降低鼻梁上部。
+Lip Fullness	嘴唇丰满度
+Plumps or thins lips while keeping the lip seam shut.	让嘴唇变厚或变薄，嘴唇保持闭合。
+Mouth Width	嘴部宽度
+Widens or narrows the mouth corners.	让嘴角分开或靠拢。
+Eye Size	眼睛大小
+Scales left & right eyeball bones uniformly.	同时改变两只眼睛的大小。
+Eyes Apart	眼距
+Moves left & right eyes wider apart or closer together.	让双眼分开或靠近。
+Eye Height	眼睛高度
+Raises or lowers both eyes.	抬高或降低双眼。
+Eye Depth	眼睛深度
+Moves eyes forward or deeper set.	让眼睛向前或向内移动。
+Iris Size	虹膜大小
+Scales left & right iris bones.	改变两侧虹膜的大小。
+Pupil Size	瞳孔大小
+Dilates or constricts left & right pupil bones.	放大或缩小两侧瞳孔。
+Ear Size	耳朵大小
+Scales both ears uniformly.	同时改变两只耳朵的大小。
+Ears Out	耳朵外张
+Flairs ears outward or tucks closer to the head.	让耳朵张开或贴近头部。
+Ear Height	耳朵高度
+Raises or lowers both ears.	抬高或降低双耳。
+Earlobe Size	耳垂大小
+Scales both earlobes.	改变两侧耳垂的大小。
+Ear Tips Height	耳尖高度
+Raises or lowers the upper ear tips.	抬高或降低耳朵上端。
+Ear Tips Out	耳尖外张
+Flares or tucks the upper ear tips.	让耳朵上端张开或贴近。
+Raises or lowers upper & lower teeth roots.	抬高或降低上下牙齿。
+Teeth Forward	牙齿前移
+Shifts teeth forward or recessed back.	向前或向后移动牙齿。
+Teeth Size	牙齿大小
+Scales upper & lower teeth roots.	改变上下牙齿的大小。
+Back of Head	后脑
+Adjusts occipital cranium fullness (bm_occipitalis).	调整后脑的饱满度（bm_occipitalis）。
+Throat (Adam's Apple)	喉部（喉结）
+Adjusts throat projection (bm_throat2).	调整喉部的突起（bm_throat2）。
+Neck Sides	颈侧
+Widens or narrows neck sides (bm_l/r_mastoid2).	加宽或收窄颈侧（bm_l/r_mastoid2）。
+Restore Face to Vanilla	恢复原来的脸
+Resets all 38 face sliders (17 LOD0 mesh + 21 face bones) back to Vanilla.	把全部 38 个面部滑块（17 个网格 + 21 个骨骼）恢复原样。
+Sculpted	立体轮廓
+Sharp Jaw	锐利下颌
+Chiseled cheekbones, defined jawline, sharper chin, and subtle nose refinement.	分明的颧骨和下颌线，更尖的下巴，稍加修饰的鼻子。
+Soft	柔和
+Doll Face	娃娃脸
+Slightly larger eyes, fuller cheeks & lips, softer narrow jaw, petite nose.	稍大的眼睛、饱满的脸颊和嘴唇、柔和的窄下颌、小巧的鼻子。
+Runway Model	T台模特
+High prominent cheekbones, refined narrow nose, fuller lips, sleek jawline.	高颧骨、窄鼻、饱满的嘴唇、流畅的下颌。
+Caricature	漫画脸
+Stylized	夸张风格
+Exaggerated playful proportions for screenshots and stylized looks.	夸张有趣的比例，适合截图和个性造型。
+T-shirts, shirts, hoodies and other things worn on the upper body.	T恤、衬衫、卫衣和其他上身衣物。
+Jackets, coats, vests and capes, worn over a top.	穿在外面的夹克、大衣、马甲和斗篷。
+Pants, shorts, skirts, leggings and tights.	裤子、短裤、裙子、打底裤和连裤袜。
+Pieces that cover the whole body: dresses, swimsuits, costumes. They replace tops and bottoms.	覆盖全身的衣物：连衣裙、泳装、特殊服装。会同时替换上装和下装。
+Bras, underwear, lingerie and socks.	文胸、内衣裤、情趣内衣和袜子。
+Shoes and boots.	鞋子和靴子。
+Body armor for the torso, arms and legs.	躯干、手臂和腿部的护甲。
+Hats, helmets, bandanas, headphones and wigs.	帽子、头盔、头巾、耳机和假发。
+Sunglasses, glasses and goggles.	太阳镜、眼镜和护目镜。
+Masks and face wraps.	面具和面巾。
+Gloves.	手套。
+Necklaces, rings, watches, bracelets, piercings and body chains.	项链、戒指、手表、手链、穿孔饰品和身体链。
+Neck ties in every color the game has. Each tie has its own styles; choose one, then its color. They come from NPCs: the mod loads the NPC's clothes the first time you try one on.	游戏中各种颜色的领带。每条领带都有自己的样式，先选领带，再选颜色。它们来自 NPC：第一次试戴时，MOD 会加载他们的衣服。
+Ties made for a man's body (Jason).	为男性身体（Jason）制作的领带。
+Ties made for a woman's body (Lucia).	为女性身体（Lucia）制作的领带。
+Ties the game doesn't mark for a man or a woman.	游戏没有标明男款或女款的领带。
+Backpacks, straps, loot bags and parachutes.	背包、背带、战利品袋和降落伞。
+Belt buckles and things hung on a belt.	皮带扣和挂在腰带上的东西。
+Holsters, gun straps, slings, cameras and lights.	枪套、武器背带、吊带、摄像机和灯。
+Small things: badges, pins, patches, tags, neckwear (ties have their own section), towels, aprons.	小物件：徽章、别针、补丁贴、标签、颈饰（领带有单独的分区）、毛巾、围裙。
+Parts the game uses behind the scenes: ready-made settings, wounds, mannequins, layers of dirt. Many show nothing on their own.	游戏内部使用的部件：现成设置、伤口、假人模特、污垢图层。很多单独使用时什么都看不到。
+Pieces of a kind the mod has no section for.	MOD 没有对应分区的类型。
+Kinds you gave your own name.	由你自己命名的类型。
+Kinds the mod knows nothing about. Try one on and give it a name.	MOD 完全不认识的类型。试穿一下，然后给它命名。
+The body itself: head, eyes, teeth, upper and lower body, nails, nipples, genitals.	身体本身：头部、眼睛、牙齿、上半身和下半身、指甲、乳头、生殖器。
+All 539 game body morph presets across 13 regions and 40 categories (breast & chest, butt, hips, belly, obliques, back, shoulders, neck, arms, thighs, calves, overall). One preset per category: choosing another replaces it, and presets save them.	游戏的全部 539 个体型，分为 13 个区域和 40 个类别（胸部、臀部、髋部、腹部、腹斜肌、背部、肩膀、脖子、手臂、大腿、小腿、整体）。每个类别一个，选择另一个会替换它，预设会保存它们。
+Hair on the head, face and body. The style and the color of the same hair are side by side.	头部、面部和身体的毛发。同一款头发的样式和颜色排在一起。
+Makeup for the face, eyes, lips and body.	脸部、眼部、唇部和身体的妆容。
+Skin tone, tan, freckles, dirt, water and other layers on the skin.	肤色、日晒、雀斑、污垢、水和皮肤上的其他图层。
+Blood, bruises, scars, cuts, body paint and wounds drawn on the skin.	血迹、瘀伤、疤痕、割伤、人体彩绘和画在皮肤上的伤口。
+Tattoos by place: where on the body, then which side.	按位置排列的纹身：先选身体部位，再选哪一侧。
+Piercings that are part of the body.	属于身体一部分的穿孔饰品。
+Nipples	乳头
+Both shapes and the skin color of nipples. Only for grown-up characters.	乳头的形状和颜色。仅限成年角色。
+Genitals	生殖器
+Shapes, hair and hair color. Only for grown-up characters, and only if the lower body has room for them.	形状、毛发和毛发颜色。仅限成年角色，并且只有下半身支持时才可用。
+Shape, grills, plaque and ready-made settings of the teeth.	牙齿的形状、牙套饰品、牙结石和现成设置。
+Eyeballs give the color. Eye caps are the lids around them.	眼球决定眼睛颜色。眼罩是眼球周围的眼睑。
+Head	头部
+Whole heads: another head is another face.	整个头部：换一个头就是换一张脸。
+Upper body	上半身
+The skin and shape of the torso and arms under the clothes.	衣服下躯干和手臂的皮肤和形状。
+Lower body	下半身
+The skin and shape of the hips and legs under the clothes.	衣服下髋部和腿部的皮肤和形状。
+Fingernails and toenails.	手指甲和脚趾甲。
+Breast & chest	胸部区域
+Breast & chest morph presets: cosmetic volume, volume, weight, muscle, lift, spacing and height.	胸部体型：美观体积、体积、重量、肌肉、紧实度、间距和高度。
+Butt morph presets: volume, additive volume, weight and muscle.	臀部体型：体积、附加体积、重量和肌肉。
+Obliques (side waist) weight and muscle morph presets.	腹斜肌（腰侧）体型：重量和肌肉。
+Thigh weight, muscle and upper thigh width morph presets.	大腿体型：重量、肌肉和上部宽度。
+Overall	整体
+Whole-body morph presets: full body, weight, muscle and override.	整个身体的体型：丰满身体、重量、肌肉和覆盖。
+Hairstyles, hair color, color of the skin under short hair, and hair accessories.	发型、发色、短发下的皮肤颜色和发饰。
+Eyebrow hair, its color, and eyebrow makeup.	眉毛、眉毛颜色和眉妆。
+Eyelashes, their color, and lash makeup.	睫毛、睫毛颜色和睫毛妆。
+Skin tone	肤色
+The color of all skin. Pick the one that matches the head.	全身皮肤的颜色。请选择与头部相配的。
+Tan	日晒
+Suntan, sunburn, spray tan and peeling skin.	晒黑、晒伤、喷雾美黑和脱皮。
+Wet	湿润
+Water, oil and lotion: makes the skin shiny.	水、油和乳液：让皮肤发亮。
+Dirt	污垢
+Dirt and mud on the skin.	皮肤上的污垢和泥巴。
+Pigment	色素
+Freckles, moles, liver spots, mottling and vitiligo.	雀斑、痣、老年斑、斑驳和白癜风。
+Other marks	其他痕迹
+Skin layers without a name. A set is the same mark for the head, body and legs.	没有名称的皮肤图层。一组是用于头部、身体和腿部的同一种痕迹。
+Dead body	尸体
+Marks the game puts on dead people.	游戏加在死者身上的痕迹。
+Ready-made settings for other parts. Most show nothing on their own.	其他部件的现成设置。大多数单独使用时什么都看不到。
+Open wounds on parts of the body.	身体部件上的开放伤口。
+Dirt and paint	污垢和油漆
+Layers of dirt and paint on clothes.	衣服上的污垢和油漆图层。
+Any place	任意位置
+Tattoos whose place the mod couldn't find out.	MOD 无法确定位置的纹身。
+Main characters	主角
+The main characters as NPC models.	主角的 NPC 模型。
+Story characters	剧情角色
+Everyone with a name in the story.	剧情中有名字的所有人。
+Men you meet in the streets, by who they are and how rich they look.	街上见到的男性，按身份和富裕程度排列。
+Women you meet in the streets, by who they are and how rich they look.	街上见到的女性，按身份和富裕程度排列。
+Workers: men	工作人员：男性
+Men at work: police, drivers, shop and bar staff, guards.	工作中的男性：警察、司机、店员、酒保、保安。
+Workers: women	工作人员：女性
+Women at work: police, drivers, shop and bar staff, guards.	工作中的女性：警察、司机、店员、酒保、保安。
+Gangs: men	帮派：男性
+Gang members.	帮派成员。
+Gangs: women	帮派：女性
+Mission: men	任务：男性
+Men made for one mission. The name is the game's short name of the mission.	专为一个任务制作的男性。名称是游戏中该任务的简称。
+Mission: women	任务：女性
+Women made for one mission. The name is the game's short name of the mission.	专为一个任务制作的女性。名称是游戏中该任务的简称。
+People from discoveries, puzzles and secrets, by the game's short names.	来自探索、谜题和秘密的人物，用游戏中的简称显示。
+Unnamed: men	无名称：男性
+Men whose names the game doesn't keep. Numbered; those with most outfits come first.	游戏没有保存名字的男性。按编号排列，服装最多的在前。
+Unnamed: women	无名称：女性
+Women whose names the game doesn't keep. Numbered; those with most outfits come first.	游戏没有保存名字的女性。按编号排列，服装最多的在前。
+Unnamed: workers, men	无名称：工作人员，男性
+Men at work whose names the game doesn't keep.	游戏没有保存名字的工作男性。
+Unnamed: workers, women	无名称：工作人员，女性
+Women at work whose names the game doesn't keep.	游戏没有保存名字的工作女性。
+Unnamed: story men	无名称：剧情男性
+Men from story scenes whose names the game doesn't keep.	剧情场景中游戏没有保存名字的男性。
+Unnamed: story women	无名称：剧情女性
+Women from story scenes whose names the game doesn't keep.	剧情场景中游戏没有保存名字的女性。
+Models that fit no other section.	不适合其他分区的模型。
+Mammals	哺乳动物
+Dogs, cats, deer, bears, big cats, dolphins and more.	狗、猫、鹿、熊、大型猫科动物、海豚等。
+Birds	鸟类
+All birds. They may not be able to fly while you play them.	所有鸟类。由你控制时可能无法飞行。
+Fish and sea	鱼类和海洋
+Fish and sea animals. They may need water to move.	鱼类和海洋动物。有些需要在水中才能行动。
+Reptiles	爬行动物
+Alligators, snakes, turtles and lizards.	短吻鳄、蛇、龟和蜥蜴。
+Amphibians	两栖动物
+Frogs and toads.	青蛙和蟾蜍。
+Crabs	螃蟹
+Crabs.	各种螃蟹。
+Insects	昆虫
+Insects.	各种昆虫。
+Wearing preset: {}. Choose to open it.	正在使用预设：{}。选择即可打开。
+{} (changed)	{}（已更改）
+Last preset put on: {}. Something was changed since. Choose to open it.	上次使用的预设：{}。之后有所更改。选择即可打开。
+Not wearing a saved preset. Last one put on this character: {}. Choose to open it.	没有使用已保存的预设。该角色上次使用的是：{}。选择即可打开。
+Not wearing a saved preset. Wear one and its folder path shows here.	没有使用已保存的预设。穿上一个后，这里会显示它的文件夹。
+the model's file can't be read (at most 16 MB)	无法读取模型文件（最大 16 MB）
+This works only on grown-up people	只对成年人有效
+They are in a vehicle	这个人在载具里
+This person	这个人
+This person was not replaced	这个人没有被替换过
+This person is gone	这个人已经不在了
+Can't make this character: {e}	无法创建这个角色：{e}
+The new character is gone	新角色已经不在了
+The clothes didn't load in time	衣服没能及时加载
+Full	完整
+Clothing Only	仅衣服
+Body Only	仅身体
+Off	关
+The scan stops after this group	扫描会在这一组之后停止
+the game closed during this group	游戏在这一组期间关闭了
+The scan is done. Delete scan_state.txt to start over	扫描完成。要重新开始，请删除 scan_state.txt
+The clothing list can't be read yet	还无法读取衣服列表
+Scan from model {at} of {}. Ctrl+F8 stops it	从模型 {at} / {} 开始扫描。按 Ctrl+F8 停止
+Scan paused: you are another character now	扫描已暂停：你现在是另一个角色
+You are back	你回来了
+Scan: {} of {} models, {} pieces seen	扫描：模型 {} / {}，已看到的物品：{}
+This version is not supported	不支持这个版本
+The game's sets changed. Delete the rescan_ files to start over	游戏的套组已改变。要重新开始，请删除 rescan_ 文件
+All sets are collected	所有套组都已收集
+At most {:.0} min left	最多还剩 {} 分钟
+Waiting for a quiet moment	正在等待安静的时刻
+This takes up to 90 s	最多需要 90 秒
+Then the bar starts	之后进度条开始
+{}%  {} of {} sets	{}%  套组 {} / {}
+{} new pieces	新物品：{}
+Collecting paused: you are another character now	收集已暂停：你现在是另一个角色
+Start?	开始吗？
+Single	单个
+Hoodie presets	连帽衫预设
+Left inner	左内侧
+Sleeve	袖子
+Stubble	胡茬
+Cheekbone	颧骨
+Wrist	手腕
+Right inner	右内侧
+Forearms	前臂
+Weight	重量
+Right forearm	右前臂
+Ear	耳朵
+Right lower	右下
+Unsorted	未分类
+Liver spots	老年斑
+Whole	整个
+Water	水
+Sunburn	晒伤
+Muscle	肌肉
+Oil	油
+Lip	嘴唇
+Collar	衣领
+Peeling skin	脱皮
+Lotion	乳液
+Style	样式
+Armpit hair	腋毛
+Mottling	斑驳
+Right back	右后
+Hip	髋部
+Left foot	左脚
+Right and left back	左右后侧
+General	杂项
+Hips	髋部
+Muscle width	肌肉宽度
+Mustache	小胡子
+Upper arms	上臂
+Tricep volume	三头肌体积
+Body hair	体毛
+Spray tan	喷雾美黑
+Upper width	上部宽度
+Doll skin	娃娃皮肤
+Override	覆盖
+Cosmetic volume	美观体积
+Left front	左前
+Cameras	摄像机
+Ankle	脚踝
+Left outer	左外侧
+Right and left	左右两侧
+Shape	形状
+Middle	中等
+Buckles	皮带扣
+Paired parts	成对部件
+Body paint	人体彩绘
+Ribs	肋骨
+Body chains	身体链
+Whole body	丰满身体
+Capillaries	毛细血管
+Straps	背带类
+Left lower	左下
+Old hair	旧版头发
+Cheek	脸颊
+Left back	左后
+Jaw	下颌
+Bicep volume	二头肌体积
+Calves	小腿
+Ears	耳朵
+Upper left ear	左耳上部
+Badges	徽章
+Knee	膝盖
+Bruise	瘀伤
+Forehead	额头
+Vitiligo	白癜风
+Eyeliner	眼线
+Shoulders	肩膀
+Combined	组合
+Cocaine	可卡因
+Blood	血迹
+Cuts	割伤
+Vests	无袖马甲
+Right outer	右外侧
+Elbow	手肘
+Wigs	假发
+Parachutes	降落伞
+Cracked skin	皲裂皮肤
+Suntan	晒黑
+Temple	太阳穴
+Damage	损伤
+Chin hair	下巴胡须
+Other clothes	其他衣服
+Right brow	右眉
+Freckles	雀斑
+Apron	围裙
+Neckwear	颈饰
+Loadouts	装备套组
+Mutton chops	络腮鬓角
+Accident	事故
+Weight width	重量宽度
+Left forearm	左前臂
+Hem presets	下摆预设
+Aprons	围裙
+Chest hair	胸毛
+Drowned skin	溺水皮肤
+Round volume	圆润体积
+Mud	泥巴
+Left leg	左腿
+Blood loss	失血
+Abrasions	擦伤
+Burned skin	烧伤皮肤
+Fingers	手指
+Blush	腮红
+Definition	清晰度
+Right hand	右手
+Plaque	牙结石
+Eyeshadow	眼影
+Right front	右前
+Cap color	头发底色
+Leg hair	腿毛
+Bodysuits	连体衣
+Right arm	右臂
+Blemishes	瑕疵
+Upper right ear	右耳上部
+Left hand	左手
+Right leg	右腿
+Holsters	枪套
+Moles	痣
+Loot bags	战利品袋
+Lips	嘴唇
+Lipstick	口红
+Backpacks	背包
+Brow	眉毛
+Heel presets	鞋跟预设
+Lights	灯
+Medical	医疗
+Glitter	闪粉
+Fitted	紧身
+Tapes	胶带
+Makeup color	妆容颜色
+Foot	脚
+Slings	吊带
+Left brow	左眉
+Additive volume	附加体积
+Anklets	脚链
+Whole torso	整个躯干
+Other shape	另一种形状
+Attachments	挂件
+Right foot	右脚
+Front	前
+Hair color	发色
+Thumb	拇指
+Capes	斗篷
+Special case	特殊情况
+Full face	整张脸
+Right calf	右小腿
+Glasses position	眼镜位置
+Chin	下巴
+Nose	鼻子
+Left calf	左小腿
+Coats	大衣
+Leg	腿
+Gun straps	武器背带
+Spacing	间距
+Height	高度
+Left arm	左臂
+Eyeballs	眼球
+Clothes layer presets	衣服叠层预设
+Collar size presets	衣领大小预设
+Pins	别针
+Eye caps	眼罩
+Tags	标签
+Hat presets	帽子预设
+Group {#}	分组 {#}
+Set {#}	套组 {#}
+Other {#}	其他 {#}
+Sunburn {#}	晒伤 {#}
+Suntan {#}	晒黑 {#}
+Kind {}	类型 {}
+Woman {#}	女性 {#}
+Man {#}	男性 {#}
+Type to search | Enter/A Select | B Back | F1 / L3+R3 Close	输入文字搜索 | Enter/A 选择 | B 返回 | F1 / L3+R3 关闭
+Enter/A Select | B Back | F1 / L3+R3 Close	Enter/A 选择 | B 返回 | F1 / L3+R3 关闭
+Scene / intimacy alignment	亲密场景对齐工具
+CBBE / External Body Mod compat	CBBE / 兼容外部身体 MOD
+Shave / remove genital & body hair	剃毛 / 去除私密和身体毛发
+Shave / Remove All	剃毛 / 全部去除
+Search:	搜索：
+Nothing found	没有找到
+ON	开
+OFF	关
+On	开
+fixed	固定
+Enter: start	Enter：开始
+Esc: cancel	Esc：取消
+Butt / Glutes Jiggle	臀部 / 臀肌晃动
+Belly / Stomach Jiggle	肚子 / 腹部晃动
+Master / Breasts Jiggle	总体 / 胸部晃动
+Forward / Back Offset (Y)	前 / 后偏移（Y）
+Left / Right Offset (X)	左 / 右偏移（X）
+0% (Off / Frozen)	0%（关闭 / 不动）
+Auto (Pelvis / Oral / Hand)	自动（骨盆 / 嘴 / 手）
+Breast Height (Perk / Sag)	胸部高度（挺拔 / 下垂）
+Breast Spacing (Close / Wide)	胸部间距（靠拢 / 分开）
+Teeth Up / Down	牙齿 上 / 下
+{n} presets	预设：{n}
+Save to the wardrobe	保存到衣柜
+Clothes put on with this menu are lost like those taken from people in the street, unless saved. Saved ones hang in the wardrobe at home.	用此菜单穿上的衣服如不保存，会像从路人那里拿来的一样丢失。保存的衣服挂在家里的衣柜中。
+Only for your own character	仅限自己的角色
+The game keeps clothes for the character you play. Choose Current Player as the target.	游戏只保留当前所玩角色的衣服。请选择当前玩家作为目标。
+Saved	已保存
+Not saved	未保存
+Can't be saved	无法保存
+Its pack is missing	缺少它的包
+It hangs in the wardrobe at home. Choose it to take it out of there.	挂在家里的衣柜中。选择它可将其取出。
+It hangs in the wardrobe at home.	挂在家里的衣柜中。
+Choose it to save it to the wardrobe at home.	选择它可保存到家里的衣柜。
+The game's wardrobe has no place for things of this kind.	游戏的衣柜没有放这类物品的位置。
+It comes back to the wardrobe once its pack is installed again. Choose it to forget it.	重新安装它的包后会回到衣柜。选择它可将其忘掉。
+Save everything worn	保存所有穿着
+Saves all clothes this character wears to the wardrobe at home.	把此角色穿着的所有衣服保存到家里的衣柜。
+Nothing is worn	什么都没穿
+Not saved to the wardrobe: {#}	未保存到衣柜：{#}
+Saved to the wardrobe: {#}	已保存到衣柜：{#}
+Clothes that aren't saved: {#}. To keep them: Clothes > Save to the wardrobe.	未保存的衣服：{#}。如要保留：衣服 > 保存到衣柜。

@@ -8,6 +8,7 @@ extern crate alloc;
 
 mod about;
 mod anchor;
+mod lang;
 mod animal;
 mod bbc_host;
 mod body_hair;
@@ -26,17 +27,16 @@ mod hotcofvie_detect;
 mod height;
 mod holster;
 mod safe_mem;
-mod pools;
 mod remap;
 mod scan;
 mod spy;
 mod trace;
-mod watcher;
-mod memtest;
+mod pack_loader;
 mod custom;
 mod fast;
 mod favorites;
 mod geo;
+mod keep;
 mod kinds;
 mod npcs;
 mod mesh;
@@ -82,10 +82,8 @@ fn register(m: &mut Mod) {
     bbc_host::install(load_bbc_plugins);
     // Before any save is loaded: saves may name custom pieces (leaves `+0x65FB0` pristine if 0 custom pieces!).
     guard::start();
-    // Log-only: whether the engine reads an archive whose table is in the clear (test).
-    watcher::start();
-    // Phase 1 test: mount our own RPF9 from memory through the engine's own open.
-    memtest::start();
+    let kept = keep::start();
+    lang::start(m.setting("language"));
     // Settings: mods/viper_appearance_menu.toml, [keys] and [mod] (see viper_appearance_menu.ui.html).
     NOTIFY.store(m.setting_bool("notifications").unwrap_or(false), Ordering::Relaxed);
     let presets = (1..=20)
@@ -154,6 +152,7 @@ fn register(m: &mut Mod) {
         slider_cat: sliders::SliderCategory::BreastsChest,
         preview_ms: seconds * 1000,
         presets,
+        kept,
         ..Wardrobe::default()
     };
     let wardrobe = Rc::new_cyclic(|this| RefCell::new(Wardrobe { this: this.clone(), ..wardrobe }));
@@ -180,7 +179,7 @@ fn register(m: &mut Mod) {
         m.on_start(move |g| {
             let leg = leg.clone();
             let w = w.clone();
-            g.every(1000, move |g| {
+            g.every(1000, move |g| perf::time(perf::Probe::Timers, || {
                 if !holster::AUTO.load(Ordering::Relaxed) {
                     return Ok(Flow::Continue);
                 }
@@ -193,7 +192,7 @@ fn register(m: &mut Mod) {
                     holster::run(g, leg.clone(), plan);
                 }
                 Ok(Flow::Continue)
-            });
+            }));
             Ok(())
         });
     }
@@ -209,13 +208,13 @@ fn register(m: &mut Mod) {
         m.on_start(move |g| {
             let attacks = attacks.clone();
             let w = w.clone();
-            g.every(0, move |g| {
+            g.every(0, move |g| perf::time(perf::Probe::Timers, || {
                 let blocked = w.try_borrow().map_or(true, |w| w.menu_open);
                 if let Err(e) = attacks.borrow_mut().tick(g, blocked) {
                     viper::log!("animal attack: {e:?}");
                 }
                 Ok(Flow::Continue)
-            });
+            }));
             Ok(())
         });
     }
@@ -256,23 +255,24 @@ fn register(m: &mut Mod) {
             Ok(Flow::Continue)
         });
         let w_wd = w_pin.clone();
-        g.every(250, move |g| {
+        g.every(250, move |g| perf::time(perf::Probe::Timers, || {
             if let Ok(mut w) = w_wd.try_borrow_mut() {
                 w.fallback_watchdog_tick(g);
             }
             Ok(Flow::Continue)
-        });
+        }));
         let w = w_pin.clone();
-        g.every(1500, move |g| {
+        g.every(1500, move |g| perf::time(perf::Probe::Timers, || {
             if let Ok(mut w) = w.try_borrow_mut() {
                 if w.details.needs_sweep() {
                     w.step_details_sweep(g, &[]);
                 }
                 w.persist_tick(g);
+                w.keep_tick(g);
                 w.sync_native_wardrobe_if_model_changed(g);
             }
             Ok(Flow::Continue)
-        });
+        }));
         Ok(())
     });
     let w = wardrobe.clone();
@@ -332,140 +332,12 @@ fn register(m: &mut Mod) {
             Ok(())
         });
     }
-    // Phase 3 test: mount our unsigned pack and call the native content dispatcher ourselves to
-    // register it (needs dlccap.on so the content-struct is captured first). Bound to a key via the
-    // toml [keys] section; press it once fully in-game.
-    m.unbound_action("register_pack", |_g| {
-        // Mount the loose pack folder under the "vipertest000:/" prefix (so setup2.xml resolves via a
-        // real file), then call the native dispatcher ourselves and watch the content-struct count.
-        if memtest::mount_pack_folder("vipertest000", "vipertest000:/") {
-            watcher::register_pack(b"vipertest000:/\0");
-        }
-        Ok(())
-    });
-    // Phase 3 auto-register: with the `register.on` trigger, register our pack automatically once the
-    // content manager is up (no manual F7). on_start gives us the home thread; the timer polls until
-    // the content-struct is captured, registers once, then stops.
     m.on_start(|g| {
-        if memtest::auto_register_on() {
-            g.every(500, |_g| {
-                if !watcher::content_ready() {
-                    return Ok(Flow::Continue);
-                }
-                if memtest::mount_pack_folder("vipertest000", "vipertest000:/") {
-                    watcher::register_pack(b"vipertest000:/\0");
-                }
-                Ok(Flow::Stop)
-            });
-        }
-        // TEST (no-repoint proof): once the catalogue is up, repoint the base mask's item at our
-        // own archive's unique name64 (newid.on). The engine then streams OUR drawable by id;
-        // nothing touches a file handle. Give up after ~60s so we never walk the catalogue forever.
-        // TEST (A) - native id-load WITHOUT repoint. Three one-shot steps once the content/catalogue
-        // are up: (1) mount+finalize OUR archive; (2) REGISTER our unique name64 into the clothing
-        // store + model registry pointing at our device (object unloaded -> the engine streams it on
-        // demand from our archive); (3) point the base mask's catalogue item at our name64. Then
-        // wearing the mask makes the engine resolve our id -> our device and stream OUR drawable.
-        const BASE_MASK: u64 = 0x7E77_F1F1_5277_9F09;
-        if memtest::newid_on() {
-            let mut tries = 0u32;
-            let mut dev = 0u32;
-            let mut registered = false;
-            g.every(500, move |_g| {
-                tries += 1;
-                let give_up = tries >= 120;
-                // 1) Mount OUR archive and finalize it as a streamable packfile (device+0x58).
-                if dev == 0 {
-                    if !watcher::content_ready() {
-                        return if give_up { Ok(Flow::Stop) } else { Ok(Flow::Continue) };
-                    }
-                    match memtest::register_custom_rpf() {
-                        Some(d) => {
-                            viper::log!("newid: mounted our pack at device {d:X}");
-                            memtest::finalize_mounted_device(d);
-                            dev = d;
-                        }
-                        None => return if give_up { Ok(Flow::Stop) } else { Ok(Flow::Continue) },
-                    }
-                }
-                let new = memtest::newid_value();
-                // 2) Register our id into the clothing store + registry -> our device, entry 0.
-                if !registered {
-                    match copy::register_at_device(new, BASE_MASK, dev, 0) {
-                        Ok(s) => {
-                            viper::log!("newid: registered {new:016X} in clothing store slot {s:X} -> dev {dev:X} ent 0");
-                            registered = true;
-                        }
-                        Err(e) => {
-                            viper::log!("newid: register_at_device failed: {e}");
-                            return if give_up { Ok(Flow::Stop) } else { Ok(Flow::Continue) };
-                        }
-                    }
-                }
-                // 3) Point the base mask's catalogue item at our unique name64.
-                let n = catalog::retarget_model(BASE_MASK, new);
-                if n > 0 {
-                    viper::log!("newid: retargeted {n} variant(s) 7E77F1F152779F09 -> {new:016X} (wear the mask now)");
-                    return Ok(Flow::Stop);
-                }
-                if give_up {
-                    viper::log!("newid: base mask 7E77F1F152779F09 not found in catalogue after {tries} tries; giving up");
-                    return Ok(Flow::Stop);
-                }
-                Ok(Flow::Continue)
-            });
-        }
-        // TEST (добить архив): after our pack mounts through the NATIVE content path (run #4), check
-        // whether that path ALSO filled our device's 0x868 streaming record (= registered it as a
-        // streaming image). POPULATED = the native archive route is complete and a name64 handle into
-        // our pack will resolve; ALL-ZERO = the RPF_FILE execute only opened the archive device and we
-        // still lack the streaming-image registration. A known-streamed device is dumped for contrast.
-        if memtest::streamrec_on() {
-            let mut tries = 0u32;
-            let mut dev = 0u32;
-            g.every(500, move |_g| {
-                tries += 1;
-                let give_up = tries >= 1200; // ~10 min: give the store time to populate in gameplay
-                // Step 1: mount our pack through the native path once (memoized), get its device.
-                if dev == 0 {
-                    if !watcher::content_ready() {
-                        return if give_up { Ok(Flow::Stop) } else { Ok(Flow::Continue) };
-                    }
-                    match memtest::register_custom_rpf() {
-                        Some(d) => {
-                            viper::log!("streamrec: our pack mounted at device {d:X}");
-                            dev = d;
-                        }
-                        None => {
-                            return if give_up {
-                                viper::log!("streamrec: custom_rpf device not found after {tries} tries; giving up");
-                                Ok(Flow::Stop)
-                            } else {
-                                Ok(Flow::Continue)
-                            };
-                        }
-                    }
-                }
-                // Step 2: once the store is populated (in gameplay), dump a known-streamed REFERENCE
-                // record for contrast, then OURS. Poll cheaply until then (bounded cap = no slow load).
-                match memtest::first_streamed_device() {
-                    Some(r) => {
-                        memtest::dump_stream_record(r, "REFERENCE(streamed)");
-                        memtest::dump_stream_record(dev, "OURS(custom_rpf)");
-                        Ok(Flow::Stop)
-                    }
-                    None => {
-                        if give_up {
-                            viper::log!("streamrec: no streamed reference device yet; dumping OURS only");
-                            memtest::dump_stream_record(dev, "OURS(custom_rpf)");
-                            Ok(Flow::Stop)
-                        } else {
-                            Ok(Flow::Continue)
-                        }
-                    }
-                }
-            });
-        }
+        lang::follow();
+        g.every(1000, |_| {
+            lang::follow();
+            Ok(Flow::Continue)
+        });
         Ok(())
     });
 }
@@ -553,6 +425,7 @@ impl MenuHandler for SharedMenu {
         w.commit_vi_body_live_edits_on_close(g);
         w.flush_sliders_now(g);
         w.menu_open = false;
+        w.remind_to_keep(g);
         studio_mouse::set_active(false);
         // Nothing of the menu's mouse handling stays on the game window after it closes.
         studio_mouse::menu_closed();
@@ -785,6 +658,18 @@ struct Piece {
     source: Option<usize>,
 }
 
+/// A row of the page about the game's wardrobe.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KeepRow {
+    /// Saves everything worn that isn't saved.
+    All,
+    Save(Item),
+    /// Kept by this mod: can be taken out.
+    Out(u32),
+    /// The game's own doing, or nothing to choose.
+    Nothing,
+}
+
 struct Set {
     hash: u32,
     who: Who,
@@ -797,7 +682,7 @@ struct Set {
 fn say(g: &Game<'_>, msg: &str) {
     viper::log!("{msg}");
     if NOTIFY.load(Ordering::Relaxed) {
-        let _ = g.notify(msg);
+        let _ = g.notify(&lang::tr(msg));
     }
 }
 
@@ -836,6 +721,7 @@ fn clothes_page(id: u32, group: Group) -> bool {
         id,
         CLOTHES
             | WORN
+            | KEEP
             | SETS
             | IDS
             | STYLES
@@ -856,7 +742,14 @@ fn clothes_page(id: u32, group: Group) -> bool {
     ) || ((TREE..TREE_END).contains(&id)
         && matches!(
             group,
-            Group::OwnClothes | Group::Components | Group::Props | Group::OwnBody | Group::Body | Group::BodyShape
+            Group::OwnClothes
+                | Group::Components
+                | Group::Props
+                | Group::OwnBody
+                | Group::Body
+                | Group::BodyShape
+                | Group::CustomClothes
+                | Group::CustomBody
         ))
         || (id == LIST
             && matches!(
@@ -869,6 +762,8 @@ fn clothes_page(id: u32, group: Group) -> bool {
                     | Group::OwnBody
                     | Group::Body
                     | Group::BodyShape
+                    | Group::CustomClothes
+                    | Group::CustomBody
             ))
 }
 
@@ -1105,12 +1000,6 @@ struct Preset {
     path: String,
 }
 
-/// Test (crashed twice: the runner keeps its own view of the archive devices): a spy device.
-const SPY_TEST: bool = false;
-
-/// How long Test pieces waits for the copies of the models to load.
-const TEST_COPY_MS: u64 = 15_000;
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum SliderPresetRow {
     SaveCurrent,
@@ -1201,8 +1090,10 @@ struct Wardrobe {
     delete_asked: bool,
     /// The open sections, one for each level of the menu.
     tree: Vec<Node>,
-    /// The open folders of custom models: each level's path and what its rows open.
-    custom: Vec<(String, Vec<Option<String>>)>,
+    /// The pieces that come from our own packs. They are listed in the Custom models tab only.
+    custom: BTreeSet<u32>,
+    /// Those of them the game has all parts of: only they can be worn.
+    custom_ready: BTreeSet<u32>,
     group: Group,
     /// The kind of the open list (`None`: the whole group).
     kind: Option<String>,
@@ -1233,6 +1124,7 @@ struct Wardrobe {
     expecting: Vec<Vec<Item>>,
     scan: sets::Slot,
     window: window::Shared,
+    packs: pack_loader::Packs,
     mesh: mesh::Shared,
     /// The shapes of the custom models on the wardrobe screen: name and file.
     custom_files: Vec<Option<custom::Model>>,
@@ -1259,9 +1151,6 @@ struct Wardrobe {
     others: Vec<other::Dressed>,
     other_job: u64,
     other_watch: bool,
-    /// Copies of base models made for custom pieces, and the character Test pieces made.
-    copies: Vec<copy::Copy>,
-    test_clone: Option<ScriptHandle>,
     npc_set: usize,
     /// The kinds of parts the current body has, and whether it is a woman's (`None`: unknown).
     own: BTreeSet<u32>,
@@ -1271,6 +1160,12 @@ struct Wardrobe {
     /// Presets put on, for "Current preset" (see `current.rs`), and whether the file was read.
     applied: Vec<current::Applied>,
     applied_read: bool,
+    /// Pieces the characters keep in the game's wardrobe (see `keep.rs`), and what the open page lists of them.
+    kept: Vec<keep::Kept>,
+    keep_watch: keep::Watch,
+    keep_rows: Vec<KeepRow>,
+    /// Pieces the player was already told about.
+    keep_told: BTreeSet<u32>,
     /// The preset "Current preset" opens.
     current_path: Option<String>,
     /// Per-character starred parts (`mods/viper_appearance_menu/favorites.txt`).
@@ -1466,7 +1361,7 @@ enum Branching {
 }
 
 /// Which pieces a list shows.
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Group {
     #[default]
     All,
@@ -1483,6 +1378,9 @@ enum Group {
     Ids,
     /// Starred parts (clothes, accessories, body parts, hair, tattoos, morphs) for this character.
     Favorites,
+    /// What our own packs hold: clothes and accessories, and body parts.
+    CustomClothes,
+    CustomBody,
 }
 
 const MAIN: u32 = 0;
@@ -1505,9 +1403,8 @@ const NPC_SECTIONS: u32 = 17;
 const NPC_LIST: u32 = 18;
 /// Sections of pieces: this page, and one more for each level down.
 const TREE: u32 = 100;
-/// Folders of custom models, the same way.
+/// The Custom models tab: its sections, then the packs.
 const CUSTOM: u32 = 200;
-const CUSTOM_END: u32 = 220;
 /// The wardrobe screen.
 const SHOP: u32 = 20;
 const FAVORITES: u32 = 21;
@@ -1523,6 +1420,8 @@ const JIGGLE_EDIT: u32 = 31;
 const ALIGN_EDIT: u32 = 32;
 const FACE_SCULPT: u32 = 33;
 const FACE_SCULPT_CAT: u32 = 35;
+/// What is worn and kept, and whether the game's wardrobe has it.
+const KEEP: u32 = 36;
 const TREE_END: u32 = 120;
 
 /// One step down the menu: on page `page`, row `row` was chosen and opened page `to` titled `title`.
@@ -1684,6 +1583,7 @@ enum Go {
     Custom,
     Back,
     Worn,
+    Keep,
     OwnClothes,
     Components,
     Props,
@@ -1725,7 +1625,6 @@ enum Go {
     ToggleKeepAnchor,
     TogglePersistBodyHair,
     ToggleYieldScaleInIntimacy,
-    Test,
     ReturnLast,
 }
 
@@ -1740,13 +1639,13 @@ const MAIN_ROWS: Branch = &[
     (Go::Npc, "NPC", "Become any person or animal in the game, or go back to your own character."),
     (Go::Clothes, "Clothes", "See what you wear, take it off, and try on any clothes or accessories."),
     (Go::Body, "Body editor", "Change the body itself: head, shape, hair, makeup, skin, tattoos."),
-    (Go::Custom, "Custom models", "Your own models from the custom_models folder, sorted as the clothes and body parts are."),
+    (Go::Custom, "Custom models", "Clothes and body parts from your packs. Needs the mod Custom packs loader. They are listed only here, sorted as the game's own are."),
     (Go::Back, "Put everything back", "Gives this character the clothes and body from before the first change you made here."),
     (Go::Settings, "Settings", "How trying on works, what the lists show, and a tool for debugging."),
-    (Go::Test, "Test pieces", "Takes off all clothes and puts on the custom models that have test = yes in their model.txt."),
 ];
 const CLOTHES_ROWS: Branch = &[
     (Go::Worn, "Wearing now", "Everything this character wears. Choose a piece to take it off."),
+    (Go::Keep, "Save to the wardrobe", "Clothes put on with this menu are lost like those taken from people in the street, unless saved. Saved ones hang in the wardrobe at home."),
     (Go::OwnClothes, "Clothes that fit", "All clothes and accessories made for a man or a woman, whichever you are now."),
     (Go::OwnSet, "Next outfit of this body", "Puts on the next complete outfit the game has for this character. Choose again for another."),
     (Go::Components, "All clothing", "All clothes in the game by kind. Those made for another body may look wrong."),
@@ -2402,6 +2301,8 @@ impl Wardrobe {
         self.cache = Some(cache);
         let body = self.pieces.iter().filter(|p| p.body).count();
         viper::log!("appearance: {body} pieces are hair, skin or body parts; {} kinds", kind_names.len());
+        self.packs.ask(g);
+        self.custom = self.packs.items.iter().map(|i| i.hash).collect();
         self.name_unnamed();
         categorize_hair(&mut self.pieces);
         self.log_body_shape_summary();
@@ -2557,7 +2458,7 @@ impl Wardrobe {
             }
         }
         // Pieces that would be called the same are numbered.
-        let mut order: Vec<usize> = (0..self.pieces.len()).filter(|&i| self.pieces[i].raw.is_empty()).collect();
+        let mut order: Vec<usize> = (0..self.pieces.len()).filter(|&i| self.pieces[i].raw.is_empty() && !self.custom.contains(&self.pieces[i].hash)).collect();
         order.sort_by(|&a, &b| {
             let (a, b) = (&self.pieces[a], &self.pieces[b]);
             (a.kind, &a.label, a.hash).cmp(&(b.kind, &b.label, b.hash))
@@ -2572,6 +2473,7 @@ impl Wardrobe {
             p.label = format!("{} {}", p.label, last.2);
             p.haystack = format!("{} {}", p.haystack, last.2);
         }
+        self.name_custom();
         let unknown = unknown.len();
         #[cfg(not(test))]
         viper::log!("appearance: {} sections; {unknown} kinds without a name", sections_made.len());
@@ -2631,7 +2533,7 @@ impl Wardrobe {
     /// Writes the named pieces for the editor page in the launcher.
     fn export(&self, g: &Game<'_>) {
         let mut out = String::new();
-        for p in self.pieces.iter().filter(|p| !p.body) {
+        for p in self.pieces.iter().filter(|p| !p.body && !self.custom.contains(&p.hash)) {
             let styles: Vec<String> = p.variants.iter().map(|v| format!("{v:08X}")).collect();
             let label: String = p.label.chars().filter(|c| *c != '|').collect();
             out += &format!("{:08X}|{}|{}|{label}|{}\n", p.hash, p.kind, p.who.text(), styles.join(","));
@@ -2658,9 +2560,16 @@ impl Wardrobe {
 
     fn fits(&self, p: &Piece, me: Who) -> bool {
         let accessory = p.kind.split(SEP).next().is_some_and(|t| ACCESSORIES.contains(&t));
+        // Pieces of our own packs have their own tab; only a favorite is a favorite wherever it's from.
+        let custom = self.custom.contains(&p.hash);
+        if custom && !matches!(self.group, Group::Favorites | Group::CustomClothes | Group::CustomBody) {
+            return false;
+        }
         let group = match self.group {
+            Group::CustomClothes => return !p.body && self.custom_ready.contains(&p.hash),
+            Group::CustomBody => return p.body && self.custom_ready.contains(&p.hash),
             Group::Ids => return true,
-            Group::Favorites => return self.favorites.is_favorite(self.fav_model, p.hash),
+            Group::Favorites => return self.favorites.is_favorite(self.fav_model, p.hash) && (!custom || self.custom_ready.contains(&p.hash)),
             Group::Body => return p.body && !under(p.kind, BODY_SHAPE),
             Group::BodyShape => return p.body && under(p.kind, BODY_SHAPE),
             Group::OwnClothes => return !p.body && self.same_sex(p),
@@ -2824,15 +2733,18 @@ impl Wardrobe {
             Go::Clothes => menu.push(self.branch_page(CLOTHES, "Clothes").with_search()),
             Go::Body => menu.push(self.branch_page(BODY_MENU, "Body editor").with_search()),
             Go::Settings => menu.push(self.branch_page(SETTINGS, "Settings")),
-            Go::Test => self.test_pieces(g)?,
             // Handled by `SharedMenu::event` (it replays the recorded path).
             Go::ReturnLast => {}
             Go::Custom => {
-                let p = self.custom_page(g, "", 0);
+                let p = self.custom_page(g);
                 menu.push(p);
             }
             Go::Back => self.put_back(g)?,
             Go::Worn => menu.push(page(WORN, "Wearing now", self.worn_rows(g)?)),
+            Go::Keep => {
+                let rows = self.keep_page_rows(g)?;
+                menu.push(page(KEEP, "Save to the wardrobe", rows));
+            }
             Go::BodyWorn => {
                 self.worn_rows(g)?;
                 menu.push(page(BODY_EDITOR, "This body", self.body_rows()));
@@ -2857,7 +2769,7 @@ impl Wardrobe {
             Go::Ids => {
                 let rows = alloc::vec![
                     Row::action("Type an ID...").description("Closes the menu and asks for an ID (8 letters and digits), an ID and a style, or a name from the game's files."),
-                    Row::submenu("Browse all IDs").detail(format!("{}", self.pieces.len())).description("Every piece of clothing and every body part, sorted by ID."),
+                    Row::submenu("Browse all IDs").detail(format!("{}", self.pieces.len() - self.custom.len().min(self.pieces.len()))).description("Every piece of clothing and every body part, sorted by ID."),
                 ];
                 menu.push(page(IDS, "By ID", rows));
             }
@@ -3572,6 +3484,161 @@ impl Wardrobe {
         Ok(rows)
     }
 
+    /// The player's own character, and its key in what is kept. `None`: the menu is about someone else.
+    fn keeper(&self, g: &Game<'_>) -> Option<u64> {
+        let me = g.player().ok()?;
+        let same = self.offline_slot.is_none() && self.subject(g).ok()?.entity().handle().ok()? == me.entity().handle().ok()?;
+        let model = me.model().ok()?;
+        same.then(|| fav_key_for(model, self.fav_lead_slot(model)))
+    }
+
+    /// The piece of the game that shows where a piece belongs in the wardrobe: itself, or the most alike.
+    fn keep_like(&self, model: u64, hash: u32, listed: &BTreeSet<u32>, owned: &BTreeSet<u32>) -> Option<u32> {
+        if listed.contains(&hash) && !self.kept.iter().any(|k| k.model == model && k.hash == hash && k.like != hash) {
+            return Some(hash);
+        }
+        let p = &self.pieces[*self.by_hash.get(&hash)?];
+        listed
+            .iter()
+            .filter(|&&h| h != hash && !self.kept.iter().any(|k| k.model == model && k.hash == h && k.like != h))
+            .filter_map(|h| Some((*h, &self.pieces[*self.by_hash.get(h)?])))
+            .filter_map(|(h, q)| {
+                let kind = if q.kind_hash == p.kind_hash {
+                    8
+                } else if q.slot == p.slot && !matches!(p.slot, Slot::Other | Slot::Body) {
+                    0
+                } else {
+                    return None;
+                };
+                let exact = if !p.ty.is_empty() && q.ty == p.ty { 4 } else { 0 };
+                let body = if q.who == p.who || p.who == Who::Anyone { 2 } else { 0 };
+                Some((kind + exact + body + i32::from(owned.contains(&h)), core::cmp::Reverse(h)))
+            })
+            .max()
+            .map(|(_, h)| h.0)
+    }
+
+    fn keep_page_rows(&mut self, g: &Game<'_>) -> Result<Vec<Row>> {
+        let Some(key) = self.keeper(g) else {
+            self.keep_rows = alloc::vec![KeepRow::Nothing];
+            return Ok(alloc::vec![Row::action("Only for your own character").description("The game keeps clothes for the character you play. Choose Current Player as the target.")]);
+        };
+        self.worn_rows(g)?;
+        let (listed, owned) = (keep::listed(key), keep::owned());
+        let mut rows = Vec::new();
+        let mut does = Vec::new();
+        let mut loose = 0;
+        for &i in &self.worn {
+            let label = self.pieces[self.by_hash[&i.hash]].label.clone();
+            let ours = self.kept.iter().find(|k| k.model == key && k.hash == i.hash);
+            if owned.contains(&i.hash) && listed.contains(&i.hash) && ours.is_none_or(|k| k.style == i.variant) {
+                rows.push(match ours {
+                    Some(k) if k.like != k.hash => Row::action(label).detail("Saved").description("It hangs in the wardrobe at home. Choose it to take it out of there."),
+                    _ => Row::action(label).detail("Saved").description("It hangs in the wardrobe at home."),
+                });
+                does.push(if ours.is_some_and(|k| k.like != k.hash) { KeepRow::Out(i.hash) } else { KeepRow::Nothing });
+            } else if self.keep_like(key, i.hash, &listed, &owned).is_some() {
+                loose += 1;
+                rows.push(Row::action(label).detail("Not saved").description("Choose it to save it to the wardrobe at home."));
+                does.push(KeepRow::Save(i));
+            } else {
+                rows.push(Row::action(label).detail("Can't be saved").description("The game's wardrobe has no place for things of this kind."));
+                does.push(KeepRow::Nothing);
+            }
+        }
+        for k in self.kept.iter().filter(|k| k.model == key && k.like != k.hash && !self.worn.iter().any(|i| i.hash == k.hash)) {
+            rows.push(if keep::piece_there(k.hash) {
+                Row::action(k.label.clone()).detail("Saved").description("It hangs in the wardrobe at home. Choose it to take it out of there.")
+            } else {
+                Row::action(k.label.clone()).detail("Its pack is missing").description("It comes back to the wardrobe once its pack is installed again. Choose it to forget it.")
+            });
+            does.push(KeepRow::Out(k.hash));
+        }
+        if loose > 0 {
+            rows.insert(0, Row::action("Save everything worn").detail(format!("{loose}")).description("Saves all clothes this character wears to the wardrobe at home."));
+            does.insert(0, KeepRow::All);
+        }
+        if rows.is_empty() {
+            rows.push(Row::action("Nothing is worn"));
+            does.push(KeepRow::Nothing);
+        }
+        self.keep_rows = does;
+        Ok(rows)
+    }
+
+    fn keep_chosen(&mut self, g: &Game<'_>, row: usize) -> Result<()> {
+        let Some(key) = self.keeper(g) else { return Ok(()) };
+        let what = match self.keep_rows.get(row) {
+            Some(KeepRow::All) => self.keep_rows.iter().filter_map(|r| if let KeepRow::Save(i) = r { Some(*i) } else { None }).collect(),
+            Some(&KeepRow::Save(i)) => alloc::vec![i],
+            Some(&KeepRow::Out(hash)) => {
+                self.kept.retain(|k| k.model != key || k.hash != hash);
+                // The other character may keep it too.
+                keep::forget(key, hash, !self.kept.iter().any(|k| k.hash == hash));
+                self.write_kept(g);
+                return Ok(());
+            }
+            _ => return Ok(()),
+        };
+        let (listed, owned) = (keep::listed(key), keep::owned());
+        let (mut saved, mut failed) = (0, 0);
+        for i in what {
+            let Some(like) = self.keep_like(key, i.hash, &listed, &owned) else { continue };
+            let label = self.pieces[self.by_hash[&i.hash]].label.clone();
+            let k = keep::Kept { model: key, hash: i.hash, style: i.variant, like, label };
+            let r = keep::keep(&k);
+            viper::log!("keep: {:08X} style {:08X} like {like:08X}: {r:?}", i.hash, i.variant);
+            if r.is_ok() && keep::put(&mut self.kept, k) {
+                saved += 1;
+            } else {
+                failed += 1;
+            }
+        }
+        self.write_kept(g);
+        let said = if failed > 0 { format!("Not saved to the wardrobe: {failed}") } else { format!("Saved to the wardrobe: {saved}") };
+        let _ = g.notify(&lang::tr(&said));
+        Ok(())
+    }
+
+    /// As the game does with a hat taken from someone: says that clothes put on just now aren't saved.
+    fn remind_to_keep(&mut self, g: &Game<'_>) {
+        let Some(key) = self.keeper(g) else { return };
+        let who = g.player().and_then(|p| p.entity().handle()).ok();
+        let sent = self.busy.as_ref().or(self.last.as_ref().map(|l| &l.0)).filter(|j| Some(j.who) == who);
+        let Some(items) = sent.map(|j| j.items.clone()) else { return };
+        let (listed, owned) = (keep::listed(key), keep::owned());
+        if listed.is_empty() {
+            return;
+        }
+        let new: Vec<u32> = items
+            .iter()
+            .map(|i| i.hash)
+            .filter(|h| !owned.contains(h) && !self.keep_told.contains(h))
+            .filter(|h| self.by_hash.get(h).is_some_and(|&k| !self.pieces[k].body) && self.keep_like(key, *h, &listed, &owned).is_some())
+            .collect();
+        if !new.is_empty() {
+            let _ = g.notify(&lang::tr(&format!("Clothes that aren't saved: {}. To keep them: Clothes > Save to the wardrobe.", new.len())));
+            self.keep_told.extend(new);
+        }
+    }
+
+    fn write_kept(&self, g: &Game<'_>) {
+        if let Err(e) = g.write_mod_file(keep::FILE, keep::format(&self.kept).as_bytes()) {
+            viper::log!("keep: {} not written: {e}", keep::FILE);
+        }
+    }
+
+    /// Kept pieces go back to a character that lost them: another save, or a pack that is back.
+    fn keep_tick(&mut self, g: &Game<'_>) {
+        if self.kept.is_empty() || self.menu_open || wardrobe_native::is_in_wardrobe() {
+            return;
+        }
+        let Some(me) = g.player().ok().filter(|p| p.is_alive()) else { return };
+        let Ok(model) = me.model() else { return };
+        let key = fav_key_for(model, self.fav_lead_slot(model));
+        self.keep_watch.tick(&self.kept, key);
+    }
+
     fn body_label(&self, i: &Item) -> String {
         match self.by_hash.get(&i.hash) {
             Some(&k) => self.pieces[k].label.clone(),
@@ -3598,7 +3665,8 @@ impl Wardrobe {
     fn same_kind(&self, item: &Item) -> (Vec<Choice>, usize) {
         let Some(&k) = self.by_hash.get(&item.hash) else { return (Vec::new(), 0) };
         let kind = self.pieces[k].kind_hash;
-        let list: Vec<usize> = (0..self.pieces.len()).filter(|&j| self.pieces[j].kind_hash == kind).collect();
+        let custom = |j: usize| self.custom.contains(&self.pieces[j].hash);
+        let list: Vec<usize> = (0..self.pieces.len()).filter(|&j| self.pieces[j].kind_hash == kind && custom(j) == custom(k)).collect();
         let at = list.iter().position(|&j| j == k).unwrap_or(0);
         (list.into_iter().map(|j| Choice::Piece(j, 0)).collect(), at)
     }
@@ -3656,7 +3724,7 @@ impl Wardrobe {
     fn ask_kind_name(&mut self, g: &Game<'_>, kind: u32) -> Result<()> {
         let old = self.labels.get(&kind).map(|l| l.0.clone()).unwrap_or_default();
         let this = self.this.clone();
-        g.ask_text("Custom name", &old, move |g, answer| {
+        g.ask_text(&lang::tr_latin("Custom name"), &old, move |g, answer| {
             let (Some(text), Some(this)) = (answer, this.upgrade()) else { return Ok(()) };
             let mut w = this.borrow_mut();
             let name = clean_name(&text);
@@ -4437,96 +4505,75 @@ impl Wardrobe {
 
     // --- Custom models -----------------------------------------------------------------------
 
-    /// The folders and models in `path` (under the custom models' folder).
-    fn custom_page(&mut self, g: &Game<'_>, path: &str, level: usize) -> Page {
-        let full = if path.is_empty() { custom::ROOT.to_string() } else { format!("{}/{path}", custom::ROOT) };
-        let (folders, models) = custom::list(g, &full);
-        let (mut rows, mut to) = (Vec::new(), Vec::new());
-        if !models.is_empty() {
-            rows.push(Row::submenu("Models").detail(format!("{}", models.len())).description("Your models in this section, on the wardrobe screen."));
-            to.push(None);
+    /// The pieces that come from packs, called what their packs say.
+    fn name_custom(&mut self) {
+        self.custom = self.packs.items.iter().map(|i| i.hash).collect();
+        for p in self.pieces.iter_mut() {
+            if let Some(i) = self.packs.item(p.hash).filter(|i| i.label != p.label) {
+                p.label = i.label.clone();
+                p.haystack = format!("{} {}", i.label.to_lowercase(), p.haystack);
+            }
         }
-        for f in folders.into_iter().filter(|f| custom::filled(g, &format!("{full}/{f}"))) {
-            let next = if path.is_empty() { f.clone() } else { format!("{path}/{f}") };
-            let place = next.split_once('/').map_or(String::new(), |x| x.1.replace('/', SEP));
-            rows.push(Row::submenu(f).description(about::section(&place)));
-            to.push(Some(next));
-        }
-        if rows.is_empty() {
-            rows.push(Row::action("No models here").description(format!("Put yours in mods/viper_appearance_menu/{full}. The file _read_me.txt there says how.")));
-            to.clear();
-        }
-        self.custom.truncate(level);
-        self.custom.push((path.to_string(), to));
-        let name = path.rsplit('/').next().filter(|n| !n.is_empty()).unwrap_or("Custom models");
-        page(CUSTOM + level as u32, name, rows)
     }
 
-    fn custom_event(&mut self, g: &Game<'_>, menu: &mut Menu, level: usize, row: usize) -> Result<()> {
-        let Some((path, rows)) = self.custom.get(level) else { return Ok(()) };
-        let path = path.clone();
-        match rows.get(row).cloned() {
-            Some(Some(next)) => {
-                let p = self.custom_page(g, &next, level + 1);
-                menu.push(p);
-            }
-            Some(None) => {
-                let (_, models) = custom::list(g, &format!("{}/{path}", custom::ROOT));
-                let (mut list, mut names) = (Vec::new(), Vec::new());
-                let mut files = Vec::new();
-                for m in models {
-                    let base = if m.base != 0 { m.base } else { self.custom_base(g, &path, m.picture.is_some()).unwrap_or(0) };
-                    let Some(&i) = self.by_hash.get(&base) else {
-                        viper::log!("custom: {}: no piece {base:08X}", m.name);
-                        continue;
-                    };
-                    if m.base == 0 {
-                        // Written down, so that the player can choose another.
-                        let text = format!("name = {}\r\nbase = {base:08X}\r\n", m.name);
-                        let _ = g.write_mod_file(&format!("{}/{path}/{}/{}", custom::ROOT, m.folder, custom::MODEL), text.as_bytes());
-                    }
-                    files.push(m.changes().then(|| m.clone()));
-                    let v = m.style.and_then(|s| self.pieces[i].variants.iter().position(|x| *x == s)).unwrap_or(0);
-                    list.push(Choice::Piece(i, v));
-                    names.push(m.name);
-                }
-                if list.is_empty() {
-                    say(g, "No model here has a base the game knows");
-                    return Ok(());
-                }
-                let place = path.split_once('/').map_or(String::new(), |x| x.1.replace('/', SEP));
-                self.custom_files = files;
-                if self.use_shop_screen() {
-                    self.open_shop(g, menu, list, Some(0), &place, names)?;
-                } else {
-                    self.choose(g, menu, list, 0)?;
-                }
-            }
-            None => {}
+    /// The Custom models tab: the sections of the pieces that come from our packs, then the packs.
+    fn custom_page(&mut self, g: &Game<'_>) -> Page {
+        self.packs.ask(g);
+        // The loader didn't answer when the list of pieces was made.
+        if self.packs.items.len() != self.custom.len() {
+            self.name_custom();
         }
-        Ok(())
-    }
-
-    /// A piece of the section to stand a model on: one made for this body.
-    fn custom_base(&self, g: &Game<'_>, path: &str, picture: bool) -> Option<u32> {
-        let female = self.subject(g).ok().and_then(|p| p.model().ok()).and_then(|m| catalog::is_female(sets::archetype_of(m)));
-        let mark = if female == Some(true) { "_FR1_" } else { "_MR1_" };
-        let place = path.split_once('/').map_or("", |x| x.1);
-        let here = |p: &&Piece| {
-            let steps: Vec<String> = p.kind.split(SEP).map(custom::folder_name).collect();
-            let at = steps.join("/");
-            at == place || at.strip_prefix(place).is_some_and(|r| r.starts_with('/'))
+        self.custom_ready = self.packs.items.iter().filter(|i| i.ready).map(|i| i.hash).collect();
+        if !self.packs.there {
+            let row = Row::action("Needs Custom packs loader").description("Your own models work only with the mod Custom packs loader, which isn't running. Install it too and start the game again.");
+            return page(CUSTOM, "Custom models", alloc::vec![row]);
+        }
+        let me = self.me(g);
+        let mut count = |group: Group| {
+            self.group = group;
+            self.pieces.iter().filter(|p| self.fits(p, me)).count()
         };
-        let mut all = self.pieces.iter().filter(here);
-        let first = all.clone().next()?.hash;
-        if picture {
-            // One that shows it, if there is one.
-            let shows = |p: &&Piece| catalog::model_of(p.hash, p.variants[0]).is_some_and(mesh::has_picture);
-            if let Some(p) = all.clone().take(400).find(shows) {
-                return Some(p.hash);
-            }
+        let (clothes, body) = (count(Group::CustomClothes), count(Group::CustomBody));
+        let mut rows = alloc::vec![
+            Row::submenu("Clothes").detail(format!("{clothes}")).description("Clothes and accessories from your packs, in the same sections as the game's own."),
+            Row::submenu("Body").detail(format!("{body}")).description("Hair, skin and other body parts from your packs."),
+        ];
+        if self.packs.packs.is_empty() {
+            rows.push(Row::action("No packs").description("Put a pack (its .rpf and .ttpf) in mods/viper_custom_packs_loader/packs and start the game again."));
         }
-        Some(all.find(|p| p.raw.contains(mark)).map_or(first, |p| p.hash))
+        rows.push(Row::action("Room for packs").detail(self.packs.room.map_or(String::new(), |r| format!("{r}"))).description(
+            "How many packs with cloth or fur fit into the game: more room, and merging packs into one.",
+        ));
+        for p in &self.packs.packs {
+            let about: Vec<String> = self
+                .packs
+                .items
+                .iter()
+                .filter(|i| i.pack == p.name)
+                .map(|i| if i.credit.is_empty() { i.label.clone() } else { format!("{} ({})", i.label, i.credit) })
+                .collect();
+            rows.push(Row::action(format!("Pack: {}", p.name)).detail(format!("{}, {}", p.items, p.state)).description(about.join("; ")));
+        }
+        page(CUSTOM, "Custom models", rows)
+    }
+
+    fn custom_event(&mut self, g: &Game<'_>, menu: &mut Menu, row: usize) {
+        if !self.packs.there {
+            return;
+        }
+        let (group, name) = match row {
+            0 => (Group::CustomClothes, "Clothes"),
+            1 => (Group::CustomBody, "Body"),
+            _ => {
+                if menu.page().and_then(|p| p.rows.get(row)).is_some_and(|r| r.label == "Room for packs") {
+                    menu.close();
+                    pack_loader::open_window(g);
+                }
+                return;
+            }
+        };
+        let p = self.tree_page(g, group, "", 0, name);
+        menu.push(p);
     }
 
     /// Puts the shape of the chosen custom model on its piece, or takes an earlier one off.
@@ -4550,259 +4597,12 @@ impl Wardrobe {
                     copy: None,
                 };
                 if let Err(e) = mesh::wear(g, &self.mesh, &model, hash, variant, who) {
-                    let _ = g.notify(&mesh::why(&m.name, e));
+                    let _ = g.notify(&lang::tr(&mesh::why(&m.name, e)));
                     viper::log!("custom: {}: {e}", m.name);
                 }
             }
             _ => mesh::take_off(&self.mesh, hash),
         }
-    }
-
-    /// Takes off all clothes and puts on the custom models marked for tests, each on a copy of its
-    /// base's model; a new character next to the player wears the bases themselves.
-    fn test_pieces(&mut self, g: &Game<'_>) -> Result<()> {
-        let mut found = Vec::new();
-        custom::tests(g, custom::ROOT, &mut found);
-        if found.is_empty() {
-            say(g, "No custom model has test = yes in its model.txt");
-            return Ok(());
-        }
-        self.leave_previews(g);
-        self.test_trace(g);
-        // Test: an own texture pool (a copy of a small game pool for now).
-        pools::add("platform:/ttdb/custom/mine");
-        // Test: while the copies load, the mask's main texture is looked up in our pool.
-        if remap::start() {
-            remap::set(0x6899_A822_8D14_F535, 0x0C0F_FEE0_C0FF_EE01);
-            remap::on(true);
-        }
-        let (who, base) = self.current(g)?;
-        // The body stays; pieces the lists don't know stay too.
-        let mut items: Vec<Item> =
-            base.iter().copied().filter(|it| self.by_hash.get(&it.hash).map_or(true, |&k| self.pieces[k].body)).collect();
-        let mut wear = Vec::new();
-        // The player wears pieces of their own (copies of the bases' models); others the bases.
-        let mut others = items.clone();
-        for m in found {
-            let Some(&i) = self.by_hash.get(&m.base) else {
-                viper::log!("custom: {}: no piece {:08X}", m.name, m.base);
-                continue;
-            };
-            let p = &self.pieces[i];
-            let Some(&first) = p.variants.first() else { continue };
-            let variant = m.style.filter(|s| p.variants.contains(s)).unwrap_or(first);
-            items.retain(|it| it.hash != p.hash);
-            others.retain(|it| it.hash != p.hash);
-            others.push(Item { hash: p.hash, variant });
-            let (mut hash, label) = (p.hash, p.label.clone());
-            let mut made = None;
-            if let Some(id) = catalog::model_of(hash, variant) {
-                let have = self.copies.iter().find(|c| c.original == id).copied();
-                match have.map_or_else(|| copy::make(id), Ok) {
-                    Ok(c) => {
-                        if have.is_none() {
-                            self.copies.push(c);
-                            // Test: the first copy's file is read through a spy device.
-                            if SPY_TEST && self.copies.len() == 1 {
-                                // SAFETY: the copy's own place in the object -> file table.
-                                let h = unsafe { (c.file_at as *const u32).read_unaligned() };
-                                if let Some(n) = spy::make(h) {
-                                    unsafe { (c.file_at as *mut u32).write_unaligned(n) };
-                                    viper::log!("spy: copy file {h:08X} -> {n:08X}");
-                                }
-                            }
-                            // Phase 3: stream one known test model from test_src.rpf (a byte-copy of
-                            // its source pack, so the entry index matches) mounted through a real
-                            // disk-backed engine device (trigger `disk.on`). The content dispatcher was
-                            // ruled out: it only registers/queries pack metadata, it never mounts the
-                            // archive's files. The disk device, unlike the in-memory mount, parses the
-                            // RPF TOC and builds the resource block table; since the copy is a byte-copy
-                            // of a signed pack its page map is valid, so the stream should not crash.
-                            if c.original == 0x7E77_F1F1_5277_9F09 {
-                                watcher::set_copy_slots(&c.parts);
-                                // Is the original already resident (built) at repoint time? If so,
-                                // the "copy" may reuse its already-relocated object instead of a
-                                // fresh stream -- the suspected cause of the relocation crash.
-                                viper::log!("phase2: at repoint original_object={:X} copy_object={:X}", c.original_object(), c.object());
-                                if let Some(d) = memtest::register_custom_rpf() {
-                                    // SAFETY: the copy's own place in the object -> file table.
-                                    let old = unsafe { (c.file_at as *const u32).read_unaligned() };
-                                    if memtest::devswap_on() {
-                                        // Whole-device test: redirect the entire source pack at our
-                                        // byte-copy, so the model AND every same-pack dependency stream
-                                        // from our archive (no mix). No per-handle repoint needed -- the
-                                        // copy's F07 handle now resolves to our device through the swap.
-                                        let src = old >> 16;
-                                        let ok = memtest::swap_source_device(src);
-                                        viper::log!("phase2: devswap source dev {src:X} -> our dev {d:X}: {ok}");
-                                    } else if memtest::repoint_on() {
-                                        // Single-handle repoint, so only this model streams from our pack.
-                                        // Our minimal mask_only.rpf holds the mask at row 0; the full
-                                        // source pack holds it at old&0xFFFF. entry.idx overrides it.
-                                        let ent = memtest::custom_entry_index().unwrap_or(old & 0xFFFF);
-                                        let new = (d << 16) | ent;
-                                        unsafe { (c.file_at as *mut u32).write_unaligned(new) };
-                                        viper::log!("phase2: copy of {:016X}: file {old:08X} -> {new:08X} (our archive dev {d:X}, entry {ent:#X})", c.original);
-                                    } else {
-                                        viper::log!("phase2: mounted our pack (dev {d:X}); repoint OFF (inspect only)");
-                                    }
-                                }
-                            }
-                        }
-                        let own = copy::piece_hash(&m.name);
-                        match copy::add_piece(hash, variant, own, c.id) {
-                            Ok(()) => {
-                                guard::know(own, hash);
-                                guard::made(own);
-                                let _ = g.write_mod_file(guard::FILE, guard::text().as_bytes());
-                                hash = own;
-                                made = Some(c);
-                            }
-                            Err(e) => viper::log!("copy: {label}: {e}"),
-                        }
-                    }
-                    Err(e) => viper::log!("copy: {label}: {e}"),
-                }
-            }
-            items.push(Item { hash, variant });
-            wear.push((hash, variant, m, made));
-        }
-        let names: Vec<&str> = wear.iter().map(|w| w.2.name.as_str()).collect();
-        let what = format!("Test pieces: {}", names.join(", "));
-        for (hash, variant, m, made) in &wear {
-            let model = mesh::Model {
-                label: &m.name,
-                file: m.file.as_deref(),
-                picture: m.picture.as_deref(),
-                normal: m.normal.as_deref(),
-                shine: m.shine.as_deref(),
-                palette: m.palette.as_deref(),
-                hide: &m.hide,
-                numbers: &m.numbers,
-                keep_maps: m.keep_maps,
-                copy: *made,
-            };
-            if let Err(e) = mesh::wear(g, &self.mesh, &model, *hash, *variant, who) {
-                let _ = g.notify(&mesh::why(&m.name, e));
-                viper::log!("custom: {}: {e}", m.name);
-            }
-        }
-        // The copies are loaded first and changed before anyone wears them (the graphics card keeps
-        // what it saw first); then the player is dressed, and a new character in the bases stands
-        // next to them.
-        let copies: Vec<copy::Copy> = wear.iter().filter_map(|w| w.3).collect();
-        let pieces: Vec<u32> = wear.iter().filter(|w| w.3.is_some()).map(|w| w.0).collect();
-        let early = fast::prepare(g, &items).ok().map(|r| r.outfit);
-        let started = g.now_ms();
-        let this = self.this.clone();
-        let shapes = self.mesh.clone();
-        g.every(1, move |g| {
-            let ready = copies.iter().all(|c| c.object() != 0) && mesh::shaped(&shapes, &pieces);
-            if !ready && g.now_ms() < started + TEST_COPY_MS {
-                return Ok(Flow::Continue);
-            }
-            remap::on(false);
-            spy::report();
-            for c in &copies {
-                viper::log!("copy: {:016X} {}", c.id, if c.object() != 0 { "loaded" } else { "not loaded" });
-            }
-            if let Some(this) = this.upgrade() {
-                if let Ok(mut w) = this.try_borrow_mut() {
-                    w.change(g, who, &base, items.clone(), what.clone());
-                    w.test_twin(g, others.clone());
-                }
-            }
-            if let Some(o) = early {
-                g.after(TEST_COPY_MS, move |g| {
-                    o.release(g);
-                    Ok(())
-                });
-            }
-            Ok(Flow::Stop)
-        });
-        Ok(())
-    }
-
-    /// Test: watch the ranges in trace.txt ("address length" in hex; "- rva" leaves an instruction
-    /// out) for 20 seconds and log who reads them.
-    fn test_trace(&self, g: &Game<'_>) {
-        let text = g.read_mod_text("trace.txt").unwrap_or_default();
-        let ranges: Vec<(usize, usize)> = text
-            .lines()
-            .filter_map(|l| {
-                let mut w = l.split_whitespace().map(|x| usize::from_str_radix(x.trim_start_matches("0x"), 16).ok());
-                Some((w.next()??, w.next()??))
-            })
-            .collect();
-        if ranges.is_empty() {
-            return;
-        }
-        let skip: Vec<usize> = text
-            .lines()
-            .filter_map(|l| l.trim().strip_prefix('-').and_then(|x| usize::from_str_radix(x.trim().trim_start_matches("0x"), 16).ok()))
-            .collect();
-        trace::ignore(&skip);
-        viper::log!("trace: {}", trace::watch(&ranges));
-        let until = g.now_ms() + 20_000;
-        let mut from = trace::drain(usize::MAX).1;
-        let mut said = alloc::collections::BTreeSet::new();
-        g.every(1, move |g| {
-            let (seen, next, calls) = trace::drain(from);
-            from = next;
-            for (rip, offset) in seen {
-                if said.insert((rip, offset & 0xFFFF_FFFF)) {
-                    let st = trace::stack((offset >> 32) as usize);
-                    viper::log!("trace: range {} +{:X} at {rip:X} ({calls}) from {:X?}", (offset >> 12) & 0xF, offset & 0xFFF, st);
-                    viper::log!("trace:   rbx rsi rdi r12 r13 r14 r15 rcx {:X?}", trace::regs((offset >> 32) as usize));
-                }
-            }
-            if g.now_ms() > until {
-                trace::stop();
-                viper::log!("trace: stopped");
-                return Ok(Flow::Stop);
-            }
-            Ok(Flow::Continue)
-        });
-    }
-
-    /// A character of the player's model next to the player, in `items`.
-    fn test_twin(&mut self, g: &Game<'_>, items: Vec<Item>) {
-        if let Some(old) = self.test_clone.take().and_then(|h| g.ped_from_handle(h)) {
-            let _ = old.entity().delete();
-        }
-        let Ok(me) = g.player() else { return };
-        let (Ok(model), Ok(at), Ok(heading), Ok(basis)) = (me.model(), me.position(), me.heading(), me.basis()) else { return };
-        let twin = match g.spawn_ped(model, at + basis[0] * 1.2, heading) {
-            Ok(p) => p,
-            Err(e) => {
-                say(g, &format!("Can't make the second character: {e}"));
-                return;
-            }
-        };
-        let _ = twin.stand_still(None);
-        let Ok(who) = twin.entity().handle() else { return };
-        self.test_clone = Some(who);
-        let ready = match fast::prepare(g, &items) {
-            Ok(r) => r,
-            Err(e) => {
-                say(g, &format!("Can't dress the second character: {e}"));
-                return;
-            }
-        };
-        let o = ready.outfit;
-        g.when(TEST_COPY_MS, move |_| fast::is_loaded(o), move |g, loaded| {
-            if loaded && g.ped_from_handle(who).is_some() {
-                let ok = fast::apply(o, who);
-                viper::log!("copy: the second character wears the bases: {ok}");
-            } else {
-                say(g, "The second character's clothes didn't load in time");
-            }
-            g.after(3_000, move |g| {
-                o.release(g);
-                Ok(())
-            });
-            Ok(())
-        });
     }
 
     /// Makes the folders for custom models, with the sections of the lists.
@@ -4874,7 +4674,7 @@ impl Wardrobe {
         let shown: Vec<usize> = (0..list.len()).collect();
         let rows = shown.iter().map(|_| Row::action("")).collect();
         self.preview = Some(Preview { who, base, list, pos, id: 0 });
-        self.shop = Some(Shop { title: title.to_uppercase(), sub, shown, at: pos, search: String::new(), place, names });
+        self.shop = Some(Shop { title, sub, shown, at: pos, search: String::new(), place, names });
         if !self.show_preview(g) {
             self.shop = None;
             return Ok(());
@@ -4926,7 +4726,7 @@ impl Wardrobe {
             };
             let base_name = shop.names.get(i).map_or(self.label(c), |n| n.as_str());
             let name = if fav { format!("* {}", clean(base_name)) } else { clean(base_name) };
-            rows.push(format!("{name}\t{detail}\t{}", u8::from(worn)));
+            rows.push(format!("{name}\t{}\t{}", lang::tr(&detail), u8::from(worn)));
         }
         let (mut style, mut about) = (String::new(), String::new());
         let mut place = shop.place.clone();
@@ -4935,7 +4735,7 @@ impl Wardrobe {
                 Choice::Piece(k, v) => {
                     let piece = &self.pieces[k];
                     if piece.variants.len() > 1 {
-                        style = format!("{}\t{}/{}", clean(&self.style_name(g, piece, v)), v + 1, piece.variants.len());
+                        style = format!("{}\t{}/{}", lang::tr(&clean(&self.style_name(g, piece, v))), v + 1, piece.variants.len());
                     }
                     place = piece.kind.to_string();
                     let fav_tag = if shop.names.is_empty() && self.favorites.is_favorite(self.fav_model, piece.hash) {
@@ -4950,15 +4750,15 @@ impl Wardrobe {
             }
         }
         let view = screen::View {
-            title: shop.title.clone(),
-            sub: shop.sub.clone(),
+            title: lang::tr(&shop.title).to_uppercase(),
+            sub: lang::tr(&shop.sub),
             search: shop.search.clone(),
             counter: format!("{}/{n}", if n == 0 { 0 } else { at + 1 }),
             rows: rows.join("\n"),
             highlighted: if n == 0 { -1 } else { (at - top) as i32 },
             style,
-            about,
-            hints: "Enter/A wear  B back  Tab/Y fav  RS turn+height  LT-RT zoom".into(),
+            about: lang::tr(&about),
+            hints: lang::tr("Enter/A wear  B back  Tab/Y fav  RS turn+height  LT-RT zoom"),
         };
         self.screen.show(g, view);
         if !self.on_cellphone() {
@@ -6517,7 +6317,7 @@ impl Wardrobe {
         let this = self.this.clone();
         let other = self.other;
         let offline = self.offline_slot;
-        g.ask_text("Type an ID", "", move |g, answer| {
+        g.ask_text(&lang::tr_latin("Type an ID"), "", move |g, answer| {
             let (Some(text), Some(this)) = (answer, this.upgrade()) else { return Ok(()) };
             let mut w = this.borrow_mut();
             let Some(c) = w.find_id(&text) else {
@@ -7772,7 +7572,7 @@ impl Wardrobe {
                         height::AUTO_ALIGN_MAX_MM,
                         height::format_align_cm(man),
                     );
-                    let _ = g.help_text(&hud, 400);
+                    let _ = g.help_text(&lang::tr(&hud), 400);
                 }
 
                 // Auto-reset manual Scene/Intimacy alignment once the scene ends (entering a
@@ -9238,7 +9038,7 @@ impl Wardrobe {
         let mut shared: Vec<usize> = Vec::new();
         for (idx, p) in self.pieces.iter().enumerate() {
             let compatible = me_who == Who::Anyone || p.who == Who::Anyone || p.who == me_who;
-            if p.variants.is_empty() || !compatible {
+            if p.variants.is_empty() || !compatible || self.custom.contains(&p.hash) {
                 continue;
             }
             if cbbe_yielding && sliders::is_cbbe_protected_kind(p.kind_hash, is_body_shape_kind(p.kind_hash)) {
@@ -10546,9 +10346,7 @@ impl MenuHandler for Wardrobe {
                 let sel = menu.page().map_or(0, |p| p.selected());
                 let _ = self.step_studio_slider(g, menu, page, sel, step_mult, true);
             }
-            Event::Selected { page: at, row } if (CUSTOM..CUSTOM_END).contains(&at) => {
-                self.custom_event(g, menu, (at - CUSTOM) as usize, row)?;
-            }
+            Event::Selected { page: CUSTOM, row } => self.custom_event(g, menu, row),
             Event::Selected { page: at, row } if (TREE..TREE_END).contains(&at) => {
                 self.tree_event(g, menu, (at - TREE) as usize, row);
             }
@@ -10692,6 +10490,13 @@ impl MenuHandler for Wardrobe {
                 if row < self.sets_shown.len() {
                     let list = self.sets_shown.iter().map(|&i| Choice::Set(i)).collect();
                     self.choose(g, menu, list, row)?;
+                }
+            }
+            Event::Selected { page: KEEP, row } => {
+                self.keep_chosen(g, row)?;
+                let rows = self.keep_page_rows(g)?;
+                if let Some(p) = menu.page_mut() {
+                    p.set_rows(rows);
                 }
             }
             Event::Selected { page: WORN, row } if row == self.worn.len() => {
@@ -11065,9 +10870,9 @@ mod tests {
         let all = [
             MAIN, LIST, STYLES, SETS, WORN, PREVIEW, IDS, PRESET_MOVE, PRESET, BODY_EDITOR,
             BODY_PIECE, CLOTHES, BODY_MENU, NPC, SETTINGS, NPC_SECTIONS, NPC_LIST, TREE, TREE + 3,
-            CUSTOM, CUSTOM + 2, FAVORITES, FAV_WORN, FAV_REMOVE, BODY_SLIDERS, SLIDER_PRESETS,
+            CUSTOM, FAVORITES, FAV_WORN, FAV_REMOVE, BODY_SLIDERS, SLIDER_PRESETS,
             SLIDER_CAT, MOVED_FROM_BODY, HEIGHT_EDIT, HEAD_SCALE_EDIT, JIGGLE_EDIT, ALIGN_EDIT,
-            FACE_SCULPT, FACE_SCULPT_CAT,
+            FACE_SCULPT, FACE_SCULPT_CAT, KEEP,
         ];
         for id in all {
             assert!(screen_page(id, Group::All, false), "page {id} must use the screen on the desktop");
@@ -11111,13 +10916,13 @@ mod tests {
         assert!(clothes_page(CLOTHES, Group::All));
         claim_clothes_page(menu.page_mut().unwrap());
         assert!(menu.view().is_none());
-        for row in 1..=3 {
+        for row in 1..=4 {
             assert_eq!(menu.input(Input::Down), Some(Event::Moved { page: CLOTHES, row }));
         }
         let p = menu.page_mut().unwrap();
-        assert!(clothes_view(p).rows.lines().nth(3).unwrap().starts_with("All clothing\t"));
+        assert!(clothes_view(p).rows.lines().nth(4).unwrap().starts_with("All clothing\t"));
         restore_phone_page(p);
-        assert_eq!(menu.view().unwrap().position, 4);
+        assert_eq!(menu.view().unwrap().position, 5);
         assert!(clothes_page(TREE, Group::Components));
         let mut tree = page(TREE, "Clothing", (0..20).map(|i| Row::submenu(format!("Item {i}"))).collect());
         tree.select(19);
@@ -11126,7 +10931,7 @@ mod tests {
         assert_eq!(view.rows.lines().count(), screen::ROWS);
         menu.push(tree.drawn_by_mod());
         assert_eq!(menu.input(Input::Back), Some(Event::Left { page: TREE }));
-        assert_eq!(menu.page().unwrap().selected(), 3);
+        assert_eq!(menu.page().unwrap().selected(), 4);
         claim_clothes_page(menu.page_mut().unwrap());
         assert_eq!(menu.input(Input::Back), Some(Event::Left { page: CLOTHES }));
         assert!(menu.view().is_some());
@@ -11671,6 +11476,45 @@ FC5DB08D||clothes
         assert_eq!(head_page.rows.len(), 7);
         assert!(head_page.rows.iter().any(|r| r.label == "Add to Favorites"));
         assert!(head_page.rows.iter().any(|r| r.label == "This is clothes"));
+    }
+
+    #[test]
+    fn pieces_of_packs_are_listed_in_the_custom_tab_only() {
+        let piece = |hash: u32, body: bool| Piece {
+            hash,
+            label: format!("P{hash:X}"),
+            raw: String::new(),
+            haystack: String::new(),
+            kind: if body { "Hair" } else { "Accessories" },
+            kind_hash: 7,
+            slot: Slot::Other,
+            ty: String::new(),
+            who: Who::Anyone,
+            variants: alloc::vec![1],
+            look: Vec::new(),
+            body,
+            source: None,
+        };
+        let mut w = Wardrobe { show_unsorted: true, ..Default::default() };
+        w.pieces = alloc::vec![piece(1, false), piece(2, true), piece(3, false), piece(4, true), piece(5, false)];
+        w.by_hash = w.pieces.iter().enumerate().map(|(i, p)| (p.hash, i)).collect();
+        w.custom = [3, 4, 5].into();
+        w.custom_ready = [3, 4].into(); // 5: the game doesn't have all of it
+        w.own = [7].into();
+        let mut shown = |group: Group| {
+            w.group = group;
+            w.pieces.iter().filter(|p| w.fits(p, Who::Anyone)).map(|p| p.hash).collect::<Vec<u32>>()
+        };
+        for group in [Group::All, Group::Components, Group::Props, Group::OwnClothes, Group::Body, Group::BodyShape, Group::OwnBody, Group::Ids] {
+            assert!(shown(group).iter().all(|&h| h < 3), "{group:?}");
+        }
+        assert_eq!(shown(Group::Ids), [1, 2]);
+        assert_eq!((shown(Group::All), shown(Group::Body)), (alloc::vec![1], alloc::vec![2]));
+        assert_eq!((shown(Group::CustomClothes), shown(Group::CustomBody)), (alloc::vec![3], alloc::vec![4]));
+        // Swapping a piece offers the game's pieces for one of the game's, ours for ours.
+        let swaps = |h: u32| w.same_kind(&Item { hash: h, variant: 1 }).0.len();
+        assert_eq!((swaps(1), swaps(3)), (2, 3));
+        assert_eq!(w.collect_native_pieces(Who::Anyone, false, &BTreeSet::new(), 9, |_| true).len(), 2);
     }
 
     #[test]

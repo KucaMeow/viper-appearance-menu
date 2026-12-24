@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **New: Clothes > Save to the wardrobe.** Clothes put on with the menu, pieces from packs too, can be saved to the character: they then hang in the game's own wardrobe at home. When the menu closes, it says how many new clothes aren't saved. A piece whose pack is removed disappears from the wardrobe and comes back with the pack; packs can be merged without losing anything. What is saved is noted in `wardrobe.txt`. How the game's item lists work was learned from VISE (MIT, `licenses/VISE-LICENSE`).
+
 ## v0.1.22
 
 Stable release of the 0.1.22 betas (beta.1 to beta.92; the code is beta.92's). Thanks to bobinson and everyone who tested the betas.

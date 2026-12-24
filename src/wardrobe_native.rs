@@ -40,7 +40,8 @@ pub const TXT_LEAF_BASE: u32 = 0xA99E_3100;
 pub const MAX_CATS: usize = 16;
 pub const MAX_LEAVES_PER_CAT: usize = 96;
 const LABEL_SLOTS: usize = 0x700; // covers 0x000..=0x6FF (1 tab + 16 cats + 16*96=1536 leaves <= 0x800)
-const LABEL_CAP: usize = 64;
+/// Bytes; a letter outside Latin takes two or three.
+const LABEL_CAP: usize = 128;
 
 /// Native `CatalogNode` (`0x38` bytes), verified against GTA VI 1.0.2.1 `0x143e9b500`.
 #[repr(C)]
@@ -506,6 +507,7 @@ pub fn set_label(hash: u32, text: &str) {
     if slot >= LABEL_SLOTS {
         return;
     }
+    let text = crate::lang::tr(text);
     let mut end = text.len().min(LABEL_CAP - 1);
     while end > 0 && !text.is_char_boundary(end) {
         end -= 1;

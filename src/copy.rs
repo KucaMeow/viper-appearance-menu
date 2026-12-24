@@ -7,7 +7,6 @@
 
 use alloc::vec::Vec;
 
-use viper_rt::engine::rd;
 use viper_rt::link::game_addr;
 use viper_rt::sys;
 
@@ -94,8 +93,8 @@ fn readable(at: usize, len: usize) -> bool {
 }
 
 fn get<T: core::marker::Copy>(at: usize) -> Option<T> {
-    // SAFETY: checked right before.
-    readable(at, core::mem::size_of::<T>()).then(|| unsafe { rd(at) })
+    // Asking the system about an address takes up to milliseconds in a large heap; this doesn't ask.
+    crate::safe_mem::try_read(at)
 }
 
 /// The device lists, to name the archive a file handle `(device << 16) | entry` streams from.
@@ -295,59 +294,50 @@ fn copy_one(store: &Store, reg: &Registry, original: u64) -> Result<(u64, usize,
     Ok((id, store.objects + s * 8, store.objects + theirs * 8, files + g * 4))
 }
 
-/// (A) Registers a BRAND-NEW model id `name64` into the clothing store + registry, pointing it at OUR
-/// own archive (`file handle = (dev<<16)|ent`), object unloaded (null) so the engine streams it on
-/// demand through that device's packfile (device+0x58). `template` is an existing registered model id
-/// (e.g. the base mask) whose registry metadata we clone as the field schema. Unlike [`copy_one`] this
-/// does NOT clone a loaded object and does NOT touch the template's store slot - it creates OUR id's
-/// own slot -> OUR archive. Idempotent: returns the existing slot if `name64` is already registered.
-pub fn register_at_device(name64: u64, template: u64, dev: u32, ent: u32) -> Result<u32, &'static str> {
-    let store = Store::new().ok_or("the clothing store isn't where it was")?;
-    let reg = Registry::new().ok_or("the model registry isn't where it was")?;
-    if let Some(s) = store.slot_of(name64) {
-        return Ok(s);
+/// The game's "read the registry files that wait": it runs only in the game's loading phases, so
+/// files of a pack loaded later stay in the queue. Does nothing when none wait.
+const READ_WAITING: u32 = 0x058E_E0C0;
+const FILES_WAIT: u32 = 0x0875_B588;
+/// "Finish the files in the queue" and the list that keeps the memory of the finished ones: the pair
+/// the game's own loading phase uses. A registry file is used where it was read, so with no list to
+/// keep it the game stops on its own check (seen 2026-12-23 when only `READ_WAITING` was called).
+const FINISH_QUEUE: u32 = 0x01D7_26D0;
+const KEEPERS: u32 = 0x078A_9780;
+
+/// Has the game read the registry files our pack put in its queue. On the game's thread only.
+pub fn read_waiting() {
+    if get::<u8>(game_addr(FILES_WAIT)) != Some(1) || get::<[u8; 2]>(game_addr(READ_WAITING)) != Some([0x80, 0x3D]) {
+        return;
     }
-    // Clone the template's registry metadata as our field schema (needs the template in the registry).
-    let (_, tval) = reg.place(template, false).ok_or("template not in the registry")?;
-    let tv: [u8; SLOT] = get(tval).ok_or("the registry moved")?;
-    let files: usize = get(game_addr(FILES)).ok_or("no file table")?;
-    let file_bits: usize = get(game_addr(FILE_BITS)).ok_or("no file table")?;
-    let handle: u32 = (dev << 16) | (ent & 0xFFFF);
-    let free = store.free_slots(2);
-    let [(s, s_before), (a, a_before)] = free[..] else { return Err("no free slots") };
-    let gs = store.base as usize;
-    let g = gs + s;
-    if !readable(files + g * 4, 4) || !readable(file_bits + g / 32 * 4, 4) {
-        return Err("no file table");
+    if get::<[u8; 4]>(game_addr(FINISH_QUEUE)) != Some([0x41, 0x57, 0x41, 0x56]) {
+        return;
     }
-    store.unlink(s, s_before);
-    store.unlink(a, if a_before == s { s_before } else { a_before });
-    // Slot s: used, object unloaded (null), file = OUR archive handle.
-    put(store.pool + s * ENTRY, name64);
-    put(store.pool + s * ENTRY + 8, s as u32);
-    put(store.pool + s * ENTRY + 12, END);
-    put(store.objects + s * 8, 0u64);
-    let bit = store.in_use + s / 8;
-    put(bit, get::<u8>(bit).unwrap_or(0) | 1 << (s % 8));
-    put(files + g * 4, handle);
-    let fb = file_bits + g / 32 * 4;
-    put(fb, get::<u32>(fb).unwrap_or(0) | 1 << (g % 32));
-    // Bucket-findable entry: name64 -> slot s.
-    let b = store.buckets + (name64 % store.count as u64) as usize * 4;
-    put(store.pool + a * ENTRY, name64);
-    put(store.pool + a * ENTRY + 8, s as u32);
-    put(store.pool + a * ENTRY + 12, get::<u32>(b).unwrap_or(END));
-    put(b, a as u32);
-    // Registry: our id with the template's metadata, re-keyed to our id.
-    let (ctrl, place) = reg.place(name64, true).ok_or("the registry is full")?;
-    let mut v = tv;
-    v[..8].copy_from_slice(&name64.to_le_bytes());
-    v[8..16].copy_from_slice(&name64.to_le_bytes());
-    put(place, v);
-    put(ctrl, (name64 & 0x7F) as u8);
-    put(reg.head + 4, get::<u32>(reg.head + 4).unwrap_or(0) + 1);
-    viper::log!("register_at_device: id {name64:016X} slot {s:X} (file {handle:08X}, dev {dev:X} ent {ent}, archive {})", archive_name(dev));
-    Ok(s as u32)
+    // Rows in the registry's five tables.
+    let rows = || {
+        let head: usize = get(game_addr(REGISTRY)).unwrap_or(0);
+        [0usize, 1, 2, 3, 4].map(|i| get::<u32>(head + i * 16 + 4).unwrap_or(0))
+    };
+    let before = rows();
+    // SAFETY: the game's own functions, in the order its loading phase runs them; the list is the
+    // game's. A file it can't read is dropped. The second finds an empty queue and clears the flag.
+    unsafe {
+        let finish: extern "system" fn(usize) = core::mem::transmute(game_addr(FINISH_QUEUE));
+        finish(game_addr(KEEPERS));
+        let f: extern "system" fn() = core::mem::transmute(game_addr(READ_WAITING));
+        f();
+    }
+    viper::log!("registry: the game read the waiting files, rows {before:?} -> {:?}", rows());
+}
+
+/// Whether the game's model registry has a row for `id`.
+pub fn in_registry(id: u64) -> bool {
+    Registry::new().is_some_and(|r| r.place(id, false).is_some())
+}
+
+/// The loaded object of model `id`: `None` if the clothing store doesn't know it, 0 if not loaded.
+pub fn object_of(id: u64) -> Option<usize> {
+    let store = Store::new()?;
+    get(store.objects + store.slot_of(id)? as usize * 8)
 }
 
 /// Makes a copy of the model `original`, and of its related models.
@@ -451,47 +441,6 @@ impl Catalog {
         }
         None
     }
-}
-
-/// Makes `hash` a piece of its own: the base's record with one variant, `variant`, whose model is
-/// `model`. Wearing it is like wearing any piece; the base stays as it was.
-pub fn add_piece(base: u32, variant: u32, hash: u32, model: u64) -> Result<(), &'static str> {
-    let cat = Catalog::new().ok_or("the catalogue isn't where it was")?;
-    let style = cat.style(base, variant).ok_or("the base has no model in this style")?;
-    let mut v: [u8; VARIANT] = get(style).ok_or("the base's style can't be read")?;
-    v[VARIANT_MODEL..VARIANT_MODEL + 8].copy_from_slice(&model.to_le_bytes());
-    if let Some((_, rec)) = cat.find(hash, false) {
-        // Made before: only the model may change.
-        let list: usize = get(rec + VARIANTS).ok_or("a broken piece")?;
-        put(list + VARIANT_MODEL, model);
-        return Ok(());
-    }
-    let (_, base_rec) = cat.find(base, false).ok_or("the base isn't in the catalogue")?;
-    let mut r: [u8; PIECE] = get(base_rec).ok_or("the base can't be read")?;
-    let count = get::<u32>(cat.at + COUNT).ok_or("no count")? as usize;
-    if count >= get::<u32>(cat.at + CAPACITY).ok_or("no capacity")? as usize {
-        return Err("the catalogue is full");
-    }
-    let (ctrl, key) = cat.find(hash, true).ok_or("the catalogue table is full")?;
-    // The variant lives as long as the game; the record points at it.
-    let list = alloc::boxed::Box::leak(alloc::boxed::Box::new(v)).as_ptr() as usize;
-    r[0..4].copy_from_slice(&hash.to_le_bytes());
-    if r[PARENT..PARENT + 4] == [0; 4] {
-        r[PARENT..PARENT + 4].copy_from_slice(&base.to_le_bytes());
-    }
-    r[VARIANT_CAP..VARIANT_CAP + 4].copy_from_slice(&1u32.to_le_bytes());
-    r[VARIANT_COUNT..VARIANT_COUNT + 4].copy_from_slice(&1u32.to_le_bytes());
-    r[VARIANTS..VARIANTS + 8].copy_from_slice(&list.to_le_bytes());
-    put(cat.records + count * PIECE, r);
-    put(cat.at + COUNT, count as u32 + 1);
-    put(key, hash);
-    put(key + 4, count as u32);
-    put(key + 8, 1u32);
-    let keys = cat.at + KEYS_COUNT;
-    put(keys, get::<u32>(keys).unwrap_or(0) + 1);
-    put(ctrl, (hash & 0x7F) as u8);
-    viper::log!("copy: piece {hash:08X} made from {base:08X} (record {count}), model {model:016X}");
-    Ok(())
 }
 
 /// A piece hash for a custom model, the same in every game, that no piece of the game has.

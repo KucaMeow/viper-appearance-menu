@@ -156,6 +156,8 @@ pub fn fit_label(s: &str, max_chars: usize) -> String {
 }
 
 /// Builds a `screen::View` for any Studio Slider / Wardrobe page, returning `(top, view)`.
+use crate::lang::tr;
+
 pub fn build_view(
     title: &str,
     sub: &str,
@@ -172,37 +174,38 @@ pub fn build_view(
     for (offset, r) in rows.iter().skip(top).take(screen::ROWS).enumerate() {
         let global = top + offset;
         if let Some(Some(spec)) = sliders.get(global) {
-            let lbl = fit_label(&spec.label, 28);
+            let lbl = fit_label(&tr(&spec.label), 28);
             encoded.push(screen::encode_slider_row(
                 &lbl,
-                &spec.value_text,
+                &tr(&spec.value_text),
                 spec.norm01(),
                 spec.zero_norm01(),
             ));
         } else if let RowKind::Toggle(on) = r.kind {
-            let lbl = fit_label(&r.label, 38);
+            let lbl = fit_label(&tr(&r.label), 38);
             encoded.push(screen::encode_toggle_row(&lbl, on));
         } else if r.detail == "ON" || r.detail == "OFF" {
-            let lbl = fit_label(&r.label, 38);
+            let lbl = fit_label(&tr(&r.label), 38);
             encoded.push(screen::encode_toggle_row(&lbl, r.detail == "ON"));
         } else {
-            let lbl = fit_label(&r.label, 38);
-            encoded.push(screen::encode_normal_row(&lbl, &r.detail, false));
+            let lbl = fit_label(&tr(&r.label), 38);
+            encoded.push(screen::encode_normal_row(&lbl, &tr(&r.detail), false));
         }
     }
     let about = rows
         .get(at)
-        .map_or_else(String::new, |r| r.description.clone());
+        .map_or_else(String::new, |r| tr(&r.description));
     let view = screen::View {
-        title: title.to_uppercase(),
-        sub: String::from(sub),
+        // The wide letters of other languages: what fits into the line.
+        title: Some(tr(title)).filter(|t| t != title).map_or_else(|| title.to_uppercase(), |t| fit_label(&t, 25).to_uppercase()),
+        sub: tr(sub),
         search: String::from(search),
         counter: format!("{}/{n}", if n == 0 { 0 } else { at + 1 }),
         rows: encoded.join("\n"),
         highlighted: if n == 0 { -1 } else { (at - top) as i32 },
         style: String::new(),
         about,
-        hints: String::from(hints),
+        hints: tr(hints),
     };
     (top, view)
 }

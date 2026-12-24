@@ -4,10 +4,10 @@
 bl_info = {
     "name": "Appearance Menu Tools",
     "author": "KucaMeow",
-    "version": (0, 2, 0),
+    "version": (0, 5, 0),
     "blender": (4, 1, 0),
     "location": "3D View > Sidebar > Appearance Menu",
-    "description": "Fits your own model to a base piece and exports it for Appearance Menu",
+    "description": "Makes own wardrobe items for Appearance Menu, worn on any character of the game",
     "category": "Import-Export",
 }
 
@@ -33,6 +33,8 @@ from bpy.props import (
 from bpy_extras.io_utils import ImportHelper
 from mathutils import Matrix, Vector
 
+# The add-on's name: this file is a module of it, or all of it.
+ADDON = __package__ or __name__
 BASE = "am_base"
 BODY = "am_body"
 REGION = "am_region"
@@ -158,25 +160,54 @@ pieces.cache = None
 
 
 def prefs(context):
-    addon = context.preferences.addons.get(__name__)
+    addon = context.preferences.addons.get(ADDON)
     return addon.preferences if addon else None
+
+
+def local_paths():
+    """{"sixng", "game"} of this computer, written by a build of the add-on made on it."""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "paths.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
 
 
 def run_sixng(context, args, seconds=180):
     """Runs SixNG and returns its JSON answer."""
-    p = prefs(context)
-    exe = bpy.path.abspath(p.sixng) if p else os.environ.get("AM_SIXNG", "")
+    p, here = prefs(context), local_paths()
+    exe = bpy.path.abspath(p.sixng) if p and p.sixng else os.environ.get("AM_SIXNG") or here.get("sixng", "")
     if not os.path.isfile(exe):
         raise RuntimeError("Set the path to sixng.exe in the add-on's preferences")
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    try:
-        r = subprocess.run([exe, *args, "--quiet"], cwd=os.path.dirname(exe), capture_output=True, timeout=seconds, creationflags=flags)
-    except subprocess.TimeoutExpired:
-        raise RuntimeError("SixNG took too long")
-    try:
-        return json.loads(r.stdout.decode("utf-8", "replace"))
-    except ValueError:
-        raise RuntimeError("SixNG: " + r.stderr.decode("utf-8", "replace").strip()[-200:])
+    env = dict(os.environ)
+    if p and p.game:
+        env["SIXNG_GAME"] = bpy.path.abspath(p.game).rstrip("\\/")
+    elif here.get("game"):
+        env.setdefault("SIXNG_GAME", here["game"])
+    env.setdefault("SIXNG_WORK", os.path.join(work_folder(context), "sixng"))
+
+    def run(words, limit):
+        try:
+            r = subprocess.run([exe, *words, "--quiet"], cwd=os.path.dirname(exe), capture_output=True, timeout=limit, creationflags=flags, env=env)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError("SixNG took too long")
+        try:
+            return json.loads(r.stdout.decode("utf-8", "replace"))
+        except ValueError:
+            raise RuntimeError("SixNG: " + r.stderr.decode("utf-8", "replace").strip()[-200:])
+
+    answer = run(args, seconds)
+    for _ in range(3):
+        missing = re.search(r"([a-z0-9_]+\.rpf) is not indexed", str(answer.get("error", "")))
+        if not missing:
+            break
+        # Once per copy of the game, about half a minute.
+        made = run(["index", missing[1]], 600)
+        if not made.get("ok"):
+            raise RuntimeError("SixNG can't read the game: " + str(made.get("error", ""))[:200])
+        answer = run(args, seconds)
+    return answer
 
 
 def work_folder(context):
@@ -243,7 +274,10 @@ def load_glb(path):
     obj.matrix_world = world
     for o in new:
         if o is not obj:
+            bones = o.data if o.type == "ARMATURE" else None
             bpy.data.objects.remove(o)
+            if bones and not bones.users:
+                bpy.data.armatures.remove(bones)
     return obj
 
 
@@ -461,13 +495,15 @@ class AM_Number(bpy.types.PropertyGroup):
 
 
 class AM_Preferences(bpy.types.AddonPreferences):
-    bl_idname = __name__
+    bl_idname = ADDON
 
     sixng: StringProperty(name="sixng.exe", subtype="FILE_PATH", description="SixNG gets the models out of your copy of the game")
+    game: StringProperty(name="Game folder", subtype="DIR_PATH", description="Where the game's .rpf files are. Empty: the folder SixNG remembers")
     work: StringProperty(name="Models folder", subtype="DIR_PATH", description="Where models from the game are put")
 
     def draw(self, _context):
         self.layout.prop(self, "sixng")
+        self.layout.prop(self, "game")
         self.layout.prop(self, "work")
 
 
@@ -684,6 +720,28 @@ class AM_OT_fix_uv(bpy.types.Operator):
         return count if count < len(mesh.polygons) else 0
 
 
+def load_bodies(context, fit):
+    """The bare body of a build (mr1, fb1 ...) with its parts numbered; all of it is shown."""
+    out = []
+    for name, entries in find_entries(context, f"^(hand|feet)_{fit}_000_nude_cull$").items():
+        path = os.path.join(extract(context, most_detailed(context, entries), textures=False), "model.glb")
+        regions = glb_regions(path)
+        obj = load_glb(path)
+        if len(regions) != len(obj.data.vertices):
+            raise RuntimeError("The body's parts can't be read")
+        a = obj.data.attributes.new(REGION, "INT", "POINT")
+        a.data.foreach_set("value", regions)
+        layer = "upper" if name.startswith("hand") else "lower"
+        obj[BODY] = True
+        obj[LAYER] = layer
+        obj[HIDDEN] = []
+        obj.name = f"Body {layer}"
+        out.append(obj)
+    if len(out) != 2:
+        raise RuntimeError("The game has no body of this build")
+    return out
+
+
 class AM_OT_body(bpy.types.Operator):
     """Loads the body, to see and choose what the piece hides"""
 
@@ -699,20 +757,8 @@ class AM_OT_body(bpy.types.Operator):
             bpy.data.objects.remove(o)
         known = pieces().get(tools.model, {}).get("hide", {})
         try:
-            found = find_entries(context, f"^(hand|feet)_{fit}_000_nude_cull$")
-            for name, entries in found.items():
-                path = os.path.join(extract(context, most_detailed(context, entries), textures=False), "model.glb")
-                regions = glb_regions(path)
-                obj = load_glb(path)
-                if len(regions) != len(obj.data.vertices):
-                    raise RuntimeError("The body's parts can't be read")
-                a = obj.data.attributes.new(REGION, "INT", "POINT")
-                a.data.foreach_set("value", regions)
-                layer = "upper" if name.startswith("hand") else "lower"
-                obj[BODY] = True
-                obj[LAYER] = layer
-                obj[HIDDEN] = mask_regions(known.get(layer, "0"))
-                obj.name = f"Body {layer}"
+            for obj in load_bodies(context, fit):
+                obj[HIDDEN] = mask_regions(known.get(obj[LAYER], "0"))
                 show_hidden(obj)
         except (RuntimeError, OSError) as e:
             self.report({"ERROR"}, str(e))
@@ -738,13 +784,26 @@ class AM_OT_cover(bpy.types.Operator):
 
     def execute(self, context):
         from mathutils.bvhtree import BVHTree
+        from mathutils.kdtree import KDTree
 
         obj = models(context)[0]
         bm = bmesh.new()
         bm.from_mesh(obj.data)
         bm.transform(obj.matrix_world)
         tree = BVHTree.FromBMesh(bm)
+        # The skin has to go on a little under the model's edges (collar, sleeves, hem).
+        bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
+        places = []
+        for e in bm.edges:
+            if e.is_boundary:
+                a, b = (v.co for v in e.verts)
+                steps = int((b - a).length / 0.005) + 1
+                places += [a.lerp(b, k / steps) for k in range(steps + 1)]
         bm.free()
+        border = KDTree(len(places))
+        for i, p in enumerate(places):
+            border.insert(p, i)
+        border.balance()
         reach = context.scene.am_tools.cover
         total = 0
         for body in bodies(context):
@@ -759,10 +818,10 @@ class AM_OT_cover(bpy.types.Operator):
                 at, way = world @ v.co, (turn @ v.normal).normalized()
                 hit = tree.ray_cast(at - way * 0.003, way, reach + 0.003)
                 n = seen.setdefault(r, [0, 0])
-                n[0] += hit[0] is not None
+                n[0] += hit[0] is not None and (not places or border.find(at)[2] > 0.02)
                 n[1] += 1
-            # A part goes only if nearly all of it is under the model.
-            hidden = [r for r, (a, b) in seen.items() if a >= b * 0.95]
+            # A part goes only if all of it is under the model: anything less is a hole in the body.
+            hidden = [r for r, (a, b) in seen.items() if a == b]
             body[HIDDEN] = hidden
             total += len(hidden)
             show_hidden(body)
@@ -1193,7 +1252,9 @@ class AM_OT_export(bpy.types.Operator):
 
 
 class AM_PT_panel(bpy.types.Panel):
-    bl_label = "Appearance Menu"
+    bl_label = "Change a piece of the game"
+    bl_options = {"DEFAULT_CLOSED"}
+    bl_order = 3
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "Appearance Menu"
