@@ -121,7 +121,6 @@ Jiggle physics (All 5 Zones)	Физика покачивания
 Tune live dynamic jiggle across ALL 5 body zones (Breasts, Butt/Glutes, Thighs, Belly/Stomach, Male Genitals — 23 verified GTA VI bones) from 0% (Frozen/Off) to 250% (Maximum), with 100% = Vanilla. Uses EMA rest-pose tracking + bounded spring-mass impulse so static CBBE/Wardrobe shapes NEVER stretch.	Покачивание 5 зон тела (грудь, ягодицы, бёдра, живот, мужские гениталии) от 0% (выключено) до 250% (максимум); 100% — как в игре. Форма тела при этом не растягивается.
 Scene	Сцена
 intimacy alignment	близость: выравнивание
-Auto-align scaled characters cleanly during bbc-mods intimacy (Pelvis / Oral / Hand contact detection) + manual X/Y/Z fine-tune (1 mm, 5 mm, 1 cm or 2 cm steps; ±100 cm, height ±150 cm; plus bindable align_* hotkeys).	Автоматически выравнивает персонажей разного роста в сценах bbc-mods и позволяет поправить положение вручную по осям X/Y/Z (шаг 1 мм, 5 мм, 1 см или 2 см; до ±100 см, по высоте до ±150 см). Можно назначить клавиши align_*.
 Clear Body Shape morphs (for CBBE)	Убрать старые формы тела (для CBBE)
 Removes any old MetaPed Body Shape morph pieces (e.g. Overall override, Breast/Butt/Hip morphs from prior presets) currently worn on this character and in saved Body Only profiles so CBBE / vi_body presets never flash or fight them. Keeps all clothes, hair, face, tattoos, and piercings.	Снимает с персонажа и из его профилей «Только тело» старые игровые формы тела (общую, груди, ягодиц, бёдер), чтобы пресеты CBBE / vi_body не спорили с ними. Одежда, волосы, лицо, татуировки и пирсинг остаются.
 Remove earrings & piercings	Снять серьги и пирсинг
@@ -176,7 +175,7 @@ On: whenever an outfit or bbc-mods Naked wardrobe option leaves 0 wearable items
 Persist body & genital hair	Помнить волосы на теле
 On: automatically keeps your chosen body & genital hair (all 10 kinds, including shaved/removed) across startup, save loads, character switches, wardrobe edits, cutscenes, and bbc-mods Naked — without touching clothes or CBBE meshes.	Вкл.: выбранные волосы на теле и гениталиях (все 10 видов, и сбритые тоже) сохраняются при запуске, загрузке, смене персонажа и одежды, в катсценах и bbc-mods Naked. Одежду и модели CBBE это не трогает.
 Reset scale during intimacy	Обычный размер в сценах близости
-On (default): temporarily yields custom Height & Head Scale to 1.00x during bbc-mods / VISF intimacy scenes so props/watches stay aligned, then restores your scale when the scene ends. Off: keep your custom Body & Head Scale even during intimacy scenes.	Вкл. (по умолчанию): на время сцен bbc-mods / VISF рост и голова возвращаются к 1.00x, чтобы предметы были на месте, потом ваш размер вернётся. Выкл.: ваш размер остаётся и в сценах.
+On (default): temporarily yields custom Height & Head Scale to 1.00x during intimacy scenes so attached props stay aligned, then restores your scale when the scene ends. Off: keep your custom Body & Head Scale. Requires the companion add-on.	Вкл. (по умолчанию): на время сцен близости рост и голова возвращаются к 1.00x, чтобы предметы были на месте, потом ваш размер вернётся. Выкл.: ваш размер остаётся и в сценах. Нужен мод-дополнение.
 Revert moved-from-body pieces	Вернуть перенесённое из тела
 View and move any 'Moved from the body' pieces (from custom_names.txt) back into the Body editor.	Показать части из «Перенесённое из тела» (custom_names.txt) и вернуть их в редактор тела.
 Debug: rescan NPC clothes	Отладка: найти одежду NPC заново
@@ -258,8 +257,6 @@ bbc-mods safe	с bbc-mods
 {n} kinds	видов: {n}
 Vanilla	Как в игре
 {n} active	активно: {n}
-Auto ON	Авто вкл.
-0 cm (Auto OFF)	0 см (авто выкл.)
 Bring them back	Вернуть обратно
 Undoes a replacement: this person is who they were before.	Отменяет замену: человек снова такой, каким был.
 Replace this person with any person or animal in the game.	Заменить этого человека любым человеком или животным из игры.
@@ -481,7 +478,7 @@ Applied body preset: {}	Применён пресет тела: {}
 Saved body preset for {who}: {}	Сохранён пресет тела для {who}: {}
 Body Height Scale for {who}: {val_text} (range 0.50x to 2.00x). Left/Right or drag bar to scrub; Shift/LT fine, Ctrl/RT fast, R-Click/X reset.	Рост, {who}: {val_text} (от 0.50x до 2.00x). Влево/вправо или мышью за полосу; Shift/LT — точно, Ctrl/RT — быстро, правая кнопка мыши/X — сброс.
 Body Height Scale	Рост
-ON: temporarily yields Height & Head Scale to 1.00x during bbc-mods / Hot-CofVIe intimacy scenes so attached props stay aligned. OFF: keeps your custom Body & Head Scale during intimacy.	Вкл.: на время сцен близости bbc-mods / Hot-CofVIe рост и голова становятся 1.00x, чтобы предметы были на месте. Выкл.: остаётся ваш размер.
+ON: temporarily yields Height & Head Scale to 1.00x during intimacy scenes so attached props stay aligned. OFF: keeps your custom Body & Head Scale. Requires the companion add-on.	Вкл.: на время сцен близости рост и голова становятся 1.00x, чтобы предметы были на месте. Выкл.: остаётся ваш размер. Нужен мод-дополнение.
 Restore Height to Vanilla (1.00x)	Вернуть рост из игры (1.00x)
 Resets {who}'s height back to exact vanilla natural scale (1.00x) and removes any saved height override.	Возвращает рост из игры (1.00x), {who}, и стирает сохранённый.
 Set {who}'s height to {label}.	Рост, {who}: {label}.
@@ -528,9 +525,6 @@ Jiggle: mirroring Master Jiggle to ALL 5 body parts	Покачивание: об
 Jiggle: per-part independent mode active	Покачивание: каждая зона отдельно
 Restored {who}'s jiggle to Vanilla (100%)	Покачивание снова из игры (100%): {who}
 {who} jiggle: {}%	{who}, покачивание: {}%
-Alignment step: {}	Шаг выравнивания: {}
-{who} alignment: {}	{who}, положение: {}
-Reset {who}'s scene alignment to 0 cm	Положение сброшено на 0 см: {who}
 {active}/38 active	активно: {active}/38
 Preset	Пресет
 {total} sliders	ползунков: {total}
@@ -538,40 +532,11 @@ Preset	Пресет
 Face sculptor: {who}	Скульптор лица: {who}
 {who} face: {}	{who}, лицо: {}
 {} (range {}). Left/Right or drag bar to scrub; Shift/LT fine, Ctrl/RT fast, R-Click/X reset.	{} (пределы: {}). Влево/вправо или мышью за полосу; Shift/LT — точно, Ctrl/RT — быстро, правая кнопка мыши/X — сброс.
-Disabled	Выключено
-Yielding to 1.00x	Уступает (1.00x)
-Standby	Ожидание
-{:+.1} cm	{} см
-Auto-align scaled peds in intimacy	Авто-выравнивание в сценах близости
-Status: {auto_status}. Detects live Pelvis<->Pelvis, Oral (Head<->Pelvis), and Hand<->Pelvis contact in vanilla space and smoothly aligns scaled characters (up to +/-{} cm).	Состояние: {auto_status}. Находит соприкосновение персонажей в сцене и плавно сводит персонажей разного роста (до ±{} см).
-Auto-align contact mode	Что выравнивать
-Cycles contact anchor detection: Auto (Pelvis / Oral / Hand), Pelvis<->Pelvis, Oral (Mouth<->Pelvis), or Hand<->Pelvis.	Перебирает: авто, таз с тазом, рот с тазом, рука с тазом.
-Auto-reset manual alignment on scene end	Сбрасывать ручную правку после сцены
-ON (default): automatically clears manual X/Y/Z alignment back to 0 cm when walking > 1.25 m away after a scene, entering a vehicle, or opening the Wardrobe.	Вкл. (по умолчанию): ручное смещение X/Y/Z возвращается к 0 см, если после сцены отойти дальше 1.25 м, сесть в машину или открыть гардероб.
-Targeting & diagnostic HUD	Показывать данные выравнивания
-Shows a live on-screen readout of active auto-align target, partner distance, bone gap (dx/dy/dz mm), applied auto-align offset vs max limit, and manual offset.	Показывает на экране цель выравнивания, расстояние до партнёра, зазор между костями (мм), автоматическое смещение и его предел, ручное смещение.
-Height Offset (Z)	Высота (Z)
-Manual vertical offset for {who} (-150 cm to +150 cm), {step_lbl} per step; hold Shift / LT for 1/5 steps. Stacks additively with Auto-align.	Сместить по высоте, {who} (от -150 до +150 см), шаг {step_lbl}; с Shift / LT — пятая часть шага. Складывается с авто-выравниванием.
-Manual forward/back offset for {who} (-100 cm to +100 cm), {step_lbl} per step; hold Shift / LT for 1/5 steps. Stacks additively with Auto-align.	Сместить вперёд/назад, {who} (от -100 до +100 см), шаг {step_lbl}; с Shift / LT — пятая часть шага. Складывается с авто-выравниванием.
-Manual left/right offset for {who} (-100 cm to +100 cm), {step_lbl} per step; hold Shift / LT for 1/5 steps. Stacks additively with Auto-align.	Сместить влево/вправо, {who} (от -100 до +100 см), шаг {step_lbl}; с Shift / LT — пятая часть шага. Складывается с авто-выравниванием.
-Reset Manual Alignment to 0 cm	Сбросить ручную правку на 0 см
-Clears all manual X/Y/Z alignment offsets for {who}.	Стирает ручное смещение по X/Y/Z: {who}.
-Manual step size	Шаг правки
-How far one press moves the character, in this menu and with the align_* hotkeys: 1 mm, 5 mm (default), 1 cm or 2 cm. Select to cycle; also bindable as align_step.	Насколько одно нажатие двигает персонажа, здесь и клавишами align_*: 1 мм, 5 мм (по умолчанию), 1 см или 2 см. Выберите, чтобы сменить; можно назначить клавишу align_step.
-Scene alignment: {who}	Положение в сцене: {who}
-Auto-align scaled peds in intimacy: ON	Авто-выравнивание в сценах близости: вкл.
-Auto-align scaled peds in intimacy: OFF	Авто-выравнивание в сценах близости: выкл.
-Auto-align contact mode: {}	Что выравнивать: {}
-Auto-reset alignment on scene end: ON	Сброс правки после сцены: вкл.
-Auto-reset alignment on scene end: OFF	Сброс правки после сцены: выкл.
-Auto-align targeting HUD: ON	Данные выравнивания: вкл.
-Auto-align targeting HUD: OFF	Данные выравнивания: выкл.
 Face Sculptor  ›  {who}	Скульптор лица › {who}
 Body Sliders  ›  {who}	Ползунки тела › {who}
 Body Scale  ›  {who}	Рост › {who}
 Head Size  ›  {who}	Размер головы › {who}
 5-Zone Jiggle  ›  {who}	Покачивание, 5 зон › {who}
-Intimacy & Scene Alignment  ›  {who}	Положение в сцене › {who}
 Left/Right, D-Pad or Left Stick: ±1 (hold to scroll) | LT Fine / RT Fast | LB/RB Zoom | X Reset | B Back	Влево/вправо, крестовина или левый стик: ±1 (держать — быстрее) | LT точно / RT быстро | LB/RB приближение | X сброс | B назад
 [Worn]	[Надето]
 {worn_tag}{} ({} styles)	{worn_tag}{} (вариантов: {})
@@ -1297,7 +1262,6 @@ Woman {#}	Женщина {#}
 Man {#}	Мужчина {#}
 Type to search | Enter/A Select | B Back | F1 / L3+R3 Close	Печатайте для поиска | Enter/A выбрать | B назад | F1 / L3+R3 закрыть
 Enter/A Select | B Back | F1 / L3+R3 Close	Enter/A выбрать | B назад | F1 / L3+R3 закрыть
-Scene / intimacy alignment	Положение в сценах близости
 CBBE / External Body Mod compat	Совместимость с CBBE и модами тела
 Shave / remove genital & body hair	Сбрить волосы на теле и гениталиях
 Shave / Remove All	Сбрить всё
@@ -1312,8 +1276,6 @@ Esc: cancel	Esc: отмена
 Butt / Glutes Jiggle	Покачивание ягодиц
 Belly / Stomach Jiggle	Покачивание живота
 Master / Breasts Jiggle	Общее / грудь
-Forward / Back Offset (Y)	Вперёд/назад (Y)
-Left / Right Offset (X)	Влево/вправо (X)
 0% (Off / Frozen)	0% (выкл.)
 Auto (Pelvis / Oral / Hand)	Авто (по касанию)
 Breast Height (Perk / Sag)	Высота груди

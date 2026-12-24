@@ -121,7 +121,6 @@ Jiggle physics (All 5 Zones)	Rebonds du corps (5 zones)
 Tune live dynamic jiggle across ALL 5 body zones (Breasts, Butt/Glutes, Thighs, Belly/Stomach, Male Genitals — 23 verified GTA VI bones) from 0% (Frozen/Off) to 250% (Maximum), with 100% = Vanilla. Uses EMA rest-pose tracking + bounded spring-mass impulse so static CBBE/Wardrobe shapes NEVER stretch.	Réglez les rebonds des 5 zones du corps (seins, fesses, cuisses, ventre, parties génitales masculines, 23 os) de 0% (figé) à 250% (maximum) ; 100% : comme dans le jeu. Les formes CBBE et de la garde-robe ne s'étirent jamais.
 Scene	Scène
 intimacy alignment	alignement intime
-Auto-align scaled characters cleanly during bbc-mods intimacy (Pelvis / Oral / Hand contact detection) + manual X/Y/Z fine-tune (1 mm, 5 mm, 1 cm or 2 cm steps; ±100 cm, height ±150 cm; plus bindable align_* hotkeys).	Aligne automatiquement les personnages redimensionnés dans les scènes intimes de bbc-mods (contact bassin / bouche / main), avec réglage fin manuel X/Y/Z (pas de 1 mm, 5 mm, 1 cm ou 2 cm ; ±100 cm, hauteur ±150 cm ; touches align_* attribuables).
 Clear Body Shape morphs (for CBBE)	Effacer les formes du corps (pour CBBE)
 Removes any old MetaPed Body Shape morph pieces (e.g. Overall override, Breast/Butt/Hip morphs from prior presets) currently worn on this character and in saved Body Only profiles so CBBE / vi_body presets never flash or fight them. Keeps all clothes, hair, face, tattoos, and piercings.	Retire les anciennes formes du corps du jeu (par exemple Ensemble, seins, fesses, hanches de préréglages précédents) portées par ce personnage et gardées dans son profil Corps seul, pour que les préréglages CBBE / vi_body ne clignotent pas. Garde les vêtements, cheveux, visage, tatouages et piercings.
 Remove earrings & piercings	Retirer boucles d'oreilles et piercings
@@ -176,7 +175,7 @@ On: whenever an outfit or bbc-mods Naked wardrobe option leaves 0 wearable items
 Persist body & genital hair	Conserver la pilosité corporelle et intime
 On: automatically keeps your chosen body & genital hair (all 10 kinds, including shaved/removed) across startup, save loads, character switches, wardrobe edits, cutscenes, and bbc-mods Naked — without touching clothes or CBBE meshes.	Activé : garde votre pilosité corporelle et intime (les 10 types, rasé compris) au démarrage, au chargement, au changement de personnage, dans la garde-robe, les cinématiques et le mode Nu de bbc-mods, sans toucher aux vêtements ni à CBBE.
 Reset scale during intimacy	Taille normale pendant les scènes intimes
-On (default): temporarily yields custom Height & Head Scale to 1.00x during bbc-mods / VISF intimacy scenes so props/watches stay aligned, then restores your scale when the scene ends. Off: keep your custom Body & Head Scale even during intimacy scenes.	Activé (par défaut) : la taille du corps et de la tête repasse à 1.00x pendant les scènes intimes de bbc-mods / VISF pour que les objets restent alignés, puis revient. Désactivé : votre taille est gardée.
+On (default): temporarily yields custom Height & Head Scale to 1.00x during intimacy scenes so attached props stay aligned, then restores your scale when the scene ends. Off: keep your custom Body & Head Scale. Requires the companion add-on.	Activé (par défaut) : la taille du corps et de la tête repasse à 1.00x pendant les scènes intimes pour que les objets restent alignés, puis revient. Désactivé : votre taille est gardée. Nécessite le module complémentaire.
 Revert moved-from-body pieces	Annuler les déplacements depuis le corps
 View and move any 'Moved from the body' pieces (from custom_names.txt) back into the Body editor.	Voir les éléments « Déplacé depuis le corps » (de custom_names.txt) et les remettre dans l'éditeur de corps.
 Debug: rescan NPC clothes	Débogage : réanalyser les vêtements des PNJ
@@ -258,8 +257,6 @@ bbc-mods safe	compatible bbc-mods
 {n} kinds	types : {n}
 Vanilla	Original
 {n} active	actifs : {n}
-Auto ON	Auto activé
-0 cm (Auto OFF)	0 cm (auto désactivé)
 Bring them back	Les faire revenir
 Undoes a replacement: this person is who they were before.	Annule un remplacement : cette personne redevient ce qu'elle était.
 Replace this person with any person or animal in the game.	Remplacez cette personne par n'importe quelle personne ou animal du jeu.
@@ -481,7 +478,7 @@ Applied body preset: {}	Préréglage du corps appliqué : {}
 Saved body preset for {who}: {}	Préréglage du corps enregistré pour {who} : {}
 Body Height Scale for {who}: {val_text} (range 0.50x to 2.00x). Left/Right or drag bar to scrub; Shift/LT fine, Ctrl/RT fast, R-Click/X reset.	Taille du corps de {who} : {val_text} (de 0.50x à 2.00x). Gauche/droite ou glisser la barre ; Maj/LT fin, Ctrl/RT rapide, clic droit/X réinitialiser.
 Body Height Scale	Taille du corps
-ON: temporarily yields Height & Head Scale to 1.00x during bbc-mods / Hot-CofVIe intimacy scenes so attached props stay aligned. OFF: keeps your custom Body & Head Scale during intimacy.	ACTIVÉ : la taille du corps et de la tête repasse à 1.00x pendant les scènes intimes de bbc-mods / Hot-CofVIe pour que les objets restent alignés. DÉSACTIVÉ : votre taille est gardée.
+ON: temporarily yields Height & Head Scale to 1.00x during intimacy scenes so attached props stay aligned. OFF: keeps your custom Body & Head Scale. Requires the companion add-on.	ACTIVÉ : la taille du corps et de la tête repasse à 1.00x pendant les scènes intimes pour que les objets restent alignés. DÉSACTIVÉ : votre taille est gardée. Nécessite le module complémentaire.
 Restore Height to Vanilla (1.00x)	Remettre la taille d'origine (1.00x)
 Resets {who}'s height back to exact vanilla natural scale (1.00x) and removes any saved height override.	Rend à {who} sa taille d'origine (1.00x) et supprime la taille enregistrée.
 Set {who}'s height to {label}.	Régler la taille de {who} sur {label}.
@@ -528,9 +525,6 @@ Jiggle: mirroring Master Jiggle to ALL 5 body parts	Rebonds : le réglage géné
 Jiggle: per-part independent mode active	Rebonds : chaque zone est réglée séparément
 Restored {who}'s jiggle to Vanilla (100%)	Rebonds d'origine rendus à {who} (100%)
 {who} jiggle: {}%	Rebonds de {who} : {}%
-Alignment step: {}	Pas d'alignement : {}
-{who} alignment: {}	Alignement de {who} : {}
-Reset {who}'s scene alignment to 0 cm	Alignement de {who} remis à 0 cm
 {active}/38 active	actifs : {active}/38
 Preset	Préréglage
 {total} sliders	curseurs : {total}
@@ -538,40 +532,11 @@ Preset	Préréglage
 Face sculptor: {who}	Sculpture du visage : {who}
 {who} face: {}	Visage de {who} : {}
 {} (range {}). Left/Right or drag bar to scrub; Shift/LT fine, Ctrl/RT fast, R-Click/X reset.	{} (plage {}). Gauche/droite ou glisser la barre ; Maj/LT fin, Ctrl/RT rapide, clic droit/X réinitialiser.
-Disabled	Désactivé
-Yielding to 1.00x	Ramené à 1.00x
-Standby	En veille
-{:+.1} cm	{} cm
-Auto-align scaled peds in intimacy	Alignement auto des persos redimensionnés
-Status: {auto_status}. Detects live Pelvis<->Pelvis, Oral (Head<->Pelvis), and Hand<->Pelvis contact in vanilla space and smoothly aligns scaled characters (up to +/-{} cm).	État : {auto_status}. Détecte les contacts bassin-bassin, bouche (tête-bassin) et main-bassin et aligne en douceur les personnages redimensionnés (jusqu'à +/-{} cm).
-Auto-align contact mode	Type de contact pour l'alignement
-Cycles contact anchor detection: Auto (Pelvis / Oral / Hand), Pelvis<->Pelvis, Oral (Mouth<->Pelvis), or Hand<->Pelvis.	Fait défiler le contact détecté : Auto (bassin / bouche / main), bassin-bassin, bouche-bassin ou main-bassin.
-Auto-reset manual alignment on scene end	Annuler l'alignement manuel en fin de scène
-ON (default): automatically clears manual X/Y/Z alignment back to 0 cm when walking > 1.25 m away after a scene, entering a vehicle, or opening the Wardrobe.	ACTIVÉ (par défaut) : remet l'alignement manuel X/Y/Z à 0 cm quand on s'éloigne de plus de 1,25 m après une scène, qu'on monte en véhicule ou qu'on ouvre la garde-robe.
-Targeting & diagnostic HUD	Affichage de diagnostic
-Shows a live on-screen readout of active auto-align target, partner distance, bone gap (dx/dy/dz mm), applied auto-align offset vs max limit, and manual offset.	Affiche à l'écran la cible de l'alignement, la distance du partenaire, l'écart des os (dx/dy/dz en mm), le décalage automatique et sa limite, et le décalage manuel.
-Height Offset (Z)	Décalage en hauteur (Z)
-Manual vertical offset for {who} (-150 cm to +150 cm), {step_lbl} per step; hold Shift / LT for 1/5 steps. Stacks additively with Auto-align.	Décalage vertical manuel de {who} (-150 cm à +150 cm), {step_lbl} par pas ; Maj / LT pour 1/5 de pas. S'ajoute à l'alignement automatique.
-Manual forward/back offset for {who} (-100 cm to +100 cm), {step_lbl} per step; hold Shift / LT for 1/5 steps. Stacks additively with Auto-align.	Décalage avant/arrière manuel de {who} (-100 cm à +100 cm), {step_lbl} par pas ; Maj / LT pour 1/5 de pas. S'ajoute à l'alignement automatique.
-Manual left/right offset for {who} (-100 cm to +100 cm), {step_lbl} per step; hold Shift / LT for 1/5 steps. Stacks additively with Auto-align.	Décalage gauche/droite manuel de {who} (-100 cm à +100 cm), {step_lbl} par pas ; Maj / LT pour 1/5 de pas. S'ajoute à l'alignement automatique.
-Reset Manual Alignment to 0 cm	Remettre l'alignement manuel à 0 cm
-Clears all manual X/Y/Z alignment offsets for {who}.	Efface tous les décalages manuels X/Y/Z de {who}.
-Manual step size	Pas manuel
-How far one press moves the character, in this menu and with the align_* hotkeys: 1 mm, 5 mm (default), 1 cm or 2 cm. Select to cycle; also bindable as align_step.	Déplacement du personnage à chaque appui, dans ce menu et avec les touches align_* : 1 mm, 5 mm (par défaut), 1 cm ou 2 cm. Choisissez pour changer ; touche align_step attribuable.
-Scene alignment: {who}	Alignement de scène : {who}
-Auto-align scaled peds in intimacy: ON	Alignement automatique des personnages : ACTIVÉ
-Auto-align scaled peds in intimacy: OFF	Alignement automatique des personnages : DÉSACTIVÉ
-Auto-align contact mode: {}	Type de contact pour l'alignement : {}
-Auto-reset alignment on scene end: ON	Annuler l'alignement en fin de scène : ACTIVÉ
-Auto-reset alignment on scene end: OFF	Annuler l'alignement en fin de scène : DÉSACTIVÉ
-Auto-align targeting HUD: ON	Affichage de l'alignement : ACTIVÉ
-Auto-align targeting HUD: OFF	Affichage de l'alignement : DÉSACTIVÉ
 Face Sculptor  ›  {who}	Sculpture du visage  ›  {who}
 Body Sliders  ›  {who}	Curseurs du corps  ›  {who}
 Body Scale  ›  {who}	Taille du corps  ›  {who}
 Head Size  ›  {who}	Taille de la tête  ›  {who}
 5-Zone Jiggle  ›  {who}	Rebonds, 5 zones  ›  {who}
-Intimacy & Scene Alignment  ›  {who}	Alignement des scènes intimes  ›  {who}
 Left/Right, D-Pad or Left Stick: ±1 (hold to scroll) | LT Fine / RT Fast | LB/RB Zoom | X Reset | B Back	Gauche/droite, croix ou stick gauche : ±1 (maintenir : défiler) | LT fin / RT rapide | LB/RB zoom | X réinitialiser | B retour
 [Worn]	[Porté]
 {worn_tag}{} ({} styles)	{worn_tag}{} (styles : {})
@@ -1297,7 +1262,6 @@ Woman {#}	Femme {#}
 Man {#}	Homme {#}
 Type to search | Enter/A Select | B Back | F1 / L3+R3 Close	Tapez pour chercher | Entrée/A choisir | B retour | F1 / L3+R3 fermer
 Enter/A Select | B Back | F1 / L3+R3 Close	Entrée/A choisir | B retour | F1 / L3+R3 fermer
-Scene / intimacy alignment	Alignement des scènes intimes
 CBBE / External Body Mod compat	CBBE / compatibilité avec un mod de corps externe
 Shave / remove genital & body hair	Raser / retirer la pilosité intime et corporelle
 Shave / Remove All	Raser / tout retirer
@@ -1312,8 +1276,6 @@ Esc: cancel	Échap : annuler
 Butt / Glutes Jiggle	Rebond des fesses
 Belly / Stomach Jiggle	Rebond du ventre
 Master / Breasts Jiggle	Rebond général / des seins
-Forward / Back Offset (Y)	Décalage avant / arrière (Y)
-Left / Right Offset (X)	Décalage gauche / droite (X)
 0% (Off / Frozen)	0% (arrêt / figé)
 Auto (Pelvis / Oral / Hand)	Auto (bassin / bouche / main)
 Breast Height (Perk / Sag)	Hauteur des seins (haut / bas)

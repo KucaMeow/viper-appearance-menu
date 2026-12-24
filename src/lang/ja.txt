@@ -121,7 +121,6 @@ Jiggle physics (All 5 Zones)	揺れの物理（5か所）
 Tune live dynamic jiggle across ALL 5 body zones (Breasts, Butt/Glutes, Thighs, Belly/Stomach, Male Genitals — 23 verified GTA VI bones) from 0% (Frozen/Off) to 250% (Maximum), with 100% = Vanilla. Uses EMA rest-pose tracking + bounded spring-mass impulse so static CBBE/Wardrobe shapes NEVER stretch.	体の5か所（胸、お尻、太もも、腹、男性器、骨23本）の揺れを0%（固定）から250%（最大）まで設定します。100%：ゲーム標準。CBBEやワードローブの体形は引き伸ばされません。
 Scene	シーン
 intimacy alignment	親密なシーンの位置合わせ
-Auto-align scaled characters cleanly during bbc-mods intimacy (Pelvis / Oral / Hand contact detection) + manual X/Y/Z fine-tune (1 mm, 5 mm, 1 cm or 2 cm steps; ±100 cm, height ±150 cm; plus bindable align_* hotkeys).	bbc-modsの親密なシーンで、大きさを変えたキャラクターを自動で合わせます（骨盤 / 口 / 手の接触）。X/Y/Zの手動微調整も可能です（1 mm、5 mm、1 cm、2 cm刻み、±100 cm、高さ±150 cm、align_*キーに割り当て可）。
 Clear Body Shape morphs (for CBBE)	体形を消去（CBBE用）
 Removes any old MetaPed Body Shape morph pieces (e.g. Overall override, Breast/Butt/Hip morphs from prior presets) currently worn on this character and in saved Body Only profiles so CBBE / vi_body presets never flash or fight them. Keeps all clothes, hair, face, tattoos, and piercings.	以前のプリセットで残ったゲームの体形（全体、胸、お尻、腰など）を、このキャラクターと「体のみ」プロファイルから消し、CBBE / vi_bodyプリセットのちらつきを防ぎます。服、髪、顔、タトゥー、ピアスは残ります。
 Remove earrings & piercings	イヤリングとピアスを外す
@@ -176,7 +175,7 @@ On: whenever an outfit or bbc-mods Naked wardrobe option leaves 0 wearable items
 Persist body & genital hair	体毛と陰毛を維持
 On: automatically keeps your chosen body & genital hair (all 10 kinds, including shaved/removed) across startup, save loads, character switches, wardrobe edits, cutscenes, and bbc-mods Naked — without touching clothes or CBBE meshes.	オン：選んだ体毛と陰毛（剃った状態を含む全10種）を、起動、ロード、キャラクター切り替え、ワードローブ、カットシーン、bbc-modsの裸モードでも保ちます。服とCBBEには触れません。
 Reset scale during intimacy	親密なシーンでは標準サイズ
-On (default): temporarily yields custom Height & Head Scale to 1.00x during bbc-mods / VISF intimacy scenes so props/watches stay aligned, then restores your scale when the scene ends. Off: keep your custom Body & Head Scale even during intimacy scenes.	オン（初期値）：bbc-mods / VISFの親密なシーンでは身長と頭を1.00xに戻して小物の位置を合わせ、終わると設定したサイズに戻します。オフ：設定したサイズのままにします。
+On (default): temporarily yields custom Height & Head Scale to 1.00x during intimacy scenes so attached props stay aligned, then restores your scale when the scene ends. Off: keep your custom Body & Head Scale. Requires the companion add-on.	オン（初期値）：親密なシーンでは身長と頭を1.00xに戻して小物の位置を合わせ、終わると設定したサイズに戻します。オフ：設定したサイズのままにします。追加アドオンが必要です。
 Revert moved-from-body pieces	体から移したものを戻す
 View and move any 'Moved from the body' pieces (from custom_names.txt) back into the Body editor.	「体から移したもの」（custom_names.txt）を確認し、体の編集に戻します。
 Debug: rescan NPC clothes	デバッグ：NPCの服を再スキャン
@@ -258,8 +257,6 @@ bbc-mods safe	bbc-modsと併用可
 {n} kinds	{n}種類
 Vanilla	オリジナル
 {n} active	有効：{n}
-Auto ON	自動 オン
-0 cm (Auto OFF)	0 cm（自動 オフ）
 Bring them back	元の人に戻す
 Undoes a replacement: this person is who they were before.	入れ替えを取り消し、この人を元の姿に戻します。
 Replace this person with any person or animal in the game.	この人をゲーム内のどんな人や動物にも入れ替えます。
@@ -481,7 +478,7 @@ Applied body preset: {}	体のプリセットを反映：{}
 Saved body preset for {who}: {}	{who}の体のプリセットを保存：{}
 Body Height Scale for {who}: {val_text} (range 0.50x to 2.00x). Left/Right or drag bar to scrub; Shift/LT fine, Ctrl/RT fast, R-Click/X reset.	{who}の身長：{val_text}（0.50x～2.00x）。左右、またはバーをドラッグ。Shift/LT 微調整、Ctrl/RT 高速、右クリック/X リセット。
 Body Height Scale	体の高さ
-ON: temporarily yields Height & Head Scale to 1.00x during bbc-mods / Hot-CofVIe intimacy scenes so attached props stay aligned. OFF: keeps your custom Body & Head Scale during intimacy.	オン：bbc-mods / Hot-CofVIeの親密なシーンでは身長と頭を1.00xに戻し、小物の位置を合わせます。オフ：設定したサイズのままにします。
+ON: temporarily yields Height & Head Scale to 1.00x during intimacy scenes so attached props stay aligned. OFF: keeps your custom Body & Head Scale. Requires the companion add-on.	オン：親密なシーンでは身長と頭を1.00xに戻し、小物の位置を合わせます。オフ：設定したサイズのままにします。追加アドオンが必要です。
 Restore Height to Vanilla (1.00x)	元の身長に戻す（1.00x）
 Resets {who}'s height back to exact vanilla natural scale (1.00x) and removes any saved height override.	{who}の身長を元（1.00x）に戻し、保存した身長を消します。
 Set {who}'s height to {label}.	{who}の身長を{label}にします。
@@ -528,9 +525,6 @@ Jiggle: mirroring Master Jiggle to ALL 5 body parts	揺れ：全体スライダ�
 Jiggle: per-part independent mode active	揺れ：場所ごとに設定します
 Restored {who}'s jiggle to Vanilla (100%)	{who}の揺れを元に戻しました（100%）
 {who} jiggle: {}%	{who}の揺れ：{}%
-Alignment step: {}	位置合わせの刻み：{}
-{who} alignment: {}	{who}の位置合わせ：{}
-Reset {who}'s scene alignment to 0 cm	{who}の位置合わせを0 cmに戻しました
 {active}/38 active	有効：{active}/38
 Preset	プリセット
 {total} sliders	スライダー：{total}
@@ -538,40 +532,11 @@ Preset	プリセット
 Face sculptor: {who}	顔の造形：{who}
 {who} face: {}	{who}の顔：{}
 {} (range {}). Left/Right or drag bar to scrub; Shift/LT fine, Ctrl/RT fast, R-Click/X reset.	{}（範囲 {}）。左右、またはバーをドラッグ。Shift/LT 微調整、Ctrl/RT 高速、右クリック/X リセット。
-Disabled	無効
-Yielding to 1.00x	1.00xに合わせました
-Standby	待機
-{:+.1} cm	{} cm
-Auto-align scaled peds in intimacy	大きさを変えたキャラクターを自動で合わせる
-Status: {auto_status}. Detects live Pelvis<->Pelvis, Oral (Head<->Pelvis), and Hand<->Pelvis contact in vanilla space and smoothly aligns scaled characters (up to +/-{} cm).	状態：{auto_status}。骨盤同士、口（頭と骨盤）、手と骨盤の接触を検出し、大きさを変えたキャラクターを滑らかに合わせます（最大 +/-{} cm）。
-Auto-align contact mode	位置合わせの接触の種類
-Cycles contact anchor detection: Auto (Pelvis / Oral / Hand), Pelvis<->Pelvis, Oral (Mouth<->Pelvis), or Hand<->Pelvis.	検出する接触を切り替えます：自動（骨盤 / 口 / 手）、骨盤同士、口と骨盤、手と骨盤。
-Auto-reset manual alignment on scene end	シーン終了時に手動の位置合わせをリセット
-ON (default): automatically clears manual X/Y/Z alignment back to 0 cm when walking > 1.25 m away after a scene, entering a vehicle, or opening the Wardrobe.	オン（初期値）：シーンの後に1.25 mより離れる、乗り物に乗る、ワードローブを開くと、X/Y/Zの手動の位置合わせを0 cmに戻します。
-Targeting & diagnostic HUD	診断表示
-Shows a live on-screen readout of active auto-align target, partner distance, bone gap (dx/dy/dz mm), applied auto-align offset vs max limit, and manual offset.	位置合わせの目標、相手との距離、骨の間隔（dx/dy/dz、mm）、自動の移動量と上限、手動の移動量を画面に表示します。
-Height Offset (Z)	高さの移動（Z）
-Manual vertical offset for {who} (-150 cm to +150 cm), {step_lbl} per step; hold Shift / LT for 1/5 steps. Stacks additively with Auto-align.	{who}の手動の上下移動（-150 cm～+150 cm）、1回{step_lbl}。Shift / LTを押している間は1/5刻み。自動の位置合わせに加算されます。
-Manual forward/back offset for {who} (-100 cm to +100 cm), {step_lbl} per step; hold Shift / LT for 1/5 steps. Stacks additively with Auto-align.	{who}の手動の前後移動（-100 cm～+100 cm）、1回{step_lbl}。Shift / LTを押している間は1/5刻み。自動の位置合わせに加算されます。
-Manual left/right offset for {who} (-100 cm to +100 cm), {step_lbl} per step; hold Shift / LT for 1/5 steps. Stacks additively with Auto-align.	{who}の手動の左右移動（-100 cm～+100 cm）、1回{step_lbl}。Shift / LTを押している間は1/5刻み。自動の位置合わせに加算されます。
-Reset Manual Alignment to 0 cm	手動の位置合わせを0 cmに戻す
-Clears all manual X/Y/Z alignment offsets for {who}.	{who}のX/Y/Zの手動移動をすべて消します。
-Manual step size	手動の刻み
-How far one press moves the character, in this menu and with the align_* hotkeys: 1 mm, 5 mm (default), 1 cm or 2 cm. Select to cycle; also bindable as align_step.	このメニューとalign_*キーで1回押したときに動く距離です：1 mm、5 mm（初期値）、1 cm、2 cm。選ぶと変わります。align_stepとしてキーにも割り当てられます。
-Scene alignment: {who}	シーンの位置合わせ：{who}
-Auto-align scaled peds in intimacy: ON	キャラクターの自動位置合わせ：オン
-Auto-align scaled peds in intimacy: OFF	キャラクターの自動位置合わせ：オフ
-Auto-align contact mode: {}	位置合わせの接触の種類：{}
-Auto-reset alignment on scene end: ON	シーン終了時に位置合わせをリセット：オン
-Auto-reset alignment on scene end: OFF	シーン終了時に位置合わせをリセット：オフ
-Auto-align targeting HUD: ON	位置合わせの表示：オン
-Auto-align targeting HUD: OFF	位置合わせの表示：オフ
 Face Sculptor  ›  {who}	顔の造形  ›  {who}
 Body Sliders  ›  {who}	体のスライダー  ›  {who}
 Body Scale  ›  {who}	体の高さ  ›  {who}
 Head Size  ›  {who}	頭の大きさ  ›  {who}
 5-Zone Jiggle  ›  {who}	揺れ、5か所  ›  {who}
-Intimacy & Scene Alignment  ›  {who}	親密なシーンの位置合わせ  ›  {who}
 Left/Right, D-Pad or Left Stick: ±1 (hold to scroll) | LT Fine / RT Fast | LB/RB Zoom | X Reset | B Back	左右、方向キー、左スティック：±1（長押し：連続） | LT 微調整 / RT 高速 | LB/RB ズーム | X リセット | B 戻る
 [Worn]	[装着中]
 {worn_tag}{} ({} styles)	{worn_tag}{}（スタイル：{}）
@@ -1297,7 +1262,6 @@ Woman {#}	女性 {#}
 Man {#}	男性 {#}
 Type to search | Enter/A Select | B Back | F1 / L3+R3 Close	入力して検索 | Enter/A 選ぶ | B 戻る | F1 / L3+R3 閉じる
 Enter/A Select | B Back | F1 / L3+R3 Close	Enter/A 選ぶ | B 戻る | F1 / L3+R3 閉じる
-Scene / intimacy alignment	親密なシーンの位置合わせツール
 CBBE / External Body Mod compat	CBBE / 外部の体MODとの互換
 Shave / remove genital & body hair	剃る / 陰毛と体毛をなくす
 Shave / Remove All	剃る / すべてなくす
@@ -1312,8 +1276,6 @@ Esc: cancel	Esc：やめる
 Butt / Glutes Jiggle	お尻 / 臀部の揺れ
 Belly / Stomach Jiggle	腹 / 腹部の揺れ
 Master / Breasts Jiggle	全体 / 胸の揺れ
-Forward / Back Offset (Y)	前 / 後ろの移動（Y）
-Left / Right Offset (X)	左 / 右の移動（X）
 0% (Off / Frozen)	0%（オフ / 固定）
 Auto (Pelvis / Oral / Hand)	自動（骨盤 / 口 / 手）
 Breast Height (Perk / Sag)	胸の高さ（高い / 下がった）

@@ -121,7 +121,6 @@ Jiggle physics (All 5 Zones)	晃动物理（5 个区域）
 Tune live dynamic jiggle across ALL 5 body zones (Breasts, Butt/Glutes, Thighs, Belly/Stomach, Male Genitals — 23 verified GTA VI bones) from 0% (Frozen/Off) to 250% (Maximum), with 100% = Vanilla. Uses EMA rest-pose tracking + bounded spring-mass impulse so static CBBE/Wardrobe shapes NEVER stretch.	设置 5 个身体区域（胸部、臀部、大腿、腹部、男性生殖器，共 23 根骨骼）的晃动程度，从 0%（不动）到 250%（最大）；100%：游戏原样。CBBE 和衣柜的体型不会被拉伸。
 Scene	场景
 intimacy alignment	亲密场景对齐
-Auto-align scaled characters cleanly during bbc-mods intimacy (Pelvis / Oral / Hand contact detection) + manual X/Y/Z fine-tune (1 mm, 5 mm, 1 cm or 2 cm steps; ±100 cm, height ±150 cm; plus bindable align_* hotkeys).	在 bbc-mods 的亲密场景中自动对齐改变过大小的角色（骨盆 / 嘴 / 手接触），并可手动微调 X/Y/Z（每步 1 mm、5 mm、1 cm 或 2 cm；±100 cm，高度 ±150 cm；align_* 按键可自定义）。
 Clear Body Shape morphs (for CBBE)	清除体型（用于 CBBE）
 Removes any old MetaPed Body Shape morph pieces (e.g. Overall override, Breast/Butt/Hip morphs from prior presets) currently worn on this character and in saved Body Only profiles so CBBE / vi_body presets never flash or fight them. Keeps all clothes, hair, face, tattoos, and piercings.	从该角色及其“仅身体”档案中清除以前预设留下的游戏体型（例如整体、胸部、臀部、髋部），避免 CBBE / vi_body 预设闪烁。衣服、头发、脸、纹身和穿孔饰品都会保留。
 Remove earrings & piercings	摘下耳环和穿孔饰品
@@ -176,7 +175,7 @@ On: whenever an outfit or bbc-mods Naked wardrobe option leaves 0 wearable items
 Persist body & genital hair	保持身体和私密毛发
 On: automatically keeps your chosen body & genital hair (all 10 kinds, including shaved/removed) across startup, save loads, character switches, wardrobe edits, cutscenes, and bbc-mods Naked — without touching clothes or CBBE meshes.	开：在启动、读档、切换角色、衣柜、过场动画和 bbc-mods 裸体模式中保持所选的身体和私密毛发（全部 10 种，包括剃光），不影响衣服和 CBBE。
 Reset scale during intimacy	亲密场景中使用正常比例
-On (default): temporarily yields custom Height & Head Scale to 1.00x during bbc-mods / VISF intimacy scenes so props/watches stay aligned, then restores your scale when the scene ends. Off: keep your custom Body & Head Scale even during intimacy scenes.	开（默认）：在 bbc-mods / VISF 的亲密场景中，身高和头部恢复为 1.00x，让道具对齐，结束后再恢复你的比例。关：始终使用你的比例。
+On (default): temporarily yields custom Height & Head Scale to 1.00x during intimacy scenes so attached props stay aligned, then restores your scale when the scene ends. Off: keep your custom Body & Head Scale. Requires the companion add-on.	开（默认）：在亲密场景中，身高和头部恢复为 1.00x，让道具对齐，结束后再恢复你的比例。关：始终使用你的比例。需要配套附加组件。
 Revert moved-from-body pieces	还原从身体移出的部件
 View and move any 'Moved from the body' pieces (from custom_names.txt) back into the Body editor.	查看“从身体移出的部件”（custom_names.txt）中的物品，并把它们放回身体编辑器。
 Debug: rescan NPC clothes	调试：重新扫描 NPC 衣服
@@ -258,8 +257,6 @@ bbc-mods safe	可与 bbc-mods 同用
 {n} kinds	{n} 种
 Vanilla	原样
 {n} active	启用：{n}
-Auto ON	自动 开
-0 cm (Auto OFF)	0 cm（自动 关）
 Bring them back	换回来
 Undoes a replacement: this person is who they were before.	撤销替换：这个人恢复原来的身份。
 Replace this person with any person or animal in the game.	把这个人换成游戏中的任何人或动物。
@@ -481,7 +478,7 @@ Applied body preset: {}	已应用身体预设：{}
 Saved body preset for {who}: {}	已为 {who} 保存身体预设：{}
 Body Height Scale for {who}: {val_text} (range 0.50x to 2.00x). Left/Right or drag bar to scrub; Shift/LT fine, Ctrl/RT fast, R-Click/X reset.	{who} 的身高：{val_text}（0.50x 到 2.00x）。左右或拖动滑条；Shift/LT 微调，Ctrl/RT 快速，右键/X 重置。
 Body Height Scale	身高
-ON: temporarily yields Height & Head Scale to 1.00x during bbc-mods / Hot-CofVIe intimacy scenes so attached props stay aligned. OFF: keeps your custom Body & Head Scale during intimacy.	开：在 bbc-mods / Hot-CofVIe 的亲密场景中，身高和头部恢复为 1.00x，让道具对齐。关：保持你的比例。
+ON: temporarily yields Height & Head Scale to 1.00x during intimacy scenes so attached props stay aligned. OFF: keeps your custom Body & Head Scale. Requires the companion add-on.	开：在亲密场景中，身高和头部恢复为 1.00x，让道具对齐。关：保持你的比例。需要配套附加组件。
 Restore Height to Vanilla (1.00x)	恢复原来的身高（1.00x）
 Resets {who}'s height back to exact vanilla natural scale (1.00x) and removes any saved height override.	把 {who} 恢复到自然身高（1.00x），并清除保存的身高。
 Set {who}'s height to {label}.	把 {who} 的身高设为 {label}。
@@ -528,9 +525,6 @@ Jiggle: mirroring Master Jiggle to ALL 5 body parts	晃动：总滑块控制全�
 Jiggle: per-part independent mode active	晃动：每个区域单独设置
 Restored {who}'s jiggle to Vanilla (100%)	已恢复 {who} 原来的晃动（100%）
 {who} jiggle: {}%	{who} 的晃动：{}%
-Alignment step: {}	对齐步长：{}
-{who} alignment: {}	{who} 的对齐：{}
-Reset {who}'s scene alignment to 0 cm	{who} 的对齐已恢复为 0 cm
 {active}/38 active	启用：{active}/38
 Preset	预设
 {total} sliders	滑块：{total}
@@ -538,40 +532,11 @@ Preset	预设
 Face sculptor: {who}	面部塑形：{who}
 {who} face: {}	{who} 的脸：{}
 {} (range {}). Left/Right or drag bar to scrub; Shift/LT fine, Ctrl/RT fast, R-Click/X reset.	{}（范围 {}）。左右或拖动滑条；Shift/LT 微调，Ctrl/RT 快速，右键/X 重置。
-Disabled	已停用
-Yielding to 1.00x	已统一为 1.00x
-Standby	待命
-{:+.1} cm	{} cm
-Auto-align scaled peds in intimacy	自动对齐改变过大小的角色
-Status: {auto_status}. Detects live Pelvis<->Pelvis, Oral (Head<->Pelvis), and Hand<->Pelvis contact in vanilla space and smoothly aligns scaled characters (up to +/-{} cm).	状态：{auto_status}。检测骨盆对骨盆、嘴（头对骨盆）和手对骨盆的接触，并平滑对齐改变过大小的角色（最多 +/-{} cm）。
-Auto-align contact mode	对齐接触类型
-Cycles contact anchor detection: Auto (Pelvis / Oral / Hand), Pelvis<->Pelvis, Oral (Mouth<->Pelvis), or Hand<->Pelvis.	切换要检测的接触：自动（骨盆 / 嘴 / 手）、骨盆对骨盆、嘴对骨盆或手对骨盆。
-Auto-reset manual alignment on scene end	场景结束时重置手动对齐
-ON (default): automatically clears manual X/Y/Z alignment back to 0 cm when walking > 1.25 m away after a scene, entering a vehicle, or opening the Wardrobe.	开（默认）：场景结束后走开超过 1.25 m、进入载具或打开衣柜时，手动 X/Y/Z 对齐恢复为 0 cm。
-Targeting & diagnostic HUD	诊断显示
-Shows a live on-screen readout of active auto-align target, partner distance, bone gap (dx/dy/dz mm), applied auto-align offset vs max limit, and manual offset.	在屏幕上显示对齐目标、与对方的距离、骨骼间距（dx/dy/dz，单位 mm）、自动偏移及其上限，以及手动偏移。
-Height Offset (Z)	高度偏移（Z）
-Manual vertical offset for {who} (-150 cm to +150 cm), {step_lbl} per step; hold Shift / LT for 1/5 steps. Stacks additively with Auto-align.	{who} 的手动上下偏移（-150 cm 到 +150 cm），每步 {step_lbl}；按住 Shift / LT 为 1/5 步。会叠加在自动对齐上。
-Manual forward/back offset for {who} (-100 cm to +100 cm), {step_lbl} per step; hold Shift / LT for 1/5 steps. Stacks additively with Auto-align.	{who} 的手动前后偏移（-100 cm 到 +100 cm），每步 {step_lbl}；按住 Shift / LT 为 1/5 步。会叠加在自动对齐上。
-Manual left/right offset for {who} (-100 cm to +100 cm), {step_lbl} per step; hold Shift / LT for 1/5 steps. Stacks additively with Auto-align.	{who} 的手动左右偏移（-100 cm 到 +100 cm），每步 {step_lbl}；按住 Shift / LT 为 1/5 步。会叠加在自动对齐上。
-Reset Manual Alignment to 0 cm	手动对齐恢复为 0 cm
-Clears all manual X/Y/Z alignment offsets for {who}.	清除 {who} 的所有手动 X/Y/Z 偏移。
-Manual step size	手动步长
-How far one press moves the character, in this menu and with the align_* hotkeys: 1 mm, 5 mm (default), 1 cm or 2 cm. Select to cycle; also bindable as align_step.	在这个菜单中或用 align_* 按键每按一次，角色移动的距离：1 mm、5 mm（默认）、1 cm 或 2 cm。选择即可更改；也可以将 align_step 绑定到按键。
-Scene alignment: {who}	场景对齐：{who}
-Auto-align scaled peds in intimacy: ON	自动对齐角色：开
-Auto-align scaled peds in intimacy: OFF	自动对齐角色：关
-Auto-align contact mode: {}	对齐接触类型：{}
-Auto-reset alignment on scene end: ON	场景结束时重置对齐：开
-Auto-reset alignment on scene end: OFF	场景结束时重置对齐：关
-Auto-align targeting HUD: ON	对齐显示：开
-Auto-align targeting HUD: OFF	对齐显示：关
 Face Sculptor  ›  {who}	面部塑形  ›  {who}
 Body Sliders  ›  {who}	身体滑块  ›  {who}
 Body Scale  ›  {who}	身高  ›  {who}
 Head Size  ›  {who}	头部大小  ›  {who}
 5-Zone Jiggle  ›  {who}	晃动，5 个区域  ›  {who}
-Intimacy & Scene Alignment  ›  {who}	亲密场景对齐  ›  {who}
 Left/Right, D-Pad or Left Stick: ±1 (hold to scroll) | LT Fine / RT Fast | LB/RB Zoom | X Reset | B Back	左右、方向键或左摇杆：±1（按住：连续） | LT 微调 / RT 快速 | LB/RB 缩放 | X 重置 | B 返回
 [Worn]	[已穿]
 {worn_tag}{} ({} styles)	{worn_tag}{}（样式：{}）
@@ -1297,7 +1262,6 @@ Woman {#}	女性 {#}
 Man {#}	男性 {#}
 Type to search | Enter/A Select | B Back | F1 / L3+R3 Close	输入文字搜索 | Enter/A 选择 | B 返回 | F1 / L3+R3 关闭
 Enter/A Select | B Back | F1 / L3+R3 Close	Enter/A 选择 | B 返回 | F1 / L3+R3 关闭
-Scene / intimacy alignment	亲密场景对齐工具
 CBBE / External Body Mod compat	CBBE / 兼容外部身体 MOD
 Shave / remove genital & body hair	剃毛 / 去除私密和身体毛发
 Shave / Remove All	剃毛 / 全部去除
@@ -1312,8 +1276,6 @@ Esc: cancel	Esc：取消
 Butt / Glutes Jiggle	臀部 / 臀肌晃动
 Belly / Stomach Jiggle	肚子 / 腹部晃动
 Master / Breasts Jiggle	总体 / 胸部晃动
-Forward / Back Offset (Y)	前 / 后偏移（Y）
-Left / Right Offset (X)	左 / 右偏移（X）
 0% (Off / Frozen)	0%（关闭 / 不动）
 Auto (Pelvis / Oral / Hand)	自动（骨盆 / 嘴 / 手）
 Breast Height (Perk / Sag)	胸部高度（挺拔 / 下垂）

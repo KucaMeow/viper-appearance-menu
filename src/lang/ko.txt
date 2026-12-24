@@ -121,7 +121,6 @@ Jiggle physics (All 5 Zones)	흔들림 물리 (5구역)
 Tune live dynamic jiggle across ALL 5 body zones (Breasts, Butt/Glutes, Thighs, Belly/Stomach, Male Genitals — 23 verified GTA VI bones) from 0% (Frozen/Off) to 250% (Maximum), with 100% = Vanilla. Uses EMA rest-pose tracking + bounded spring-mass impulse so static CBBE/Wardrobe shapes NEVER stretch.	신체 5구역(가슴, 엉덩이, 허벅지, 배, 남성 성기, 뼈 23개)의 흔들림을 0%(고정)에서 250%(최대)까지 정합니다. 100%: 게임 기본. CBBE와 옷장의 체형은 늘어나지 않습니다.
 Scene	장면
 intimacy alignment	친밀한 장면 정렬
-Auto-align scaled characters cleanly during bbc-mods intimacy (Pelvis / Oral / Hand contact detection) + manual X/Y/Z fine-tune (1 mm, 5 mm, 1 cm or 2 cm steps; ±100 cm, height ±150 cm; plus bindable align_* hotkeys).	bbc-mods의 친밀한 장면에서 크기가 바뀐 캐릭터를 자동으로 맞춥니다(골반 / 입 / 손 접촉). X/Y/Z 수동 미세 조정 가능(간격 1 mm, 5 mm, 1 cm, 2 cm; ±100 cm, 높이 ±150 cm; align_* 키 지정 가능).
 Clear Body Shape morphs (for CBBE)	체형 지우기 (CBBE용)
 Removes any old MetaPed Body Shape morph pieces (e.g. Overall override, Breast/Butt/Hip morphs from prior presets) currently worn on this character and in saved Body Only profiles so CBBE / vi_body presets never flash or fight them. Keeps all clothes, hair, face, tattoos, and piercings.	이전 프리셋에서 남은 게임 체형(예: 전체, 가슴, 엉덩이, 골반)을 이 캐릭터와 신체만 프로필에서 지워 CBBE / vi_body 프리셋이 깜박이지 않게 합니다. 옷, 머리, 얼굴, 문신, 피어싱은 그대로 둡니다.
 Remove earrings & piercings	귀걸이와 피어싱 빼기
@@ -176,7 +175,7 @@ On: whenever an outfit or bbc-mods Naked wardrobe option leaves 0 wearable items
 Persist body & genital hair	체모와 음모 유지
 On: automatically keeps your chosen body & genital hair (all 10 kinds, including shaved/removed) across startup, save loads, character switches, wardrobe edits, cutscenes, and bbc-mods Naked — without touching clothes or CBBE meshes.	켜짐: 고른 체모와 음모(면도 포함 10종 모두)를 시작, 불러오기, 캐릭터 전환, 옷장, 컷신, bbc-mods 알몸 모드에서도 유지합니다. 옷과 CBBE는 건드리지 않습니다.
 Reset scale during intimacy	친밀한 장면에서 기본 크기
-On (default): temporarily yields custom Height & Head Scale to 1.00x during bbc-mods / VISF intimacy scenes so props/watches stay aligned, then restores your scale when the scene ends. Off: keep your custom Body & Head Scale even during intimacy scenes.	켜짐(기본): bbc-mods / VISF의 친밀한 장면에서 키와 머리를 1.00x로 되돌려 소품을 맞추고, 끝나면 설정한 크기로 돌아갑니다. 꺼짐: 설정한 크기를 유지합니다.
+On (default): temporarily yields custom Height & Head Scale to 1.00x during intimacy scenes so attached props stay aligned, then restores your scale when the scene ends. Off: keep your custom Body & Head Scale. Requires the companion add-on.	켜짐(기본): 친밀한 장면에서 키와 머리를 1.00x로 되돌려 소품을 맞추고, 끝나면 설정한 크기로 돌아갑니다. 꺼짐: 설정한 크기를 유지합니다. 추가 애드온이 필요합니다.
 Revert moved-from-body pieces	신체에서 옮긴 것 되돌리기
 View and move any 'Moved from the body' pieces (from custom_names.txt) back into the Body editor.	‘신체에서 옮긴 것’(custom_names.txt)에 있는 항목을 보고 신체 편집기로 되돌립니다.
 Debug: rescan NPC clothes	디버그: NPC 옷 다시 스캔
@@ -258,8 +257,6 @@ bbc-mods safe	bbc-mods와 안전
 {n} kinds	{n}종
 Vanilla	원본
 {n} active	활성: {n}
-Auto ON	자동 켜짐
-0 cm (Auto OFF)	0 cm (자동 꺼짐)
 Bring them back	되돌리기
 Undoes a replacement: this person is who they were before.	바꾸기를 취소합니다. 이 사람이 원래 모습으로 돌아갑니다.
 Replace this person with any person or animal in the game.	이 사람을 게임 속 어떤 사람이나 동물로든 바꿉니다.
@@ -481,7 +478,7 @@ Applied body preset: {}	신체 프리셋 적용: {}
 Saved body preset for {who}: {}	{who}용 신체 프리셋 저장: {}
 Body Height Scale for {who}: {val_text} (range 0.50x to 2.00x). Left/Right or drag bar to scrub; Shift/LT fine, Ctrl/RT fast, R-Click/X reset.	{who}의 키: {val_text} (0.50x ~ 2.00x). 좌우 또는 막대 끌기. Shift/LT 미세, Ctrl/RT 빠르게, 오른쪽 클릭/X 초기화.
 Body Height Scale	몸 키
-ON: temporarily yields Height & Head Scale to 1.00x during bbc-mods / Hot-CofVIe intimacy scenes so attached props stay aligned. OFF: keeps your custom Body & Head Scale during intimacy.	켜짐: bbc-mods / Hot-CofVIe의 친밀한 장면에서 키와 머리를 1.00x로 되돌려 소품을 맞춥니다. 꺼짐: 설정한 크기를 유지합니다.
+ON: temporarily yields Height & Head Scale to 1.00x during intimacy scenes so attached props stay aligned. OFF: keeps your custom Body & Head Scale. Requires the companion add-on.	켜짐: 친밀한 장면에서 키와 머리를 1.00x로 되돌려 소품을 맞춥니다. 꺼짐: 설정한 크기를 유지합니다. 추가 애드온이 필요합니다.
 Restore Height to Vanilla (1.00x)	원래 키로 되돌리기 (1.00x)
 Resets {who}'s height back to exact vanilla natural scale (1.00x) and removes any saved height override.	{who}의 키를 원래대로(1.00x) 되돌리고 저장된 키를 지웁니다.
 Set {who}'s height to {label}.	{who}의 키를 {label}(으)로 정합니다.
@@ -528,9 +525,6 @@ Jiggle: mirroring Master Jiggle to ALL 5 body parts	흔들림: 전체 슬라이�
 Jiggle: per-part independent mode active	흔들림: 구역마다 따로 정합니다
 Restored {who}'s jiggle to Vanilla (100%)	{who}의 흔들림을 원래대로 되돌렸습니다 (100%)
 {who} jiggle: {}%	{who}의 흔들림: {}%
-Alignment step: {}	정렬 간격: {}
-{who} alignment: {}	{who}의 정렬: {}
-Reset {who}'s scene alignment to 0 cm	{who}의 정렬을 0 cm로 되돌렸습니다
 {active}/38 active	활성: {active}/38
 Preset	프리셋
 {total} sliders	슬라이더: {total}
@@ -538,40 +532,11 @@ Preset	프리셋
 Face sculptor: {who}	얼굴 조각기: {who}
 {who} face: {}	{who}의 얼굴: {}
 {} (range {}). Left/Right or drag bar to scrub; Shift/LT fine, Ctrl/RT fast, R-Click/X reset.	{} (범위 {}). 좌우 또는 막대 끌기. Shift/LT 미세, Ctrl/RT 빠르게, 오른쪽 클릭/X 초기화.
-Disabled	사용 안 함
-Yielding to 1.00x	1.00x로 맞춤
-Standby	대기
-{:+.1} cm	{} cm
-Auto-align scaled peds in intimacy	크기가 바뀐 캐릭터 자동 정렬
-Status: {auto_status}. Detects live Pelvis<->Pelvis, Oral (Head<->Pelvis), and Hand<->Pelvis contact in vanilla space and smoothly aligns scaled characters (up to +/-{} cm).	상태: {auto_status}. 골반-골반, 입(머리-골반), 손-골반 접촉을 감지해 크기가 바뀐 캐릭터를 부드럽게 맞춥니다(최대 +/-{} cm).
-Auto-align contact mode	정렬 접촉 종류
-Cycles contact anchor detection: Auto (Pelvis / Oral / Hand), Pelvis<->Pelvis, Oral (Mouth<->Pelvis), or Hand<->Pelvis.	감지할 접촉을 바꿉니다: 자동(골반 / 입 / 손), 골반-골반, 입-골반, 손-골반.
-Auto-reset manual alignment on scene end	장면이 끝나면 수동 정렬 초기화
-ON (default): automatically clears manual X/Y/Z alignment back to 0 cm when walking > 1.25 m away after a scene, entering a vehicle, or opening the Wardrobe.	켜짐(기본): 장면 뒤 1.25 m 넘게 떨어지거나 차량에 타거나 옷장을 열면 X/Y/Z 수동 정렬을 0 cm로 되돌립니다.
-Targeting & diagnostic HUD	진단 화면
-Shows a live on-screen readout of active auto-align target, partner distance, bone gap (dx/dy/dz mm), applied auto-align offset vs max limit, and manual offset.	정렬 목표, 상대와의 거리, 뼈 간격(dx/dy/dz, mm), 자동 이동과 한도, 수동 이동을 화면에 표시합니다.
-Height Offset (Z)	높이 이동 (Z)
-Manual vertical offset for {who} (-150 cm to +150 cm), {step_lbl} per step; hold Shift / LT for 1/5 steps. Stacks additively with Auto-align.	{who}의 수동 상하 이동(-150 cm ~ +150 cm), 한 번에 {step_lbl}. Shift / LT를 누르고 있으면 1/5 간격. 자동 정렬에 더해집니다.
-Manual forward/back offset for {who} (-100 cm to +100 cm), {step_lbl} per step; hold Shift / LT for 1/5 steps. Stacks additively with Auto-align.	{who}의 수동 앞뒤 이동(-100 cm ~ +100 cm), 한 번에 {step_lbl}. Shift / LT를 누르고 있으면 1/5 간격. 자동 정렬에 더해집니다.
-Manual left/right offset for {who} (-100 cm to +100 cm), {step_lbl} per step; hold Shift / LT for 1/5 steps. Stacks additively with Auto-align.	{who}의 수동 좌우 이동(-100 cm ~ +100 cm), 한 번에 {step_lbl}. Shift / LT를 누르고 있으면 1/5 간격. 자동 정렬에 더해집니다.
-Reset Manual Alignment to 0 cm	수동 정렬을 0 cm로
-Clears all manual X/Y/Z alignment offsets for {who}.	{who}의 X/Y/Z 수동 이동을 모두 지웁니다.
-Manual step size	수동 간격
-How far one press moves the character, in this menu and with the align_* hotkeys: 1 mm, 5 mm (default), 1 cm or 2 cm. Select to cycle; also bindable as align_step.	이 메뉴와 align_* 키로 한 번 누를 때 캐릭터가 움직이는 거리입니다: 1 mm, 5 mm(기본), 1 cm, 2 cm. 고르면 바뀌며 align_step으로 키를 지정할 수도 있습니다.
-Scene alignment: {who}	장면 정렬: {who}
-Auto-align scaled peds in intimacy: ON	캐릭터 자동 정렬: 켜짐
-Auto-align scaled peds in intimacy: OFF	캐릭터 자동 정렬: 꺼짐
-Auto-align contact mode: {}	정렬 접촉 종류: {}
-Auto-reset alignment on scene end: ON	장면이 끝나면 정렬 초기화: 켜짐
-Auto-reset alignment on scene end: OFF	장면이 끝나면 정렬 초기화: 꺼짐
-Auto-align targeting HUD: ON	정렬 화면: 켜짐
-Auto-align targeting HUD: OFF	정렬 화면: 꺼짐
 Face Sculptor  ›  {who}	얼굴 조각기  ›  {who}
 Body Sliders  ›  {who}	신체 슬라이더  ›  {who}
 Body Scale  ›  {who}	몸 키  ›  {who}
 Head Size  ›  {who}	머리 크기  ›  {who}
 5-Zone Jiggle  ›  {who}	흔들림, 5구역  ›  {who}
-Intimacy & Scene Alignment  ›  {who}	친밀한 장면 정렬  ›  {who}
 Left/Right, D-Pad or Left Stick: ±1 (hold to scroll) | LT Fine / RT Fast | LB/RB Zoom | X Reset | B Back	좌우, 방향 패드 또는 왼쪽 스틱: ±1 (길게: 연속) | LT 미세 / RT 빠르게 | LB/RB 확대 | X 초기화 | B 뒤로
 [Worn]	[착용 중]
 {worn_tag}{} ({} styles)	{worn_tag}{} (스타일: {})
@@ -1297,7 +1262,6 @@ Woman {#}	여성 {#}
 Man {#}	남성 {#}
 Type to search | Enter/A Select | B Back | F1 / L3+R3 Close	입력하여 검색 | Enter/A 선택 | B 뒤로 | F1 / L3+R3 닫기
 Enter/A Select | B Back | F1 / L3+R3 Close	Enter/A 선택 | B 뒤로 | F1 / L3+R3 닫기
-Scene / intimacy alignment	친밀한 장면 정렬 도구
 CBBE / External Body Mod compat	CBBE / 외부 신체 모드 호환
 Shave / remove genital & body hair	면도 / 음모와 체모 없애기
 Shave / Remove All	면도 / 모두 없애기
@@ -1312,8 +1276,6 @@ Esc: cancel	Esc: 취소
 Butt / Glutes Jiggle	엉덩이 / 둔부 흔들림
 Belly / Stomach Jiggle	배 / 복부 흔들림
 Master / Breasts Jiggle	전체 / 가슴 흔들림
-Forward / Back Offset (Y)	앞 / 뒤 이동 (Y)
-Left / Right Offset (X)	왼쪽 / 오른쪽 이동 (X)
 0% (Off / Frozen)	0% (끔 / 고정)
 Auto (Pelvis / Oral / Hand)	자동 (골반 / 입 / 손)
 Breast Height (Perk / Sag)	가슴 높이 (올라감 / 처짐)

@@ -6,6 +6,10 @@ release/
 *.zip
 *.swf
 
+# Embedded BBC bundle payload & in-tree private BBC source (maintained locally, never pushed to public repo)
+bbc_bundle/*.vbbc
+bbc_src/
+
 # Logs and temporary files
 *.log
 *.tmp

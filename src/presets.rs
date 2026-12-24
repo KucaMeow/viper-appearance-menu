@@ -1890,6 +1890,7 @@ impl Wardrobe {
             viper::log!("appearance: {}", hold.describe());
         }
         let held = self.coexist.hold().is_some();
+        crate::coexist::set_rig_hold_active(held);
         crate::coexist::set_auto_restores_paused(held || !self.preset_mode.auto_apply());
         if held {
             self.persist_steady = [None, None];
@@ -2100,6 +2101,9 @@ impl Wardrobe {
             crate::wardrobe_native::is_in_wardrobe() || crate::height::is_shop_menu_active();
         crate::fallback_guard::publish_player_context(addr, in_wardrobe_or_shop);
 
+        let live_catalog_count = crate::catalog::count().unwrap_or(0);
+        let catalog_ready = !self.pieces.is_empty() || live_catalog_count > 0;
+
         if in_wardrobe_or_shop
             || self.menu_open
             || self.busy.is_some()
@@ -2114,7 +2118,7 @@ impl Wardrobe {
             // to the outfit the player intentionally equips so exiting Wardrobe never reverts a
             // newly picked outfit (and exiting `OUTFITS -> Naked` protects Naked on motel exit!).
             if (in_wardrobe_or_shop || self.menu_open)
-                && !self.pieces.is_empty()
+                && catalog_ready
                 && !g.cutscene_active()
             {
                 if let Ok(model) = me.model() {
@@ -2122,6 +2126,7 @@ impl Wardrobe {
                         crate::fallback_guard::publish_lead_ped(slot, addr);
                         if let Some(live_items) = Self::snapshot_outfit_items(g, &me) {
                             let mut wd = core::mem::take(&mut self.fallback_watchdog);
+                            let had_before = wd.has_baseline(slot);
                             wd.record_valid_outfit(
                                 slot,
                                 model.hash(),
@@ -2130,6 +2135,13 @@ impl Wardrobe {
                                 |h| self.piece_kind_of(h),
                                 |h| self.is_identity_hash(h),
                             );
+                            if !had_before && wd.has_baseline(slot) {
+                                viper::log!(
+                                    "fallback_guard: watchdog active (slot={slot}, items={}, live_catalog={live_catalog_count}, indexed={}, src=wardrobe)",
+                                    live_items.len(),
+                                    self.pieces.len(),
+                                );
+                            }
                             self.fallback_watchdog = wd;
                         }
                     }
@@ -2142,12 +2154,14 @@ impl Wardrobe {
             return;
         }
 
-        // CharEdit (or another mod's big rig) owns the look, or Preset & persist mode is Off:
-        // never "restore" over the current outfit.
-        if self.coexist.hold().is_some() || !self.preset_mode.auto_apply() {
+        // CharEdit (or another mod's big rig) owns the look: never "restore" over it.
+        if self.coexist.hold().is_some() {
             self.watchdog_last_ext_gen = crate::fallback_guard::external_apply_gen();
             return;
         }
+        // In `PresetMode::Off`, never auto-apply presets or attach an unwanted anchor accessory,
+        // but still catch GTA VI's forced motel-exit `naked -> stock fallback outfit` swap.
+        let naked_fallback_only = !self.preset_mode.auto_apply();
 
         let ext_gen = crate::fallback_guard::external_apply_gen();
         let ext_changed = ext_gen != self.watchdog_last_ext_gen;
@@ -2176,10 +2190,10 @@ impl Wardrobe {
             return;
         }
         let Some(current_items) = Self::snapshot_outfit_items(g, &me) else { return };
-        let catalog_ready = !self.pieces.is_empty();
-        let keep_anchor = self.sliders.keep_anchor_accessory;
+        let keep_anchor = !naked_fallback_only && self.sliders.keep_anchor_accessory;
         let ext_outfit_mod = crate::fallback_guard::external_outfit_mod_active();
         let mut wd = core::mem::take(&mut self.fallback_watchdog);
+        let had_before = wd.has_baseline(slot);
         let action = wd.evaluate(
             slot,
             model.hash(),
@@ -2188,11 +2202,19 @@ impl Wardrobe {
             ext_gen,
             just_exited,
             ext_outfit_mod,
+            naked_fallback_only,
             now,
             keep_anchor,
             |h| self.piece_kind_of(h),
             |h| self.is_identity_hash(h),
         );
+        if !had_before && wd.has_baseline(slot) {
+            viper::log!(
+                "fallback_guard: watchdog active (slot={slot}, items={}, live_catalog={live_catalog_count}, indexed={}, off_mode={naked_fallback_only})",
+                current_items.len(),
+                self.pieces.len(),
+            );
+        }
         self.fallback_watchdog = wd;
         match action {
             Some(crate::fallback_guard::FallbackAction::AttachAnchor) => {
@@ -2215,9 +2237,11 @@ impl Wardrobe {
                 }
             }
             Some(crate::fallback_guard::FallbackAction::RestoreLastValid(mut saved)) => {
-                let _ = self.ensure_anchor_on_target(g, who, &current_items, &mut saved);
+                if !naked_fallback_only {
+                    let _ = self.ensure_anchor_on_target(g, who, &current_items, &mut saved);
+                }
                 viper::log!(
-                    "fallback_guard: blocked sudden fallback outfit swap on slot={slot} (restoring {} items, ext={ext_changed}, exit={just_exited}, ext_mod={ext_outfit_mod})",
+                    "fallback_guard: blocked sudden fallback outfit swap on slot={slot} (restoring {} items, ext={ext_changed}, exit={just_exited}, ext_mod={ext_outfit_mod}, off_mode={naked_fallback_only})",
                     saved.len(),
                 );
                 let _ = self.change_from_restore_silent(

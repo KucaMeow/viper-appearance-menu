@@ -10,6 +10,7 @@ mod about;
 mod anchor;
 mod lang;
 mod animal;
+mod bbc_bundle;
 mod bbc_host;
 mod body_hair;
 mod coexist;
@@ -23,7 +24,6 @@ mod face_sculpt;
 mod fallback_guard;
 mod guard;
 mod hair_hit;
-mod hotcofvie_detect;
 mod height;
 mod holster;
 mod safe_mem;
@@ -71,15 +71,49 @@ use profile::{PresetMode, ProfileStore, TargetCharacter};
 #[cfg(not(test))]
 viper::register!(register);
 
+static POST_BBC_HOOKS_INSTALLED: AtomicBool = AtomicBool::new(false);
+
+fn ensure_mod_log_file() {
+    #[cfg(all(not(test), target_os = "windows", target_arch = "x86_64"))]
+    {
+        if !viper_rt::log::has_file() {
+            let dir = viper_rt::sys::exe_dir();
+            if !dir.is_empty() {
+                let mods_dir = viper_rt::sys::WidePath::join(&[&dir], "mods");
+                let _ = viper_rt::sys::create_dir(&mods_dir);
+                let log_path = viper_rt::sys::WidePath::join(&[&dir], "mods\\viper_appearance_menu.log");
+                viper_rt::log::init(Some(&log_path));
+            }
+        }
+    }
+    viper::log!(
+        "appearance_menu v{}: startup (log={}, file={})",
+        env!("CARGO_PKG_VERSION"),
+        viper::log_file_name(),
+        viper_rt::log::has_file()
+    );
+}
+
 fn register(m: &mut Mod) {
+    ensure_mod_log_file();
     // Arm our zero-syscall leaf-asm VEH memory guard FIRST so every pointer walk in face_mesh,
-    // face_sculpt, hair_hit, and fallback_guard runs with zero ReadProcessMemory/VirtualQuery cost.
+    // face_sculpt, hair_hit, bbc_host, and fallback_guard runs with zero ReadProcessMemory/VirtualQuery cost.
     safe_mem::install();
-    // Native BBC Mods plugin host (`mods\bbc\*.dll`): loads real `bbc_mods.dll`, `vi_body.dll`,
-    // `mandy_overhaul.dll`, `lucia_emotes.dll`, etc. FIRST — BEFORE `guard::start()` or any other
-    // hook touches `+0x65FB0` (`ItemDef`), so VISF (`intimacy`) always passes its entry-byte check!
+    // Native SFW Studio plugin host (`mods\bbc\*.dll`): embeds `bbc_sfw.dll` (SFW Character Swap
+    // for Lucia/Mandy/Vicki + Wardrobe tab), `vi_body.dll` (Body Studio / VICBBE), and
+    // `lucia_emotes.dll`. When an optional companion add-on is patched into `.viper`, defer BOTH
+    // plugin attachment AND all post-BBC hooks (`sliders`, `wardrobe_native`, `height`, `skel_guard`,
+    // `hair_hit`) until the companion loads `bbc_mods.dll` moments later during `viper_early_init`
+    // (and signals `am_on_companion_ready`), guaranteeing the exact `bbc_mods -> AM::height -> companion`
+    // hook chain order with zero scale-fighting!
     let load_bbc_plugins = m.setting_bool("load_bbc_plugins").unwrap_or(true);
-    bbc_host::install(load_bbc_plugins);
+    let bbc_bundled = m.setting_bool("bbc_bundled").unwrap_or(true);
+    let defer_for_companion = load_bbc_plugins && bbc_host::should_defer_for_companion();
+    if defer_for_companion {
+        viper::log!(
+            "bbc_host: companion add-on detected in .viper — deferring SFW plugin load & post-BBC hooks until companion signals ready"
+        );
+    }
     // Before any save is loaded: saves may name custom pieces (leaves `+0x65FB0` pristine if 0 custom pieces!).
     guard::start();
     let kept = keep::start();
@@ -106,9 +140,6 @@ fn register(m: &mut Mod) {
     let keep_anchor_toml = m.setting_bool("keep_anchor_accessory");
     let persist_bh_toml = m.setting_bool("persist_body_hair");
     let yield_intimacy_toml = m.setting_bool("yield_scale_in_intimacy");
-    let auto_align_toml = m.setting_bool("auto_align_intimacy");
-    let auto_reset_align_toml = m.setting_bool("auto_reset_align_on_exit");
-    let align_mode_toml = m.setting("align_contact_mode").and_then(height::AlignContactMode::parse_key);
     let height_jason_toml = m.setting("height_jason").and_then(height::parse_value);
     let height_lucia_toml = m.setting("height_lucia").and_then(height::parse_value);
     let head_jason_toml = m.setting("head_jason").and_then(height::parse_head_value);
@@ -122,20 +153,85 @@ fn register(m: &mut Mod) {
         keep_anchor_toml,
         persist_bh_toml,
         yield_intimacy_toml,
-        auto_align_toml,
-        auto_reset_align_toml,
-        align_mode_toml,
+        None,
+        None,
+        None,
         [height_jason_toml, height_lucia_toml],
         [head_jason_toml, head_lucia_toml],
         [jiggle_jason_toml, jiggle_lucia_toml],
     );
-    sliders::install(sliders_store.cbbe_compat);
-    wardrobe_native::install(sliders_store.native_wardrobe);
-    height::install();
-    skel_guard::install();
-    hair_hit::install();
+    let cbbe_compat_mode = sliders_store.cbbe_compat;
+    let native_wardrobe_on = sliders_store.native_wardrobe;
+    let install_post_bbc = move || {
+        if POST_BBC_HOOKS_INSTALLED.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        bbc_host::install(load_bbc_plugins, bbc_bundled);
+        fallback_guard::install_detector();
+        sliders::install(cbbe_compat_mode);
+        wardrobe_native::install(native_wardrobe_on);
+        height::install();
+        skel_guard::install();
+        hair_hit::install();
+        viper::log!("appearance_menu: post-BBC hooks installed (bbc -> fallback_guard -> sliders -> wardrobe_native -> height -> skel_guard -> hair_hit)");
+    };
+    if !defer_for_companion {
+        install_post_bbc();
+    }
+    // Companion handshake export: invoked synchronously by an optional companion add-on right
+    // after it loads `bbc_mods.dll` during `viper_early_init`, ensuring AM's `height` & `wardrobe_native`
+    // hooks ALWAYS chain AFTER `bbc_mods.dll` (`anchor_ped_matrix` never overwrites custom scale!).
+    m.export(
+        "am_on_companion_ready",
+        "Attach SFW Studio plugins and post-BBC hooks after companion runtime initializes.",
+        move |_g, _args| {
+            install_post_bbc();
+            Ok(Args::new().with(true))
+        },
+    );
+    // Companion state & alignment exports (works identically in statically patched and hot-reloaded builds).
+    m.export(
+        "am_get_state",
+        "Returns (menu_open, yield_scale_in_intimacy, jason_scale, lucia_scale, j_shift_x/y/z_mm, l_shift_x/y/z_mm, male_genital_length_scale, male_genital_girth_scale, female_genital_equipped).",
+        |_g, _args| {
+            let sh0 = height::last_shift_mm(0);
+            let sh1 = height::last_shift_mm(1);
+            let (male_len, male_girth) = bbc_host::external_male_genital_scales();
+            Ok(Args::new()
+                .with(bbc_host::menu_or_preview_open())
+                .with(bbc_host::yield_in_intimacy_enabled())
+                .with(f64::from(bbc_host::external_slot_scale(0)))
+                .with(f64::from(bbc_host::external_slot_scale(1)))
+                .with(i64::from(sh0[0]))
+                .with(i64::from(sh0[1]))
+                .with(i64::from(sh0[2]))
+                .with(i64::from(sh1[0]))
+                .with(i64::from(sh1[1]))
+                .with(i64::from(sh1[2]))
+                .with(f64::from(male_len))
+                .with(f64::from(male_girth))
+                .with(bbc_host::external_female_genital_equipped()))
+        },
+    );
+    m.export(
+        "am_set_align",
+        "Sets external (slot, mx, my, mz, ax, ay, az, flags) alignment & intimacy yield state.",
+        |_g, args| {
+            let slot = args.int(0).unwrap_or(-1);
+            if slot == 0 || slot == 1 {
+                let mx = args.int(1).unwrap_or(0) as i32;
+                let my = args.int(2).unwrap_or(0) as i32;
+                let mz = args.int(3).unwrap_or(0) as i32;
+                let ax = args.int(4).unwrap_or(0) as i32;
+                let ay = args.int(5).unwrap_or(0) as i32;
+                let az = args.int(6).unwrap_or(0) as i32;
+                let flags = args.int(7).unwrap_or(0) as u32;
+                bbc_host::am_set_external_align(slot as u32, mx, my, mz, ax, ay, az, flags);
+            }
+            Ok(Args::new())
+        },
+    );
     camera::install();
-    fallback_guard::install_detector();
     studio_mouse::install();
     let wardrobe = Wardrobe {
         mine_only: m.setting_bool("only_my_character").unwrap_or(true),
@@ -220,6 +316,12 @@ fn register(m: &mut Mod) {
     }
     let w_pin = wardrobe.clone();
     m.on_start(move |g| {
+        // Safety fallback: if a companion was detected but never signalled `am_on_companion_ready`,
+        // ensure SFW plugins and all post-BBC hooks still initialize cleanly.
+        if !POST_BBC_HOOKS_INSTALLED.load(Ordering::Acquire) {
+            viper::log!("appearance_menu: companion handshake did not fire before on_start — running post-BBC hooks fallback");
+            install_post_bbc();
+        }
         if let Ok(mut w) = w_pin.try_borrow_mut() {
             w.read_presets(g);
             w.read_favorites(g);
@@ -303,35 +405,6 @@ fn register(m: &mut Mod) {
         let w = wardrobe.clone();
         m.unbound_action("restore", move |g| w.borrow_mut().put_back(g));
     }
-    // One step of the chosen size (`align_step`, Scene alignment > Manual step size) per press.
-    for &(key_name, axis, dir) in &[
-        ("align_up", 2usize, 1i32),
-        ("align_down", 2, -1),
-        ("align_fwd", 1, 1),
-        ("align_back", 1, -1),
-        ("align_left", 0, -1),
-        ("align_right", 0, 1),
-    ] {
-        let w = wardrobe.clone();
-        m.unbound_action(key_name, move |g| {
-            w.borrow_mut().step_scene_align(g, axis, dir);
-            Ok(())
-        });
-    }
-    {
-        let w = wardrobe.clone();
-        m.unbound_action("align_reset", move |g| {
-            w.borrow_mut().reset_scene_align(g);
-            Ok(())
-        });
-    }
-    {
-        let w = wardrobe.clone();
-        m.unbound_action("align_step", move |g| {
-            w.borrow_mut().cycle_align_step(g);
-            Ok(())
-        });
-    }
     m.on_start(|g| {
         lang::follow();
         g.every(1000, |_| {
@@ -370,6 +443,7 @@ impl MenuHandler for SharedMenu {
         perf::report_until(u64::MAX);
         let mut w = self.0.borrow_mut();
         w.menu_open = true;
+        w.sync_vi_body_external_edit_gate();
         w.opened_on_phone = height::is_cellphone_active();
         if w.opened_on_phone {
             viper::log!(
@@ -438,6 +512,7 @@ impl MenuHandler for SharedMenu {
         w.camera.off(g);
         w.free_other(g);
         w.offline_slot = None;
+        w.sync_vi_body_external_edit_gate();
     }
 }
 
@@ -709,7 +784,7 @@ fn title(t: &str) -> String {
 fn studio_slider_page(id: u32) -> bool {
     matches!(
         id,
-        SLIDER_CAT | HEIGHT_EDIT | HEAD_SCALE_EDIT | JIGGLE_EDIT | ALIGN_EDIT | FACE_SCULPT_CAT
+        SLIDER_CAT | HEIGHT_EDIT | HEAD_SCALE_EDIT | JIGGLE_EDIT | FACE_SCULPT_CAT
     )
 }
 
@@ -736,7 +811,6 @@ fn clothes_page(id: u32, group: Group) -> bool {
             | HEIGHT_EDIT
             | HEAD_SCALE_EDIT
             | JIGGLE_EDIT
-            | ALIGN_EDIT
             | FACE_SCULPT
             | FACE_SCULPT_CAT
     ) || ((TREE..TREE_END).contains(&id)
@@ -1250,9 +1324,6 @@ struct Wardrobe {
     /// Last timestamp (ms) the single shared world-ped scan ran (`500 ms` interval, invalidated
     /// immediately on player address / scale change so regular frames do ZERO `g.peds()` walks!).
     world_ped_poll_ms: u64,
-    /// Last timestamp (ms) `auto_align_intimacy` ran a nearby-partner check (`100 ms` interval,
-    /// gated strictly on non-vanilla body height!).
-    auto_align_poll_ms: u64,
     /// Last observed live player entity address (invalidates world-ped caches on switch/respawn).
     cached_player_addr: usize,
     /// Last observed live player `draw_handler` (`ped + 0x28`), invalidated immediately on
@@ -1275,32 +1346,15 @@ struct Wardrobe {
     /// `true` when Appearance Menu was opened while GTA VI's native 3D cellphone (e.g. VIper Phone OS)
     /// is active. Clothing categories and piece browsers use the main screen instead of the phone glass.
     opened_on_phone: bool,
-    /// World position recorded when the player manually nudged Scene/Intimacy alignment per slot,
-    /// used by `auto_reset_align_on_exit` to clear manual offsets once they walk away / enter a vehicle.
-    align_anchor_pos: [Option<[f32; 3]>; 2],
     /// World position recorded when `wardrobe_native::is_in_wardrobe()` became true, used to clear
     /// stale `IN_WARDROBE` state if the player left Wardrobe without firing an exit hotkey event.
     wardrobe_open_pos: Option<[f32; 3]>,
-    /// Throttled timestamp (ms) per slot for auto-align diagnostic logs when a partner is nearby.
-    auto_align_diag_ms: [u64; 2],
-    /// When `true`, displays a live Auto-Align Targeting & Diagnostic HUD on screen.
-    align_hud: bool,
-    /// Last timestamp (ms) the targeting HUD was refreshed.
-    align_hud_last_ms: u64,
-    /// Last `(mtime, size)` observed on `bbc-mods.log` for zero-cost animation-name polling.
-    bbc_log_stamp: (u64, u64),
-    /// Last `(mtime, size)` observed on `plugins\hotcofvie\hotcofvie.log` for Hot-CofVIe scenes.
-    hotcofvie_log_stamp: (u64, u64),
-    /// Last timestamp (ms) intimacy logs were polled for active stage names.
-    bbc_log_poll_ms: u64,
-    /// Latest parsed `bbc-mods` / `VISF` intimacy animation-name hints per protagonist slot (`[Jason, Lucia]`).
-    bbc_anim_hints: [Option<height::AnimSceneHint>; 2],
-    /// Stateful Hot-CofVIe v1.3.0 scene, in-car, and post-scene bed cuddle tracker (500 ms grace).
-    hc_tracker: height::HotCofvieTracker,
+    /// Last menu/preview open state broadcast on the VIper bus (`am:menu_state`).
+    last_bus_menu_open: bool,
     /// One-shot log guard per protagonist slot (`[Jason, Lucia]`) when custom height applies live.
     height_apply_logged: [bool; 2],
-    /// Per-protagonist external matrix-lock yield guard (detects VISF/intimacy `anchor_ped_matrix`
-    /// clamping `+0x5C/+0x6C` to `0.0`, yields cleanly during the scene, and restores on exit).
+    /// Per-protagonist external matrix-lock yield guard (detects external scene anchors clamping
+    /// `CPed +0x5C/+0x6C` to `0.0`, yields cleanly during the scene, and restores on exit).
     height_lock_guards: [height::ExternalLockGuard; 2],
     /// Last outfit explicitly committed from inside the native safehouse wardrobe `"Appearance Menu"` tab,
     /// verified once right after Wardrobe exit so GTA VI's exit script cannot overwrite committed edits.
@@ -1417,7 +1471,6 @@ const MOVED_FROM_BODY: u32 = 28;
 const HEIGHT_EDIT: u32 = 29;
 const HEAD_SCALE_EDIT: u32 = 30;
 const JIGGLE_EDIT: u32 = 31;
-const ALIGN_EDIT: u32 = 32;
 const FACE_SCULPT: u32 = 33;
 const FACE_SCULPT_CAT: u32 = 35;
 /// What is worn and kept, and whether the game's wardrobe has it.
@@ -1600,7 +1653,6 @@ enum Go {
     HeadScale,
     FaceSculpt,
     BreastJiggle,
-    SceneAlign,
     ClearBodyShapeMorphs,
     ClearPiercings,
     ShaveBodyHair,
@@ -1662,7 +1714,6 @@ const BODY_ROWS: Branch = &[
     (Go::HeadScale, "Head size scale", "Scale head size independently from 25% (Pinhead) to 300% (Donkey Kong Mode), or restore to Vanilla (100%). Scales SKEL_Head and all face/eye/hair descendants cleanly after CBBE / vi_body."),
     (Go::FaceSculpt, "Face sculptor", "38 face sliders: 17 LOD0 head-mesh sliders (jaw, chin, cheeks, nose, lips) + 21 skinned face bones (head shape, eyes, ears, teeth, neck) with cutscene persistence. Works alongside CBBE / vi_body and Head Size Scale!"),
     (Go::BreastJiggle, "Jiggle physics (All 5 Zones)", "Tune live dynamic jiggle across ALL 5 body zones (Breasts, Butt/Glutes, Thighs, Belly/Stomach, Male Genitals — 23 verified GTA VI bones) from 0% (Frozen/Off) to 250% (Maximum), with 100% = Vanilla. Uses EMA rest-pose tracking + bounded spring-mass impulse so static CBBE/Wardrobe shapes NEVER stretch."),
-    (Go::SceneAlign, "Scene / intimacy alignment", "Auto-align scaled characters cleanly during bbc-mods intimacy (Pelvis / Oral / Hand contact detection) + manual X/Y/Z fine-tune (1 mm, 5 mm, 1 cm or 2 cm steps; ±100 cm, height ±150 cm; plus bindable align_* hotkeys)."),
     (Go::ClearBodyShapeMorphs, "Clear Body Shape morphs (for CBBE)", "Removes any old MetaPed Body Shape morph pieces (e.g. Overall override, Breast/Butt/Hip morphs from prior presets) currently worn on this character and in saved Body Only profiles so CBBE / vi_body presets never flash or fight them. Keeps all clothes, hair, face, tattoos, and piercings."),
     (Go::ClearPiercings, "Remove earrings & piercings", "Takes every earring and piercing off this character, and out of its saved Body Only profile and pinned preset so nothing puts them back. For a stuck piece. Put piercings on again from the list afterwards."),
     (Go::OwnBody, "Parts that fit", "Only the kinds of body parts this body has now, and only those made for a man or a woman, whichever you are."),
@@ -1694,7 +1745,7 @@ const SETTINGS_ROWS: Branch = &[
     (Go::ClearPiercings, "Remove earrings & piercings", "Takes every earring and piercing off this character, and out of its saved Body Only profile and pinned preset. For a stuck piece."),
     (Go::ToggleKeepAnchor, "Keep anchor accessory (anti-reset)", "On: whenever an outfit or bbc-mods Naked wardrobe option leaves 0 wearable items, keeps 1 tiny unobtrusive accessory (a bracelet, anklet or ring; never an earring or piercing) so GTA VI never forces blue jeans + tank top."),
     (Go::TogglePersistBodyHair, "Persist body & genital hair", "On: automatically keeps your chosen body & genital hair (all 10 kinds, including shaved/removed) across startup, save loads, character switches, wardrobe edits, cutscenes, and bbc-mods Naked — without touching clothes or CBBE meshes."),
-    (Go::ToggleYieldScaleInIntimacy, "Reset scale during intimacy", "On (default): temporarily yields custom Height & Head Scale to 1.00x during bbc-mods / VISF intimacy scenes so props/watches stay aligned, then restores your scale when the scene ends. Off: keep your custom Body & Head Scale even during intimacy scenes."),
+    (Go::ToggleYieldScaleInIntimacy, "Reset scale during intimacy", "On (default): temporarily yields custom Height & Head Scale to 1.00x during intimacy scenes so attached props stay aligned, then restores your scale when the scene ends. Off: keep your custom Body & Head Scale. Requires the companion add-on."),
     (Go::MovedFromBody, "Revert moved-from-body pieces", "View and move any 'Moved from the body' pieces (from custom_names.txt) back into the Body editor."),
     (Go::Rescan, "Debug: rescan NPC clothes", "Not needed to play. Looks for NPC clothes again after a game update. It explains itself and asks first; choose it again to stop."),
 ];
@@ -2678,18 +2729,6 @@ impl Wardrobe {
                         let slot = self.offline_slot.or_else(|| self.target.lead_slot()).unwrap_or(self.last_lead_slot.min(1));
                         Row::submenu(label).detail(height::format_jiggle_scale(self.sliders.leads[slot].breast_jiggle()))
                     }
-                    Go::SceneAlign => {
-                        let slot = self.offline_slot.or_else(|| self.target.lead_slot()).unwrap_or(self.last_lead_slot.min(1));
-                        let manual = height::get_align_mm(slot);
-                        let detail = if manual != [0, 0, 0] {
-                            height::format_align_cm(manual)
-                        } else if self.sliders.auto_align_intimacy {
-                            String::from("Auto ON")
-                        } else {
-                            String::from("0 cm (Auto OFF)")
-                        };
-                        Row::submenu(label).detail(detail)
-                    }
                     _ => Row::submenu(label),
                 };
                 match go {
@@ -2787,7 +2826,6 @@ impl Wardrobe {
             Go::HeadScale => menu.push(self.head_scale_edit_page(g)),
             Go::FaceSculpt => menu.push(self.face_sculpt_page(g)),
             Go::BreastJiggle => menu.push(self.jiggle_edit_page(g)),
-            Go::SceneAlign => menu.push(self.align_edit_page(g)),
             Go::ClearBodyShapeMorphs => {
                 self.clear_body_shape_morphs(g);
             }
@@ -2929,6 +2967,7 @@ impl Wardrobe {
             Go::ToggleYieldScaleInIntimacy => {
                 self.sliders.yield_scale_in_intimacy = on;
                 self.sliders.sync_atomics();
+                let _ = g.emit("am:intimacy_yield", Args::new().with(on));
                 if !on {
                     for sl in 0..2 {
                         self.height_lock_guards[sl].reset();
@@ -3704,8 +3743,10 @@ impl Wardrobe {
         let id = self.next_id;
         let items = base.iter().copied().filter(|i| i.hash != item.hash).collect();
         self.preview = Some(Preview { who, base, list: Vec::new(), pos: 0, id });
+        self.sync_vi_body_external_edit_gate();
         if let Err(e) = self.dress(g, Job { who, items, what: "Hidden for a moment".into(), preset: None, silent: false }) {
             self.preview = None;
+            self.sync_vi_body_external_edit_gate();
             return Err(e);
         }
         let this = self.this.clone();
@@ -4280,9 +4321,15 @@ impl Wardrobe {
         let _ = self.ensure_anchor_on_target(g, who, old, &mut items);
         self.forget_next(g);
         self.preview = None;
+        self.sync_vi_body_external_edit_gate();
         let preset = preset.filter(|p| !p.is_empty());
         match self.dress(g, Job { who, items, what, preset, silent }) {
-            Ok(()) => true,
+            Ok(()) => {
+                if !silent {
+                    bbc_host::notify_vi_body_external_appearance_edit(300);
+                }
+                true
+            }
             Err(e) => {
                 if !silent {
                     say(g, &format!("Can't do this: {e}"));
@@ -4465,6 +4512,7 @@ impl Wardrobe {
         }
         self.remember(who, &base);
         self.preview = Some(Preview { who, base, list, pos, id: 0 });
+        self.sync_vi_body_external_edit_gate();
         if self.show_preview(g) {
             menu.push(page(PREVIEW, "", Vec::new()));
             self.preview_page(g, menu);
@@ -4674,6 +4722,7 @@ impl Wardrobe {
         let shown: Vec<usize> = (0..list.len()).collect();
         let rows = shown.iter().map(|_| Row::action("")).collect();
         self.preview = Some(Preview { who, base, list, pos, id: 0 });
+        self.sync_vi_body_external_edit_gate();
         self.shop = Some(Shop { title, sub, shown, at: pos, search: String::new(), place, names });
         if !self.show_preview(g) {
             self.shop = None;
@@ -4843,6 +4892,7 @@ impl Wardrobe {
                 if let Some(p) = self.preview.as_mut() {
                     p.base = items;
                 }
+                bbc_host::notify_vi_body_external_appearance_edit(300);
             }
             _ => {}
         }
@@ -4935,10 +4985,18 @@ impl Wardrobe {
         self.end_preview(g, "Wardrobe closed");
     }
 
+    /// Keeps `vi_body.dll`'s background grooming persistence & accessory guard paused while
+    /// Appearance Menu is open or a timed preview is active.
+    #[inline]
+    fn sync_vi_body_external_edit_gate(&self) {
+        bbc_host::set_vi_body_external_menu_open(self.menu_open || self.preview.is_some());
+    }
+
     /// Dresses the player as before the preview.
     fn end_preview(&mut self, g: &Game<'_>, why: &str) {
         self.forget_next(g);
         let Some(p) = self.preview.take() else { return };
+        self.sync_vi_body_external_edit_gate();
         if let Err(e) = self.dress(g, Job { who: p.who, items: p.base, what: why.to_string(), preset: None, silent: false }) {
             say(g, &format!("{why}, but your clothes can't be put back: {e}"));
         }
@@ -5021,6 +5079,8 @@ impl Wardrobe {
                     }
                     let msg = format!("Wearing: {}", self.label(c));
                     say(g, &msg);
+                    self.sync_vi_body_external_edit_gate();
+                    bbc_host::notify_vi_body_external_appearance_edit(300);
                 }
                 menu.input(Input::Back);
             }
@@ -5317,10 +5377,10 @@ impl Wardrobe {
         )
     }
 
-    /// Syncs the `RVA_REQ_ADD` shave guard (`0x1058_A252` `ITEM_FR1_PUBIC_HAIR`) with Lucia's
-    /// persisted `body_hair.txt` state and `persist_body_hair` setting.
+    /// Syncs the `RVA_REQ_ADD` shave guards (`0x1058_A252` Lucia pubic hair and `0x7697_8833`
+    /// Jason genital hair) with persisted `body_hair.txt` state and `persist_body_hair` setting.
     pub(crate) fn sync_shave_block(&self) {
-        let shaved = self.sliders.persist_body_hair
+        let shaved_lucia = self.sliders.persist_body_hair
             && [LEAD_WOMAN.hash(), self.lead_model_for(1).hash()]
                 .into_iter()
                 .any(|m| {
@@ -5328,7 +5388,17 @@ impl Wardrobe {
                         map.get(&body_hair::KIND_BODY_HAIR) == Some(&body_hair::HairSlot::Removed)
                     })
                 });
-        wardrobe_native::set_shave_block_fr1_pubic(shaved);
+        let shaved_jason = self.sliders.persist_body_hair
+            && [LEAD_MAN.hash(), self.lead_model_for(0).hash()]
+                .into_iter()
+                .any(|m| {
+                    self.body_hair.get(m).is_some_and(|map| {
+                        map.get(&body_hair::KIND_GENITAL_HAIR) == Some(&body_hair::HairSlot::Removed)
+                            || map.get(&body_hair::KIND_BODY_HAIR) == Some(&body_hair::HairSlot::Removed)
+                    })
+                });
+        wardrobe_native::set_shave_block_fr1_pubic(shaved_lucia);
+        wardrobe_native::set_shave_block_mr1_genital(shaved_jason);
     }
 
     pub(crate) fn read_body_hair(&mut self, g: &Game<'_>) {
@@ -7214,9 +7284,45 @@ impl Wardrobe {
     }
 
     fn tick_live_heights_inner(&mut self, g: &Game<'_>) {
+        let open_now = self.menu_open || self.preview.is_some();
+        if open_now != self.last_bus_menu_open {
+            self.last_bus_menu_open = open_now;
+            let _ = g.emit("am:menu_state", Args::new().with(open_now));
+        }
+        let mut changed_peds = [0usize; 8];
+        let changed_n = fallback_guard::drain_wardrobe_changed(&mut changed_peds);
+        for &ped_addr in &changed_peds[..changed_n] {
+            let _ = g.emit("am:wardrobe_changed", Args::new().with(ped_addr as i64));
+        }
+        if changed_n > 0 {
+            if let Ok(me) = g.player() {
+                if me.is_alive() && me.model().ok() == Some(LEAD_WOMAN) {
+                    if let Ok(o) = Outfit::of(g, &me) {
+                        let items = o.items(g);
+                        o.release(g);
+                        let has_gen = items.iter().any(|it| {
+                            it.hash == 0x5BA5_864B
+                                || self
+                                    .by_hash
+                                    .get(&it.hash)
+                                    .map_or(false, |&i| {
+                                        let k = self.pieces[i].kind;
+                                        k == "bodygenitals" || k == "bodygenitals2"
+                                    })
+                        });
+                        bbc_host::set_external_female_genital_equipped(has_gen);
+                    }
+                }
+            }
+        }
         if !self.sliders.loaded {
             return;
         }
+        let (male_len, male_girth) = self.sliders.vi_body_base_json[0]
+            .as_deref()
+            .map(sliders::extract_penis_scales_from_json)
+            .unwrap_or((1.0, 1.0));
+        bbc_host::set_external_male_genital_scales(male_len, male_girth);
         if height::take_toe_rest_dirty() {
             let mut changed = false;
             for sl in 0..2 {
@@ -7241,20 +7347,20 @@ impl Wardrobe {
         self.flush_sliders_if_due(g);
         let s0 = self.effective_scales(0);
         let s1 = self.effective_scales(1);
+        bbc_host::set_external_slot_scale(0, s0.0);
+        bbc_host::set_external_slot_scale(1, s1.0);
         let jiggle0 = self.sliders.leads[0].has_custom_breast_jiggle() || !height::is_vanilla_jiggle(s0.2);
         let jiggle1 = self.sliders.leads[1].has_custom_breast_jiggle() || !height::is_vanilla_jiggle(s1.2);
         let scale_active0 = !height::is_vanilla(s0.0)
             || !height::is_vanilla_head(s0.1)
             || jiggle0
             || height::has_align_offset(0)
-            || height::get_auto_align_mm(0) != [0, 0, 0]
-            || self.align_hud;
+            || height::get_auto_align_mm(0) != [0, 0, 0];
         let scale_active1 = !height::is_vanilla(s1.0)
             || !height::is_vanilla_head(s1.1)
             || jiggle1
             || height::has_align_offset(1)
-            || height::get_auto_align_mm(1) != [0, 0, 0]
-            || self.align_hud;
+            || height::get_auto_align_mm(1) != [0, 0, 0];
         let face_active0 = face_sculpt::is_slot_active(0);
         let face_active1 = face_sculpt::is_slot_active(1);
         let any_scale = scale_active0 || scale_active1;
@@ -7288,9 +7394,6 @@ impl Wardrobe {
         let now_ms = g.now_ms();
         height::tick_deferred_pose_hook(now_ms);
         let allow_yield = self.sliders.yield_scale_in_intimacy;
-        if self.sliders.auto_align_intimacy && !height::auto_align_enabled() {
-            height::set_auto_align_config(true, self.sliders.align_contact_mode);
-        }
         // Passive read-only `SHOP_MENU` UIApp (`0x4CE0_2008`) check (ZERO `SHOP_MENU` hooks).
         let in_wardrobe_ui = height::is_shop_menu_active();
         if !in_wardrobe_ui {
@@ -7298,8 +7401,7 @@ impl Wardrobe {
         }
 
         // Snapshot `g.player()` ONCE (O(1)) BEFORE deciding whether ANY `g.peds()` world-pool walk
-        // or log poll is needed — eliminating the 100 ms & 500 ms freeroam/driving `CPedPool` scans
-        // that caused visible traffic micro-hitches whenever `body != 1.00x`!
+        // is needed — eliminating unnecessary freeroam/driving `CPedPool` scans!
         let player_info: Option<(usize, Option<Model>, [f32; 3], bool, f32)> = g
             .player()
             .ok()
@@ -7324,40 +7426,6 @@ impl Wardrobe {
         let player_on_foot = player_info.map_or(false, |p| p.3);
         let player_speed = player_info.map_or(0.0, |p| p.4);
 
-        let has_scene_hint = self.hc_tracker.is_active(now_ms)
-            || self.bbc_anim_hints[0].is_some()
-            || self.bbc_anim_hints[1].is_some();
-        let has_active_contact =
-            height::active_auto_contact(0) != height::ActiveContact::None
-                || height::active_auto_contact(1) != height::ActiveContact::None
-                || height::get_auto_align_mm(0) != [0, 0, 0]
-                || height::get_auto_align_mm(1) != [0, 0, 0];
-
-        // Strictly gate intimacy log tail polling (`<= 16 KiB` seek-to-end only!): 250 ms during
-        // active/stationary intimacy, 1000 ms during normal movement/driving, 0 when vanilla!
-        let height_or_align_active = !height::is_vanilla(s0.0)
-            || !height::is_vanilla(s1.0)
-            || height::has_align_offset(0)
-            || height::has_align_offset(1)
-            || height::get_auto_align_mm(0) != [0, 0, 0]
-            || height::get_auto_align_mm(1) != [0, 0, 0]
-            || self.align_hud;
-        let log_period = if has_scene_hint || has_active_contact || (player_on_foot && player_speed <= 0.15) {
-            250
-        } else {
-            1_000
-        };
-        if height_or_align_active && now_ms.saturating_sub(self.bbc_log_poll_ms) >= log_period {
-            self.bbc_log_poll_ms = now_ms;
-            if let Some(tail) = height::poll_bbc_log_text(&mut self.bbc_log_stamp) {
-                self.bbc_anim_hints[0] = height::parse_bbc_log_tail(&tail, true);
-                self.bbc_anim_hints[1] = height::parse_bbc_log_tail(&tail, false);
-            }
-            if let Some(tail) = height::poll_hotcofvie_log_text(now_ms, &mut self.hotcofvie_log_stamp) {
-                self.hc_tracker.update_from_tail(&tail, now_ms);
-            }
-        }
-
         let hair_sig = [
             (u64::from(height::to_x100(s0.0)) << 32)
                 | (u64::from(height::head_to_x100(s0.1)) << 1)
@@ -7370,35 +7438,25 @@ impl Wardrobe {
         let needs_companion_scan = (scale_active0 && player_slot != Some(0))
             || (scale_active1 && player_slot != Some(1))
             || face_any;
-        let need_any_auto_align = self.sliders.auto_align_intimacy
-            && !in_wardrobe_ui
-            && !self.hc_tracker.is_in_car_scene()
-            && !self.hc_tracker.cuddle_active
-            && ((!height::is_vanilla(s0.0) && !height::slot_yielding_active(0))
-                || (!height::is_vanilla(s1.0) && !height::slot_yielding_active(1)));
         let plan = plan_world_scans(WorldScanInput {
             now_ms,
             last_world_ms: self.world_ped_poll_ms,
-            last_align_ms: self.auto_align_poll_ms,
+            last_align_ms: 0,
             player_changed,
             hair_sig_changed,
             needs_companion_scan,
-            need_any_auto_align,
+            need_any_auto_align: false,
             player_on_foot,
             player_speed,
-            has_scene_hint: has_scene_hint || self.align_hud,
-            has_active_contact,
+            has_scene_hint: false,
+            has_active_contact: false,
         });
         let do_world_scan = plan.do_world_scan;
-        let do_align_scan = plan.do_align_scan;
         let do_hair_refresh = plan.do_hair_refresh;
         if do_world_scan {
             self.world_ped_poll_ms = now_ms.max(1);
         }
-        if do_align_scan {
-            self.auto_align_poll_ms = now_ms.max(1);
-        }
-        let shared_peds: Option<Vec<viper::Ped<'_>>> = if do_world_scan || do_align_scan {
+        let shared_peds: Option<Vec<viper::Ped<'_>>> = if do_world_scan {
             Some(g.peds())
         } else {
             None
@@ -7417,8 +7475,6 @@ impl Wardrobe {
             if !active {
                 continue;
             }
-            // Locate the live protagonist ped for `slot` (either `g.player()` in O(1), or spawned
-            // companion lead from the single shared scan so regular frames do ZERO `g.peds()`!).
             let lead_model = if slot == 0 { LEAD_MAN } else { LEAD_WOMAN };
             let target_model = self.lead_redirects[slot].unwrap_or(lead_model);
             let subject: Option<(usize, Option<Model>, [f32; 3], bool, f32)> = player_info
@@ -7450,184 +7506,24 @@ impl Wardrobe {
                     None
                 });
 
-            // Disable foot-grounding Z shift while seated inside a vehicle or Hot-CofVIe car scene,
-            // and run context-aware intimacy auto-alignment when keeping custom height on foot!
-            if let Some((me_addr, me_model, cur, on_foot, my_speed)) = subject {
-                let hc_car = self.hc_tracker.is_in_car_scene();
-                height::set_slot_ground_enabled(slot, on_foot && !hc_car);
-
-                // Active animation hint: prefer live Hot-CofVIe scene hint if active, else `bbc-mods` / VISF.
-                let active_hint = self
-                    .hc_tracker
-                    .hint(slot == 0)
-                    .or(self.bbc_anim_hints[slot].as_ref());
-
-                // Auto-align ONLY when body height != 1.00x (NEVER when only head/jiggle/face is
-                // active!) and throttled to 100 ms using the single shared ped list with fast
-                // distance-first rejection!
-                let slot_yielding = height::slot_yielding_active(slot);
-                let auto_align_on = self.sliders.auto_align_intimacy
-                    && !height::is_vanilla(desired)
-                    && !slot_yielding
-                    && !hc_car
-                    && !self.hc_tracker.cuddle_active;
-                if auto_align_on && on_foot && !in_wardrobe_ui {
-                    if do_align_scan {
-                        let mut best_partner: Option<(usize, Option<usize>, f32, f32, f32)> = None;
-                        let mut check_candidate = |ped: &viper::Ped<'_>| {
-                            if !ped.is_alive() {
-                                return;
-                            }
-                            let p_addr = ped.entity().address();
-                            if p_addr == me_addr || p_addr < 0x1_0000 {
-                                return;
-                            }
-                            // Fast distance rejection FIRST (3 float muls) before reading vehicle/model!
-                            let Ok(pp) = ped.position() else { return };
-                            let dx = pp.x - cur[0];
-                            let dy = pp.y - cur[1];
-                            let dz = pp.z - cur[2];
-                            let d2 = dx * dx + dy * dy + dz * dz;
-                            if d2 > 2.50 * 2.50 || best_partner.is_some_and(|b| d2 >= b.3) {
-                                return;
-                            }
-                            if ped.vehicle().ok().flatten().is_some() {
-                                return;
-                            }
-                            // Skip Wardrobe duplicate clones of the exact same model.
-                            let p_model = ped.model().ok();
-                            if p_model == me_model {
-                                return;
-                            }
-                            let p_slot = p_model.and_then(|m| self.active_lead_slot(m));
-                            let p_mult = p_slot
-                                .map(|ps| self.effective_scales(ps).0)
-                                .unwrap_or(height::VANILLA_SCALE);
-                            let p_speed = ped.entity().speed().unwrap_or(0.0);
-                            best_partner = Some((p_addr, p_slot, p_mult, d2, p_speed));
-                        };
-                        if let Ok(pl) = g.player() {
-                            check_candidate(&pl);
-                        }
-                        if let Some(peds) = shared_peds.as_deref() {
-                            for ped in peds {
-                                check_candidate(ped);
-                            }
-                        }
-                        if let Some((p_addr, p_slot, p_mult, d2, p_speed)) = best_partner {
-                            let anim_lock = active_hint.and_then(|h| h.lock);
-                            let contact = height::update_intimacy_auto_align(
-                                slot, me_addr, p_addr, desired, p_slot, p_mult, my_speed, p_speed,
-                                anim_lock,
-                            );
-                            if contact == height::ActiveContact::None
-                                && d2 <= 1.35 * 1.35
-                                && now_ms.saturating_sub(self.auto_align_diag_ms[slot]) >= 5_000
-                            {
-                                self.auto_align_diag_ms[slot] = now_ms;
-                                let who = if slot == 0 { "Jason" } else { "Lucia" };
-                                viper::log!(
-                                    "height: auto_align standby on {who} (scale={desired:.2}x, mode={}, d2={d2:.3}, spd={my_speed:.2}/{p_speed:.2}, partner={p_addr:#x}, on_foot={on_foot}, yielding={slot_yielding}, in_wardrobe_ui={in_wardrobe_ui})",
-                                    self.sliders.align_contact_mode.label(),
-                                );
-                            }
-                        } else {
-                            height::decay_auto_align(slot);
-                        }
-                    }
-                } else {
-                    height::decay_auto_align(slot);
-                }
-
-                // Live Auto-Align Targeting & Diagnostic HUD (when toggled ON in Scene alignment).
-                if self.align_hud
-                    && slot == self.slider_slot(g)
-                    && now_ms.saturating_sub(self.align_hud_last_ms) >= 250
-                {
-                    self.align_hud_last_ms = now_ms;
-                    let who = if slot == 0 { "Jason" } else { "Lucia" };
-                    let t = height::auto_align_telemetry(slot);
-                    let man = height::get_align_mm(slot);
-                    let clamp_tag = if t.clamped { " [CLAMPED!]" } else { "" };
-                    let scene_tag = if t.scene_paired { "PAIRED" } else { "FREE ROAM" };
-                    let src_line = if t.from_anim {
-                        let stage = active_hint.map(|h| h.stage_name.as_str()).unwrap_or("?");
-                        format!("Source: ANIM LOCK (\"{stage}\")")
-                    } else if self.sliders.align_contact_mode != height::AlignContactMode::Auto {
-                        String::from("Source: MANUAL MODE LOCK")
-                    } else {
-                        String::from("Source: GEOMETRY")
-                    };
-                    let hud = format!(
-                        "Mode: {} -> {}\n{src_line}\n{who} {desired:.2}x | Scene: {scene_tag} (root {:.2}m)\nDists: Pel {:.2}m | Oral {:.2}m | Hand {:.2}m\nAuto: {:+}/{:+}/{:+} mm (max +/-{}){clamp_tag} | Man: {}",
-                        self.sliders.align_contact_mode.short_label(),
-                        t.contact.hud_label(),
-                        t.root_dist_mm as f32 * 0.001,
-                        t.dists_mm[0] as f32 * 0.001,
-                        t.dists_mm[1] as f32 * 0.001,
-                        t.dists_mm[2] as f32 * 0.001,
-                        t.applied_mm[0],
-                        t.applied_mm[1],
-                        t.applied_mm[2],
-                        height::AUTO_ALIGN_MAX_MM,
-                        height::format_align_cm(man),
-                    );
-                    let _ = g.help_text(&lang::tr(&hud), 400);
-                }
-
-                // Auto-reset manual Scene/Intimacy alignment once the scene ends (entering a
-                // vehicle, opening Wardrobe, or walking > 1.25 m away with no active contact).
-                if self.sliders.auto_reset_align_on_exit && height::has_align_offset(slot) {
-                    let anchor = *self.align_anchor_pos[slot].get_or_insert(cur);
-                    let contact_active =
-                        height::active_auto_contact(slot) != height::ActiveContact::None;
-                    if height::should_auto_reset_align(
-                        anchor,
-                        cur,
-                        !on_foot,
-                        in_wardrobe_ui,
-                        contact_active,
-                    ) {
-                        height::reset_align(slot);
-                        self.align_anchor_pos[slot] = None;
-                        let who = if slot == 0 { "Jason" } else { "Lucia" };
-                        viper::log!(
-                            "height: auto-reset manual scene alignment to 0 cm on {who} after leaving scene"
-                        );
-                    }
-                } else if !height::has_align_offset(slot) {
-                    self.align_anchor_pos[slot] = None;
-                }
+            if let Some((_me_addr, _me_model, _cur, on_foot, _my_speed)) = subject {
+                height::set_slot_ground_enabled(slot, on_foot && !height::external_in_car(slot));
             }
             if !allow_yield {
                 if self.height_lock_guards[slot].is_yielding() {
                     self.height_lock_guards[slot].reset();
                 }
                 height::set_slot_yielding(slot, false);
-            } else if self.hc_tracker.is_active(now_ms) && !height::is_vanilla(desired) {
-                // Official Hot-CofVIe v1.3.0 sex scene, bed cuddle, or 500 ms post-scene grace:
-                // hold yield cleanly with zero 1-frame snap between `hotcoffee: ended` and `cuddle: after the scene`.
+            } else if bbc_host::external_yield_active(slot) && !height::is_vanilla(desired) {
                 if !height::slot_yielding_active(slot) {
                     height::set_slot_yielding(slot, true);
-                    let who = if slot == 0 { "Jason" } else { "Lucia" };
-                    viper::log!(
-                        "height: Hot-CofVIe scene/cuddle active on {who} (car={}, cuddle={}) — yielding cleanly to 1.00x",
-                        self.hc_tracker.is_in_car_scene(),
-                        self.hc_tracker.cuddle_active
-                    );
                 }
                 continue;
             } else if !height::is_vanilla(desired) {
                 if !self.height_lock_guards[slot].is_yielding() && height::slot_yielding_active(slot)
                 {
                     height::set_slot_yielding(slot, false);
-                    let who = if slot == 0 { "Jason" } else { "Lucia" };
-                    viper::log!(
-                        "height: Hot-CofVIe scene/cuddle ended on {who} — restoring saved height {desired:.2}x"
-                    );
                 }
-                // Check player ped against `ExternalLockGuard` so we yield cleanly if VISF intimacy
-                // locks `CPed +0x5C/+0x6C` to exact `0.0` every frame (only when toggle is ON).
                 if let Some((addr, Some(md), cur, _, _)) = player_info {
                     if md == lead_model || md == target_model {
                         if let Some((cur_xy, cur_z)) = height::read_live_encoded(addr) {
@@ -7860,7 +7756,7 @@ impl Wardrobe {
                 .description(desc),
             Row::action("Reset scale during intimacy")
                 .detail(yield_lbl)
-                .description("ON: temporarily yields Height & Head Scale to 1.00x during bbc-mods / Hot-CofVIe intimacy scenes so attached props stay aligned. OFF: keeps your custom Body & Head Scale during intimacy."),
+                .description("ON: temporarily yields Height & Head Scale to 1.00x during intimacy scenes so attached props stay aligned. OFF: keeps your custom Body & Head Scale. Requires the companion add-on."),
             Row::action("Restore Height to Vanilla (1.00x)")
                 .detail(if height::is_vanilla(cur) { String::from("Active") } else { val_text })
                 .description(format!(
@@ -7911,6 +7807,7 @@ impl Wardrobe {
                 let next_on = !self.sliders.yield_scale_in_intimacy;
                 self.sliders.yield_scale_in_intimacy = next_on;
                 self.sliders.sync_atomics();
+                let _ = g.emit("am:intimacy_yield", Args::new().with(next_on));
                 if !next_on {
                     for sl in 0..2 {
                         self.height_lock_guards[sl].reset();
@@ -8219,54 +8116,6 @@ impl Wardrobe {
         let _ = self.apply_scales_now(g, slot, body_m, head_m, jig_m, true);
     }
 
-    /// One manual alignment step of the chosen size in direction `dir` (`1` or `-1`).
-    fn step_scene_align(&mut self, g: &Game<'_>, axis: usize, dir: i32) {
-        let step = height::normalize_align_step(self.sliders.align_step_mm);
-        self.nudge_scene_align(g, axis, dir.signum() * step);
-    }
-
-    /// Cycles the manual alignment step 1 mm -> 5 mm -> 1 cm -> 2 cm and saves it.
-    fn cycle_align_step(&mut self, g: &Game<'_>) {
-        self.sliders.align_step_mm = height::next_align_step(self.sliders.align_step_mm);
-        self.write_sliders(g);
-        say(g, &format!("Alignment step: {}", height::format_align_step(self.sliders.align_step_mm)));
-    }
-
-    fn nudge_scene_align(&mut self, g: &Game<'_>, axis: usize, delta_mm: i32) {
-        let slot = self.slider_slot(g);
-        let who = if slot == 0 { "Jason" } else { "Lucia" };
-        let mm = height::nudge_align_mm(slot, axis, delta_mm);
-        if mm == [0, 0, 0] {
-            self.align_anchor_pos[slot] = None;
-        } else if let Ok(p) = g.player().and_then(|me| me.position()) {
-            self.align_anchor_pos[slot] = Some([p.x, p.y, p.z]);
-        }
-        let (body_m, head_m, jig_m) = self.effective_scales(slot);
-        let _ = self.apply_scales_now(g, slot, body_m, head_m, jig_m, true);
-        say(g, &format!("{who} alignment: {}", height::format_align_cm(mm)));
-    }
-
-    fn set_scene_align_axis(&mut self, g: &Game<'_>, slot: usize, axis: usize, value_mm: i32) {
-        let mm = height::set_align_axis_mm(slot, axis, value_mm);
-        if mm == [0, 0, 0] {
-            self.align_anchor_pos[slot] = None;
-        } else if let Ok(p) = g.player().and_then(|me| me.position()) {
-            self.align_anchor_pos[slot] = Some([p.x, p.y, p.z]);
-        }
-        let (body_m, head_m, jig_m) = self.effective_scales(slot);
-        let _ = self.apply_scales_now(g, slot, body_m, head_m, jig_m, true);
-    }
-
-    fn reset_scene_align(&mut self, g: &Game<'_>) {
-        let slot = self.slider_slot(g);
-        let who = if slot == 0 { "Jason" } else { "Lucia" };
-        height::reset_align(slot);
-        self.align_anchor_pos[slot] = None;
-        let (body_m, head_m, jig_m) = self.effective_scales(slot);
-        let _ = self.apply_scales_now(g, slot, body_m, head_m, jig_m, true);
-        say(g, &format!("Reset {who}'s scene alignment to 0 cm"));
-    }
-
     fn face_sculpt_page(&self, g: &Game<'_>) -> Page {
         let slot = self.slider_slot(g);
         let who = if slot == 0 { "Jason" } else { "Lucia" };
@@ -8358,127 +8207,9 @@ impl Wardrobe {
         page(FACE_SCULPT_CAT, &format!("{}: {who}", self.face_cat.label()), rows)
     }
 
-    fn align_edit_page(&self, g: &Game<'_>) -> Page {
-        let slot = self.slider_slot(g);
-        let who = if slot == 0 { "Jason" } else { "Lucia" };
-        let mm = height::get_align_mm(slot);
-        let auto_mm = height::get_auto_align_mm(slot);
-        let txt = height::format_align_cm(mm);
-        let auto_on = self.sliders.auto_align_intimacy;
-        let auto_status = if !auto_on {
-            String::from("Disabled")
-        } else if height::slot_yielding_active(slot) {
-            String::from("Yielding to 1.00x")
-        } else {
-            let contact = height::active_auto_contact(slot);
-            if contact == height::ActiveContact::None {
-                String::from("Standby")
-            } else {
-                format!("{} ({})", contact.label(), height::format_align_cm(auto_mm))
-            }
-        };
-        let mode_lbl = self.sliders.align_contact_mode.label();
-        let auto_reset_lbl = if self.sliders.auto_reset_align_on_exit { "ON" } else { "OFF" };
-        let hud_lbl = if self.align_hud { "ON" } else { "OFF" };
-        let fmt_cm = |v_mm: i32| format!("{:+.1} cm", v_mm as f32 * 0.1);
-        let step = height::normalize_align_step(self.sliders.align_step_mm);
-        let step_lbl = height::format_align_step(step);
-        let rows = alloc::vec![
-            Row::action("Auto-align scaled peds in intimacy")
-                .detail(if auto_on { "ON" } else { "OFF" })
-                .description(format!(
-                    "Status: {auto_status}. Detects live Pelvis<->Pelvis, Oral (Head<->Pelvis), and Hand<->Pelvis contact in vanilla space and smoothly aligns scaled characters (up to +/-{} cm).",
-                    height::AUTO_ALIGN_MAX_MM / 10
-                )),
-            Row::action("Auto-align contact mode")
-                .detail(mode_lbl)
-                .description("Cycles contact anchor detection: Auto (Pelvis / Oral / Hand), Pelvis<->Pelvis, Oral (Mouth<->Pelvis), or Hand<->Pelvis."),
-            Row::action("Auto-reset manual alignment on scene end")
-                .detail(auto_reset_lbl)
-                .description("ON (default): automatically clears manual X/Y/Z alignment back to 0 cm when walking > 1.25 m away after a scene, entering a vehicle, or opening the Wardrobe."),
-            Row::action("Targeting & diagnostic HUD")
-                .detail(hud_lbl)
-                .description("Shows a live on-screen readout of active auto-align target, partner distance, bone gap (dx/dy/dz mm), applied auto-align offset vs max limit, and manual offset."),
-            Row::action("Height Offset (Z)")
-                .detail(format!("< {} >", fmt_cm(mm[2])))
-                .description(format!("Manual vertical offset for {who} (-150 cm to +150 cm), {step_lbl} per step; hold Shift / LT for 1/5 steps. Stacks additively with Auto-align.")),
-            Row::action("Forward / Back Offset (Y)")
-                .detail(format!("< {} >", fmt_cm(mm[1])))
-                .description(format!("Manual forward/back offset for {who} (-100 cm to +100 cm), {step_lbl} per step; hold Shift / LT for 1/5 steps. Stacks additively with Auto-align.")),
-            Row::action("Left / Right Offset (X)")
-                .detail(format!("< {} >", fmt_cm(mm[0])))
-                .description(format!("Manual left/right offset for {who} (-100 cm to +100 cm), {step_lbl} per step; hold Shift / LT for 1/5 steps. Stacks additively with Auto-align.")),
-            Row::action("Reset Manual Alignment to 0 cm")
-                .detail(if mm == [0, 0, 0] { String::from("Active") } else { txt })
-                .description(format!("Clears all manual X/Y/Z alignment offsets for {who}.")),
-            Row::action("Manual step size")
-                .detail(format!("< {step_lbl} >"))
-                .description("How far one press moves the character, in this menu and with the align_* hotkeys: 1 mm, 5 mm (default), 1 cm or 2 cm. Select to cycle; also bindable as align_step."),
-        ];
-        page(ALIGN_EDIT, &format!("Scene alignment: {who}"), rows)
-    }
-
-    fn align_edit_event(&mut self, g: &Game<'_>, menu: &mut Menu, row: usize) {
-        match row {
-            0 => {
-                self.sliders.auto_align_intimacy = !self.sliders.auto_align_intimacy;
-                self.sliders.sync_atomics();
-                self.write_sliders(g);
-                say(
-                    g,
-                    if self.sliders.auto_align_intimacy {
-                        "Auto-align scaled peds in intimacy: ON"
-                    } else {
-                        "Auto-align scaled peds in intimacy: OFF"
-                    },
-                );
-            }
-            1 => {
-                self.sliders.align_contact_mode = self.sliders.align_contact_mode.next();
-                self.sliders.sync_atomics();
-                self.write_sliders(g);
-                say(g, &format!("Auto-align contact mode: {}", self.sliders.align_contact_mode.label()));
-            }
-            2 => {
-                self.sliders.auto_reset_align_on_exit = !self.sliders.auto_reset_align_on_exit;
-                self.write_sliders(g);
-                say(
-                    g,
-                    if self.sliders.auto_reset_align_on_exit {
-                        "Auto-reset alignment on scene end: ON"
-                    } else {
-                        "Auto-reset alignment on scene end: OFF"
-                    },
-                );
-            }
-            3 => {
-                self.align_hud = !self.align_hud;
-                self.align_hud_last_ms = 0;
-                say(
-                    g,
-                    if self.align_hud {
-                        "Auto-align targeting HUD: ON"
-                    } else {
-                        "Auto-align targeting HUD: OFF"
-                    },
-                );
-            }
-            4 => self.step_scene_align(g, 2, 1),
-            5 => self.step_scene_align(g, 1, 1),
-            6 => self.step_scene_align(g, 0, 1),
-            7 => self.reset_scene_align(g),
-            8 => self.cycle_align_step(g),
-            _ => return,
-        }
-        let updated = self.align_edit_page(g);
-        if let Some(p) = menu.page_mut() {
-            p.set_rows(updated.rows);
-        }
-    }
-
     // --- Unified Interactive Wide Studio Slider Engine ---------------------------------------
 
-    /// Returns per-row `Option<SliderSpec>` metadata for any of the 6 Studio Slider pages.
+    /// Returns per-row `Option<SliderSpec>` metadata for any of the 5 Studio Slider pages.
     fn studio_slider_specs(&self, g: &Game<'_>, page_id: u32) -> Vec<Option<studio_ui::SliderSpec>> {
         let slot = self.slider_slot(g);
         let lead = &self.sliders.leads[slot];
@@ -8566,30 +8297,6 @@ impl Wardrobe {
                     mk("Male Genitals Jiggle", lead.jiggle_zone(height::JiggleZone::Genitals)),
                 ]
             }
-            ALIGN_EDIT => {
-                let mm = height::get_align_mm(slot);
-                let step = height::normalize_align_step(self.sliders.align_step_mm) as f32;
-                let mk_cm = |label: &str, v_mm: i32, limit_mm: i32| {
-                    Some(studio_ui::SliderSpec {
-                        label: String::from(label),
-                        value_text: format!("{:+.1} cm", v_mm as f32 * 0.1),
-                        cur: v_mm as f32,
-                        min: -(limit_mm as f32),
-                        max: limit_mm as f32,
-                        vanilla: 0.0,
-                        step, // the chosen Manual step size (mm) per standard step
-                    })
-                };
-                alloc::vec![
-                    None,
-                    None,
-                    None,
-                    None,
-                    mk_cm("Height Offset (Z)", mm[2], 1500),
-                    mk_cm("Forward / Back Offset (Y)", mm[1], 1000),
-                    mk_cm("Left / Right Offset (X)", mm[0], 1000),
-                ]
-            }
             _ => Vec::new(),
         }
     }
@@ -8603,7 +8310,6 @@ impl Wardrobe {
             HEIGHT_EDIT => format!("Body Scale  ›  {who}"),
             HEAD_SCALE_EDIT => format!("Head Size  ›  {who}"),
             JIGGLE_EDIT => format!("5-Zone Jiggle  ›  {who}"),
-            ALIGN_EDIT => format!("Intimacy & Scene Alignment  ›  {who}"),
             _ => String::from(who),
         };
         let specs = self.studio_slider_specs(g, p.id);
@@ -8626,7 +8332,6 @@ impl Wardrobe {
             HEIGHT_EDIT => self.height_edit_page(g),
             HEAD_SCALE_EDIT => self.head_scale_edit_page(g),
             JIGGLE_EDIT => self.jiggle_edit_page(g),
-            ALIGN_EDIT => self.align_edit_page(g),
             _ => return,
         };
         if let Some(p) = menu.page_mut() {
@@ -8712,19 +8417,6 @@ impl Wardrobe {
                 };
                 self.set_jiggle_zone_value(g, slot, zone, new_val, debounced);
             }
-            ALIGN_EDIT if (4..=6).contains(&row) => {
-                let axis = match row {
-                    4 => 2,
-                    5 => 1,
-                    _ => 0,
-                };
-                let mm = if new_val >= 0.0 {
-                    (new_val + 0.5) as i32
-                } else {
-                    (new_val - 0.5) as i32
-                };
-                self.set_scene_align_axis(g, slot, axis, mm);
-            }
             _ => return false,
         }
         self.refresh_studio_page(g, menu, page_id);
@@ -8742,11 +8434,7 @@ impl Wardrobe {
     ) -> bool {
         let specs = self.studio_slider_specs(g, page_id);
         let Some(Some(spec)) = specs.get(row) else { return false };
-        let mut delta = spec.step * step_mult;
-        // Alignment is in whole millimetres: a fine (LT / Shift) step below 1 mm still moves 1 mm.
-        if page_id == ALIGN_EDIT && delta != 0.0 && delta.abs() < 1.0 {
-            delta = delta.signum();
-        }
+        let delta = spec.step * step_mult;
         let next = (spec.cur + delta).clamp(spec.min, spec.max);
         self.apply_studio_slider_value(g, menu, page_id, row, next, debounced)
     }
@@ -10023,6 +9711,7 @@ impl Wardrobe {
                                 let next_on = !self.sliders.yield_scale_in_intimacy;
                                 self.sliders.yield_scale_in_intimacy = next_on;
                                 self.sliders.sync_atomics();
+                                let _ = g.emit("am:intimacy_yield", Args::new().with(next_on));
                                 if !next_on {
                                     for sl in 0..2 {
                                         self.height_lock_guards[sl].reset();
@@ -10325,7 +10014,6 @@ impl MenuHandler for Wardrobe {
             Event::Selected { page: HEIGHT_EDIT, row } => self.height_edit_event(g, menu, row),
             Event::Selected { page: HEAD_SCALE_EDIT, row } => self.head_scale_edit_event(g, menu, row),
             Event::Selected { page: JIGGLE_EDIT, row } => self.jiggle_edit_event(g, menu, row),
-            Event::Selected { page: ALIGN_EDIT, row } => self.align_edit_event(g, menu, row),
             Event::Selected { page: FACE_SCULPT, row } => self.face_sculpt_event(g, menu, row),
             Event::Selected { page: FACE_SCULPT_CAT, row } => {
                 let _ = self.step_studio_slider(g, menu, FACE_SCULPT_CAT, row, 1.0, false);
@@ -10871,7 +10559,7 @@ mod tests {
             MAIN, LIST, STYLES, SETS, WORN, PREVIEW, IDS, PRESET_MOVE, PRESET, BODY_EDITOR,
             BODY_PIECE, CLOTHES, BODY_MENU, NPC, SETTINGS, NPC_SECTIONS, NPC_LIST, TREE, TREE + 3,
             CUSTOM, FAVORITES, FAV_WORN, FAV_REMOVE, BODY_SLIDERS, SLIDER_PRESETS,
-            SLIDER_CAT, MOVED_FROM_BODY, HEIGHT_EDIT, HEAD_SCALE_EDIT, JIGGLE_EDIT, ALIGN_EDIT,
+            SLIDER_CAT, MOVED_FROM_BODY, HEIGHT_EDIT, HEAD_SCALE_EDIT, JIGGLE_EDIT,
             FACE_SCULPT, FACE_SCULPT_CAT, KEEP,
         ];
         for id in all {
@@ -10949,8 +10637,6 @@ mod tests {
         assert!(studio_slider_page(HEIGHT_EDIT));
         assert!(studio_slider_page(HEAD_SCALE_EDIT));
         assert!(studio_slider_page(JIGGLE_EDIT));
-        assert!(studio_slider_page(ALIGN_EDIT));
-        assert!(clothes_page(ALIGN_EDIT, Group::All));
         assert!(clothes_page(WORN, Group::All));
         assert!(clothes_page(SETS, Group::All));
         assert!(clothes_page(IDS, Group::All));

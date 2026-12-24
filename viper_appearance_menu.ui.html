@@ -177,7 +177,7 @@
   <div class="stack">
     <div class="card">
       <div class="section-title">Appearance Menu v0.1.22-beta.52 (Beta Channel)</div>
-      <div class="status">Beta build featuring: 38-Slider Face Sculptor (17 LOD0 0x4042 head-mesh vertex sliders with dual-path GPU refresh &amp; tooth protection + 21 skinned face-bone controls with cutscene persistence across 9 categories), Height-Scaled Hair Collision (0.50x–2.00x capsules &amp; spheres + headwear axial scaling) + 4-Matrix Height Sync + flush foot grounding + strand-hair groom AABB sync, Independent Head Size Scale (25%–300%), Full 5-Zone Jiggle Physics (23 bones: Breasts, Glutes, Thighs, Belly, Genitals), Animation-Name-Locked Intimacy Auto-Alignment (Hot-CofVIe + VISF) + Diagnostic HUD, Native BBC Plugin Host (mods/bbc/), and zero-hitch outfit/accessory swaps.</div>
+      <div class="status">Appearance Menu v2.0 (Pure SFW Core): 38-Slider Face Sculptor (17 LOD0 0x4042 head-mesh vertex sliders with dual-path GPU refresh &amp; tooth protection + 21 skinned face-bone controls with cutscene persistence across 9 categories), Integrated Body Studio / VICBBE &amp; Mandy/Vicki Character Swap + Lucia Emotes, Height Scale (0.50x–2.00x) with height-scaled hair collision &amp; live cloth physics, Independent Head Size Scale (25%–300%), Full 5-Zone Jiggle Physics (23 bones), Native Wardrobe tab, and zero-hitch outfit/accessory swaps.</div>
     </div>
     <div class="card">
       <div class="section-title">Outfit Editor</div>
@@ -245,18 +245,18 @@
         <label class="switch"><input id="no_tights_cull" type="checkbox" /><span class="track"><span class="thumb"></span></span></label>
       </div>
       <div class="toggle-row">
-        <div class="toggle-copy"><strong>Native Wardrobe integration (Beta)</strong><span>Adds an 'Appearance Menu' tab inside Jason &amp; Lucia's safehouse Wardrobe with body/genital hair controls, non-conflicting body parts &amp; variants, saved presets, Favorites, and NPC outfits — chains safely side-by-side with bbc-mods (Body Studio / Mandy &amp; Vicki / Naked)</span></div>
+        <div class="toggle-copy"><strong>Native Wardrobe integration</strong><span>Adds an 'Appearance Menu' tab inside Jason &amp; Lucia's safehouse Wardrobe with body/genital hair controls, non-conflicting body parts &amp; variants, saved presets, Favorites, and NPC outfits — chains safely side-by-side with Body Studio and Mandy &amp; Vicki</span></div>
         <label class="switch"><input id="native_wardrobe" type="checkbox" /><span class="track"><span class="thumb"></span></span></label>
       </div>
       <div class="toggle-row">
-        <div class="toggle-copy"><strong>Load BBC Plugins (mods/bbc/)</strong><span>ON (default): natively loads real BBC Mods plugins (bbc_mods.dll, vi_body.dll, mandy_overhaul.dll, etc.) from %LOCALAPPDATA%\VIper\mods\bbc\ or &lt;runtime&gt;\mods\bbc\ without needing xinput1_4.dll. Automatically skips any DLL already loaded externally and yields body sliders to real vi_body.dll while keeping Height Scale, Auto-Align, Head Scale, and 5-Zone Jiggle active</span></div>
+        <div class="toggle-copy"><strong>Built-in Body Studio, Mandy &amp; Vicki, and Emotes (mods/bbc/)</strong><span>ON (default): automatically deploys and loads the bundled SFW Studio plugins (Body Studio / VICBBE, Mandy &amp; Vicki Character Swap, and Lucia Emotes + poses &amp; starter presets) into mods\bbc\. Automatically coordinates with optional companion add-ons when installed. Drop bbc_override.txt in mods\bbc\ to test custom DLLs</span></div>
         <label class="switch"><input id="load_bbc_plugins" type="checkbox" /><span class="track"><span class="thumb"></span></span></label>
       </div>
       <div class="field gap">
         <label for="cbbe_compat">CBBE / External Body Mod compatibility</label>
         <select id="cbbe_compat">
-          <option value="auto">Auto (detect vi_body / CBBE / VISF and yield body morphs &amp; base meshes)</option>
-          <option value="on">On (always protect external CBBE / body meshes &amp; yield morphs)</option>
+          <option value="auto">Auto (detect vi_body / CBBE and sync body morphs &amp; base meshes)</option>
+          <option value="on">On (always protect external CBBE / body meshes &amp; sync morphs)</option>
           <option value="off">Off (Appearance Menu drives all 36 continuous Body Sliders)</option>
         </select>
       </div>
@@ -265,33 +265,16 @@
         <label class="switch"><input id="sliders_uncapped" type="checkbox" /><span class="track"><span class="thumb"></span></span></label>
       </div>
       <div class="toggle-row">
-        <div class="toggle-copy"><strong>Keep anchor accessory (anti-outfit-reset)</strong><span>Whenever an outfit or bbc-mods's Naked wardrobe option leaves 0 wearable items, keeps 1 tiny unobtrusive accessory (preferring bbc-mods-safe ear/body studs &amp; anklets when bbc-mods is active) so GTA VI never forces blue jeans + tank top</span></div>
+        <div class="toggle-copy"><strong>Keep anchor accessory (anti-outfit-reset)</strong><span>Whenever an outfit or Wardrobe option leaves 0 wearable items, keeps 1 tiny unobtrusive accessory (bracelet, anklet, or ring — never an earring or piercing) so GTA VI never forces blue jeans + tank top</span></div>
         <label class="switch"><input id="keep_anchor_accessory" type="checkbox" /><span class="track"><span class="thumb"></span></span></label>
       </div>
       <div class="toggle-row">
-        <div class="toggle-copy"><strong>Persist body &amp; genital hair</strong><span>Automatically preserves all 10 body &amp; genital hair choices (including shaved/removed) across startup, save loads, character switches, wardrobe edits, cutscenes, and bbc-mods Naked — without touching clothes or CBBE body meshes</span></div>
+        <div class="toggle-copy"><strong>Persist body &amp; genital hair</strong><span>Automatically preserves all 10 body &amp; genital hair choices (including shaved/removed) across startup, save loads, character switches, wardrobe edits, and cutscenes — without touching clothes or CBBE body meshes</span></div>
         <label class="switch"><input id="persist_body_hair" type="checkbox" /><span class="track"><span class="thumb"></span></span></label>
       </div>
       <div class="toggle-row">
-        <div class="toggle-copy"><strong>Reset scale during intimacy</strong><span>ON (default): temporarily yields custom Height &amp; Head Scale to 1.00x during bbc-mods / VISF intimacy scenes so watches/props stay aligned, then restores when the scene ends. OFF: keep custom scale even during intimacy scenes</span></div>
+        <div class="toggle-copy"><strong>Reset scale during intimacy</strong><span>ON (default): temporarily yields custom Height &amp; Head Scale to 1.00x during intimacy scenes so attached props stay aligned, then restores when the scene ends. OFF: keeps custom scale. Requires the companion add-on.</span></div>
         <label class="switch"><input id="yield_scale_in_intimacy" type="checkbox" /><span class="track"><span class="thumb"></span></span></label>
-      </div>
-      <div class="toggle-row">
-        <div class="toggle-copy"><strong>Auto-align scaled peds in intimacy</strong><span>ON (when 'Reset scale during intimacy' is OFF): detects live Pelvis/Oral/Hand contact between scaled characters and smoothly aligns them. Stacks with manual X/Y/Z fine-tune hotkeys</span></div>
-        <label class="switch"><input id="auto_align_intimacy" type="checkbox" /><span class="track"><span class="thumb"></span></span></label>
-      </div>
-      <div class="toggle-row">
-        <div class="toggle-copy"><strong>Auto-reset manual alignment on scene end</strong><span>ON (default): automatically clears manual X/Y/Z scene alignment back to 0 cm when walking away (&gt; 1.25 m), entering a vehicle, or opening the Wardrobe</span></div>
-        <label class="switch"><input id="auto_reset_align_on_exit" type="checkbox" /><span class="track"><span class="thumb"></span></span></label>
-      </div>
-      <div class="field gap">
-        <label for="align_contact_mode">Intimacy auto-align contact mode</label>
-        <select id="align_contact_mode">
-          <option value="auto">Auto (Pelvis / Oral / Hand)</option>
-          <option value="pelvis">Pelvis &lt;-&gt; Pelvis</option>
-          <option value="oral">Oral (Mouth &lt;-&gt; Pelvis)</option>
-          <option value="hand">Hand &lt;-&gt; Pelvis</option>
-        </select>
       </div>
       <div class="field gap">
         <label for="height_jason">Jason height scale (0.50x – 2.00x, 1.00x = Vanilla): <span id="height_jason_val" class="mono">1.00x (Vanilla)</span></label>
@@ -362,16 +345,8 @@
         <div class="field"><label for="preset_3">Wear Preset 3</label><div class="key-row"><input id="preset_3" type="text" class="mono" /><button type="button" class="btn-ghost key-bind" data-key="preset_3">Bind</button><button type="button" class="btn-ghost key-clear" data-key="preset_3">Clear</button></div></div>
         <div class="field"><label for="preset_4">Wear Preset 4</label><div class="key-row"><input id="preset_4" type="text" class="mono" /><button type="button" class="btn-ghost key-bind" data-key="preset_4">Bind</button><button type="button" class="btn-ghost key-clear" data-key="preset_4">Clear</button></div></div>
         <div class="field"><label for="preset_5">Wear Preset 5</label><div class="key-row"><input id="preset_5" type="text" class="mono" /><button type="button" class="btn-ghost key-bind" data-key="preset_5">Bind</button><button type="button" class="btn-ghost key-clear" data-key="preset_5">Clear</button></div></div>
-        <div class="field"><label for="align_up">Align Up one step (Z+, +/-150 cm)</label><div class="key-row"><input id="align_up" type="text" class="mono" /><button type="button" class="btn-ghost key-bind" data-key="align_up">Bind</button><button type="button" class="btn-ghost key-clear" data-key="align_up">Clear</button></div></div>
-        <div class="field"><label for="align_down">Align Down one step (Z-, +/-150 cm)</label><div class="key-row"><input id="align_down" type="text" class="mono" /><button type="button" class="btn-ghost key-bind" data-key="align_down">Bind</button><button type="button" class="btn-ghost key-clear" data-key="align_down">Clear</button></div></div>
-        <div class="field"><label for="align_fwd">Align Forward one step (Y+, +/-100 cm)</label><div class="key-row"><input id="align_fwd" type="text" class="mono" /><button type="button" class="btn-ghost key-bind" data-key="align_fwd">Bind</button><button type="button" class="btn-ghost key-clear" data-key="align_fwd">Clear</button></div></div>
-        <div class="field"><label for="align_back">Align Back one step (Y-, +/-100 cm)</label><div class="key-row"><input id="align_back" type="text" class="mono" /><button type="button" class="btn-ghost key-bind" data-key="align_back">Bind</button><button type="button" class="btn-ghost key-clear" data-key="align_back">Clear</button></div></div>
-        <div class="field"><label for="align_left">Align Left one step (X-, +/-100 cm)</label><div class="key-row"><input id="align_left" type="text" class="mono" /><button type="button" class="btn-ghost key-bind" data-key="align_left">Bind</button><button type="button" class="btn-ghost key-clear" data-key="align_left">Clear</button></div></div>
-        <div class="field"><label for="align_right">Align Right one step (X+, +/-100 cm)</label><div class="key-row"><input id="align_right" type="text" class="mono" /><button type="button" class="btn-ghost key-bind" data-key="align_right">Bind</button><button type="button" class="btn-ghost key-clear" data-key="align_right">Clear</button></div></div>
-        <div class="field"><label for="align_reset">Align Reset (0 cm)</label><div class="key-row"><input id="align_reset" type="text" class="mono" /><button type="button" class="btn-ghost key-bind" data-key="align_reset">Bind</button><button type="button" class="btn-ghost key-clear" data-key="align_reset">Clear</button></div></div>
-        <div class="field"><label for="align_step">Align Step Size (cycles 1 mm / 5 mm / 1 cm / 2 cm)</label><div class="key-row"><input id="align_step" type="text" class="mono" /><button type="button" class="btn-ghost key-bind" data-key="align_step">Bind</button><button type="button" class="btn-ghost key-clear" data-key="align_step">Clear</button></div></div>
       </div>
-      <div class="status gap">Click Bind and press any key/combo (e.g. Numpad8, Ctrl+Up, Alt+K), or type directly. Press Save to write all [keys] (including align_*) into mods/viper_appearance_menu.toml so they also appear in VIper Launcher's Key Bindings tab. One align step is 5 mm by default; change it in the game (Scene alignment &gt; Manual step size) or with the Align Step Size key. F1 is reserved by the emulator.</div>
+      <div class="status gap">Click Bind and press any key/combo (e.g. Numpad8, Ctrl+Up, Alt+K), or type directly. Press Save to write all [keys] into mods/viper_appearance_menu.toml so they also appear in VIper Launcher's Key Bindings tab. F1 is reserved by the emulator.</div>
     </details>
     <div class="footer">
       <span id="status" class="status"></span>
@@ -382,8 +357,8 @@
     </div>
   </div>
 <script>
-  const KEYS = { menu: "F8", restore: "none", rescan: "none", animal_attack: "none", preset_1: "none", preset_2: "none", preset_3: "none", preset_4: "none", preset_5: "none", align_up: "none", align_down: "none", align_fwd: "none", align_back: "none", align_left: "none", align_right: "none", align_reset: "none", align_step: "none" };
-  const FLAGS = { preview: true, wardrobe_screen: true, menu_camera: true, only_my_character: true, replace_same_place: true, keep_lower_details: false, no_tights_cull: false, native_wardrobe: true, load_bbc_plugins: true, sliders_uncapped: false, keep_anchor_accessory: true, persist_body_hair: true, yield_scale_in_intimacy: true, auto_align_intimacy: true, auto_reset_align_on_exit: true, leg_holster_first: true, animals_attack: true, show_unsorted: true, show_codes: true, notifications: false };
+  const KEYS = { menu: "F8", restore: "none", rescan: "none", animal_attack: "none", preset_1: "none", preset_2: "none", preset_3: "none", preset_4: "none", preset_5: "none" };
+  const FLAGS = { preview: true, wardrobe_screen: true, menu_camera: true, only_my_character: true, replace_same_place: true, keep_lower_details: false, no_tights_cull: false, native_wardrobe: true, load_bbc_plugins: true, sliders_uncapped: false, keep_anchor_accessory: true, persist_body_hair: true, yield_scale_in_intimacy: true, leg_holster_first: true, animals_attack: true, show_unsorted: true, show_codes: true, notifications: false };
   const SECONDS = 20, MAX_PRESETS = 20, MAX_BYTES = 3900, MAX_RESULTS = 60;
   const IDLE = "Changes apply the next time you start the game";
   const $ = (id) => document.getElementById(id);
@@ -669,7 +644,6 @@
       : (mod.preset_clothing_only === true || mod.preset_clothing_only === "true" ? "clothing_only" : "full");
     $("preset_mode").value = mode;
     $("cbbe_compat").value = ["auto", "on", "off"].includes(mod.cbbe_compat) ? mod.cbbe_compat : "auto";
-    $("align_contact_mode").value = ["auto", "pelvis", "oral", "hand"].includes(mod.align_contact_mode) ? mod.align_contact_mode : "auto";
     setHeightUi("height_jason", mod.height_jason ?? 1.0);
     setHeightUi("height_lucia", mod.height_lucia ?? 1.0);
     setHeadUi("head_jason", mod.head_jason ?? 1.0);
@@ -684,7 +658,6 @@
     mod.preset_mode = $("preset_mode").value || "full";
     mod.preset_clothing_only = mod.preset_mode === "clothing_only";
     mod.cbbe_compat = $("cbbe_compat").value || "auto";
-    mod.align_contact_mode = $("align_contact_mode").value || "auto";
     const hj = Math.min(2.0, Math.max(0.5, Number($("height_jason").value) || 1.0));
     const hl = Math.min(2.0, Math.max(0.5, Number($("height_lucia").value) || 1.0));
     if (Math.abs(hj - 1.0) < 0.005) delete mod.height_jason; else mod.height_jason = hj.toFixed(2);
