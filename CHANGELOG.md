@@ -6,6 +6,12 @@
 - **New: the menu speaks the game's 13 languages.** It follows the language of the game; `language` in the settings chooses another.
 - **Changed: custom models come from packs.** The mod *Custom packs loader* loads them, and the page *Custom models* lists what is in them. Without that mod the page says what to install, and the rest of the menu works as before.
 
+## v2.0.2
+
+- **Updated embedded SFW BBC bundle (`am-sfw-v9`)**: `bbc_sfw v0.7.84+viper29`, `vi_body v1.5.5+viper25`, `lucia_emotes v0.1.2+viper25`.
+- **Extended `am_get_state` & `am:wardrobe_changed` VIper Bus**: Reports live genital scales/equip state and emits `am:wardrobe_changed` events for clean companion mod coordination.
+- **Merged upstream `v0.1.22` fixes** into the SFW `v2.0.2` mainline.
+
 ## v2.0.1
 
 - **Fixed apartment/safehouse Wardrobe `SHOP_MENU` pool overflow crash (`0x80000003` at `game+0x690555`)**: Lowered embedded `vi_body` (`v1.5.0-viper12`) Wardrobe Studio catalog pool caps (`MAX_POOL = 64`, `PER_TAB_BUDGET = 12`) while keeping 100% of Body Studio rows visible.
