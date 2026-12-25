@@ -20,34 +20,57 @@ use crate::face_sculpt::joaat32;
 struct Lang {
     /// The game's codes for it.
     codes: &'static [&'static str],
+    /// Its table (`lang/<table>.txt`); English has none.
     table: &'static str,
     /// The letters the movies' own fonts don't have (`tools/cjk_glyphs.py`).
     glyphs: Option<&'static [u8]>,
 }
 
+// The tables as build.rs packs them: `ENGLISH`, and `PACKED` by name.
+include!(concat!(env!("OUT_DIR"), "/lang_data.rs"));
+
 const LANGS: &[Lang] = &[
     Lang { codes: &["en", "en-us", "en-gb"], table: "", glyphs: None },
-    Lang { codes: &["fr", "fr-fr", "french"], table: include_str!("lang/fr.txt"), glyphs: None },
-    Lang { codes: &["de", "de-de", "german"], table: include_str!("lang/de.txt"), glyphs: None },
-    Lang { codes: &["it", "it-it", "italian"], table: include_str!("lang/it.txt"), glyphs: None },
-    Lang { codes: &["es", "es-es", "spanish"], table: include_str!("lang/es.txt"), glyphs: None },
-    Lang { codes: &["es-mx", "es-419", "mexican"], table: include_str!("lang/es-mx.txt"), glyphs: None },
-    Lang { codes: &["pt-br", "pt", "portuguese"], table: include_str!("lang/pt-br.txt"), glyphs: None },
-    Lang { codes: &["pl", "pl-pl", "polish"], table: include_str!("lang/pl.txt"), glyphs: None },
-    Lang { codes: &["ru", "ru-ru", "russian"], table: include_str!("lang/ru.txt"), glyphs: None },
-    Lang { codes: &["ko", "ko-kr", "korean"], table: include_str!("lang/ko.txt"), glyphs: Some(include_bytes!("lang/ko.glyphs")) },
+    Lang { codes: &["fr", "fr-fr", "french"], table: "fr", glyphs: None },
+    Lang { codes: &["de", "de-de", "german"], table: "de", glyphs: None },
+    Lang { codes: &["it", "it-it", "italian"], table: "it", glyphs: None },
+    Lang { codes: &["es", "es-es", "spanish"], table: "es", glyphs: None },
+    Lang { codes: &["es-mx", "es-419", "mexican"], table: "es-mx", glyphs: None },
+    Lang { codes: &["pt-br", "pt", "portuguese"], table: "pt-br", glyphs: None },
+    Lang { codes: &["pl", "pl-pl", "polish"], table: "pl", glyphs: None },
+    Lang { codes: &["ru", "ru-ru", "russian"], table: "ru", glyphs: None },
+    Lang { codes: &["ko", "ko-kr", "korean"], table: "ko", glyphs: Some(include_bytes!("lang/ko.glyphs")) },
     Lang {
         codes: &["zh-hans", "zh-cn", "zh", "chinese", "chinesesimp"],
-        table: include_str!("lang/zh-hans.txt"),
+        table: "zh-hans",
         glyphs: Some(include_bytes!("lang/zh-hans.glyphs")),
     },
     Lang {
         codes: &["zh-hant", "zh-tw", "zh-hk", "chinesetrad"],
-        table: include_str!("lang/zh-hant.txt"),
+        table: "zh-hant",
         glyphs: Some(include_bytes!("lang/zh-hant.glyphs")),
     },
-    Lang { codes: &["ja", "ja-jp", "japanese"], table: include_str!("lang/ja.txt"), glyphs: Some(include_bytes!("lang/ja.glyphs")) },
+    Lang { codes: &["ja", "ja-jp", "japanese"], table: "ja", glyphs: Some(include_bytes!("lang/ja.glyphs")) },
 ];
+
+impl Lang {
+    /// Its table as it is in `lang/`: English, a tab, the translation.
+    fn text(&self) -> Option<String> {
+        let own = PACKED.iter().find(|p| p.0 == self.table)?.1;
+        let (en, own) = (unpack(ENGLISH)?, unpack(own)?);
+        let mut out = String::with_capacity(en.len() + own.len());
+        for (en, to) in en.split('\n').zip(own.split('\n')).filter(|l| !l.1.is_empty()) {
+            for s in [en, "\t", to, "\n"] {
+                out.push_str(s);
+            }
+        }
+        Some(out)
+    }
+}
+
+fn unpack(packed: &[u8]) -> Option<String> {
+    String::from_utf8(miniz_oxide::inflate::decompress_to_vec_with_limit(packed, 4 << 20).ok()?).ok()
+}
 
 /// The words the screen's movie has in itself.
 const MOVIE_WORDS: [&str; 5] = ["Search: ", "Nothing found", "ON", "OFF", "Style"];
@@ -229,7 +252,13 @@ fn switch(to: usize) {
     }
     let new = match LANGS[to].table {
         "" => core::ptr::null_mut(),
-        t => Box::into_raw(Box::new(Table::read(t))),
+        name => match LANGS[to].text() {
+            Some(t) => Box::into_raw(Box::new(Table::read(&t))),
+            None => {
+                viper::log!("language: the texts of `{name}` can't be unpacked: English");
+                core::ptr::null_mut()
+            }
+        },
     };
     // The old one stays: a text of it may be in use, and it happens a few times at most.
     TABLE.store(new, Ordering::Release);
@@ -547,7 +576,7 @@ mod tests {
     use super::*;
 
     fn ru() -> Table {
-        Table::read(LANGS[find("ru").unwrap()].table)
+        Table::read(&LANGS[find("ru").unwrap()].text().unwrap())
     }
 
     #[test]
@@ -586,7 +615,8 @@ mod tests {
             assert_eq!(fonts.len(), 4);
             let font = |c: char| matches!(c, '\n' | '\t') || fonts.iter().all(|f| f.binary_search(&(c as u16)).is_ok() && (c as u32) < 0x1_0000);
             let mut seen = alloc::collections::BTreeSet::new();
-            for line in l.table.lines().filter(|l| !l.starts_with('#')) {
+            let text = l.text().unwrap();
+            for line in text.lines() {
                 let (en, to) = line.split_once('\t').expect(line);
                 assert!(!to.is_empty() && !to.contains('\t'), "{line}");
                 assert!(seen.insert(en), "twice: {en}");
@@ -618,12 +648,25 @@ mod tests {
         assert!(swf::with_words(bytes, &[("not a word of it", String::new())]).is_none());
     }
 
+    /// What is packed into the DLL is what the files say.
+    #[test]
+    fn packed_tables_are_the_files() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/lang");
+        for l in LANGS.iter().filter(|l| !l.table.is_empty()) {
+            let file = std::fs::read_to_string(dir.join(l.table).with_extension("txt")).unwrap();
+            let file: Vec<&str> = file.lines().filter(|l| !l.starts_with('#')).collect();
+            let text = l.text().unwrap();
+            assert!(text.lines().eq(file), "{}", l.table);
+        }
+        assert_eq!(PACKED.len() + 1, LANGS.len());
+    }
+
     #[test]
     fn every_language_has_every_text() {
-        let lines = |l: &Lang| l.table.lines().filter(|l| !l.starts_with('#')).filter_map(|l| Some(l.split_once('\t')?.0)).collect::<Vec<_>>();
-        let all: alloc::collections::BTreeSet<&str> = lines(&LANGS[find("ru").unwrap()]).into_iter().collect();
+        let lines = |l: &Lang| l.text().unwrap().lines().filter_map(|l| Some(l.split_once('\t')?.0.to_string())).collect::<Vec<_>>();
+        let all: alloc::collections::BTreeSet<String> = lines(&LANGS[find("ru").unwrap()]).into_iter().collect();
         for l in LANGS.iter().filter(|l| !l.table.is_empty()) {
-            let own: alloc::collections::BTreeSet<&str> = lines(l).into_iter().collect();
+            let own: alloc::collections::BTreeSet<String> = lines(l).into_iter().collect();
             assert!(own == all, "{}: {:?}", l.codes[0], all.symmetric_difference(&own).take(5).collect::<Vec<_>>());
         }
         // Each code belongs to one language.
@@ -641,7 +684,8 @@ mod tests {
         assert_eq!(broken(ja, 4.0), "\u{3042}\u{3044}\u{3046}\n\u{3048}\u{3002}\u{304A}");
         assert_eq!(broken("short\nlines", 9.0), "short\nlines");
         for l in LANGS.iter().filter(|l| l.codes[0].starts_with("zh") || l.codes[0] == "ja") {
-            for line in l.table.lines().filter(|l| !l.starts_with('#')) {
+            let text = l.text().unwrap();
+            for line in text.lines() {
                 let to = unescape(line.split_once('\t').unwrap().1);
                 let b = broken(to, 24.5);
                 let bare = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();

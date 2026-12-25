@@ -5,6 +5,7 @@
 - **New: Clothes > Save to the wardrobe.** Clothes put on with the menu, pieces from packs too, can be saved to the character: they then hang in the game's own wardrobe at home. When the menu closes, it says how many new clothes aren't saved. A piece whose pack is removed disappears from the wardrobe and comes back with the pack; packs can be merged without losing anything. What is saved is noted in `wardrobe.txt`. How the game's item lists work was learned from VISE (MIT, `licenses/VISE-LICENSE`).
 - **New: the menu speaks the game's 13 languages.** It follows the language of the game; `language` in the settings chooses another.
 - **Changed: custom models come from packs.** The mod *Custom packs loader* loads them, and the page *Custom models* lists what is in them. Without that mod the page says what to install, and the rest of the menu works as before.
+- **Changed: the translations are packed in the DLL**, so that it stays under the store's 8 MB with the SFW bundle inside.
 
 ## v2.0.2
 

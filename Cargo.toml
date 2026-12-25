@@ -16,7 +16,10 @@ crate-type = ["cdylib"]
 miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
 viper = { git = "https://github.com/viper-community/viper", rev = "27f54c2bfbe8e086569435fc6481e9ea4bbe62a0" }
 viper-rt = { git = "https://github.com/viper-community/viper", rev = "27f54c2bfbe8e086569435fc6481e9ea4bbe62a0" }
-# Packs are compressed as zlib does it (merge.rs). MIT, Zlib or Apache-2.0.
+
+[build-dependencies]
+# build.rs packs the translations (src/lang/*.txt).
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
 
 [profile.dev]
 panic = "abort"
